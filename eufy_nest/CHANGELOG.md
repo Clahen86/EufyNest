@@ -1,37 +1,37 @@
 # Changelog – EufyNest
 
-## 0.7.0 – not released
+## 0.7.0 – 2026-12-26
 - Built-in face recognition (YuNet + SFace, in the add-on): no CompreFace needed. Only face prints - numbers - of the people you name are kept, never a picture; an unknown face's print is never kept
 - All three combined: Eufy's own names, the built-in engine and CompreFace - agreement is sure, disagreement goes to the most confident, all weak is "maybe". Pick the engines in the options (built-in by default, both once CompreFace is set)
 - Teaching (the notification's buttons, teach_face) teaches the built-in engine, and CompreFace too when it's set - so the buttons work without CompreFace
 - forget_face deletes a person's prints; faces too small to recognise (far away, blurred at night) are skipped
 
-## 0.6.0 – not released
+## 0.6.0 – 2026-12-26
 - Home and away per known person, from the cameras only (off by default): you say what each camera sees - the door, or outside - and the order of the cameras, the person getting nearer or further, or a ring tells coming or going. A tracker per known person, made by itself, that you can add to a Home Assistant person
 - A "maybe" name or an unclear direction never changes anyone; away only after a seen leaving, never by a timeout
 - Teach faces from the notification: an unknown or "maybe" face gets "Det er <navn>" buttons (your household's names, typed once) and "Ukendt" - one tap teaches CompreFace, and the notification says "Lært: Mor ✓". "Ukendt" keeps nothing
 - Each person shows how many pictures are taught ("lært 4 billeder (1 om natten)"), and more are suggested until about 5, one of them at night
 
-## 0.5.0 – not released
+## 0.5.0 – 2026-12-26
 - Faces (off by default): Eufy's own face recognition (the name on the person event) and, if you have it, CompreFace - the person in the visit's best frames is cropped and sent to it, at most 3 per visit
 - Combined: Eufy's name first, CompreFace when Eufy has none, the more certain one when they differ; a weak match shows as "maybe"; nobody known is "Unknown person"
 - A "Face recognition" switch per camera, "no notification for known people", and the text "Mor ved Fordør" / "Ukendt person ved Fordør"
 - teach_face: adds a visit's best face to a person in CompreFace
 - Face crops are deleted with their clip, and go nowhere but your own CompreFace
 
-## 0.4.0 – not released
+## 0.4.0 – 2026-12-26
 - Recognises person, car and animal on the fetched clips (turn on "Recognise", needs "Fetch clips"): a few small frames per clip, by a small model in the add-on - lowest priority, one thread, skipped when the CPU is busy, at most 20 s per clip
 - The visit gets its labels and the best frame per label; a frame with the person (or car, animal) becomes the visit's picture. Nothing found and no person from Eufy: "ingen" - no notification
 - Notifications only for what you pick: person, car, animal, ring or anything (default person and ring), as "Person ved Fordør → Hoveddør, ringede på"
 - "Bil" and "Dyr" sensors per camera, and "Genkendelse tid" (the detection's own time per clip)
 
-## 0.3.0 – not released
+## 0.3.0 – 2026-12-26
 - Cameras on mains power can be always live: an "Always live" switch per camera - on by itself for mains cameras, off for battery and solar; you can turn it either way, and it's kept across restarts
 - Always live: the camera is live in the grid by itself while it's on screen, with no time limit - and still stops when nobody watches. A mains camera with its own RTSP is streamed straight from the camera, so the HomeBase isn't loaded
 - "Keep the stream ready" (add-on option, off by default): a mains camera's stream is kept running for others, and started again by itself. Never a battery or solar camera's
 - What a camera runs on is read from Eufy itself ("mains", "solar", "battery") and shown on the tile; anything not sure counts as battery. Not tested on mains cameras yet
 
-## 0.2.0 – not released
+## 0.2.0 – 2026-12-26
 - Clips after events (turn on "Fetch clips"): the clip the camera recorded is fetched from the HomeBase once the event has ended - no camera is woken. Video and sound copied into an mp4, one at a time, kept 24 hours and never more than 500 MB (both can be changed)
 - Visits: what all cameras see within 90 seconds is one visit - the cameras in order, whether it rang, its best picture (the doorbell's first)
 - A "Visit" event (started, rang, clip, ended) and a "Last visit" sensor on the HomeBase, for automations
