@@ -54,6 +54,8 @@ const SPEC = {
   frigate_findings: [false, isBool],
   // the first-run guide
   guide_done: [false, isBool],
+  // the log: debug also says why (live readers, clips not matched …)
+  log_level: ["info", isOneOf("info", "debug")],
 };
 const ADDON_KEYS = ["clips", "clip_hours", "clip_max_mb", "visit_gap_seconds", "detect", "keep_ready", "frigate", "live_max_seconds", "check_minutes"];
 

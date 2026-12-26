@@ -6,6 +6,12 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.12.3 – 2026-12-26
+- Live on EufyNest's page works: it uses WebRTC through Home Assistant like the dashboard card (HLS only for a camera without WebRTC). It also never started in a browser before - a timer bug, now fixed
+- The app's live address answers at once and says "still here" while a battery camera wakes, so Home Assistant's own stream no longer gives up; several viewers share one camera stream
+- "Log level" is on the page (Settings → Advanced) and synced like the other settings; debug now logs the live path: viewers coming and going, the camera's start and stop, the first video, errors
+- Fixed a warning from Home Assistant: a timer in the integration ran outside its event loop
+
 ## 0.12.2 – 2026-12-26
 - Live on the EufyNest page waits for a battery camera to wake (it said "the camera didn't answer" after a moment)
 

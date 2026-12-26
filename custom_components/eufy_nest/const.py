@@ -28,4 +28,5 @@ SYNCED = {
     "faces": False, "face_engines": "builtin", "builtin_threshold": 0.363, "compreface_url": "", "compreface_key": "", "face_threshold": 0.85,
     "household": [], "household_persons": [], "presence": False, "camera_roles": {},
     "plates": False, "motorapi_key": "", "vegvesen_key": "", "dvla_key": "", "frigate_findings": False,
+    "log_level": "info",
 }

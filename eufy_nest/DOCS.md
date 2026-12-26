@@ -12,8 +12,8 @@ your own login here would log out the Eufy app on your phone.
 and a link under *Devices & services → EufyNest → Configure*). It is made for a phone, follows Home Assistant's language
 (Danish or English) and its light or dark theme:
 
-- **Kameraer / Cameras** – each camera's last picture, battery, sun, signal and power. Tap for live (Home Assistant's own
-  camera stream, like the card): only while you look; a battery or solar camera stops after 2 minutes, a mains camera with
+- **Kameraer / Cameras** – each camera's last picture, battery, sun, signal and power. Tap for live (WebRTC through Home
+  Assistant, like the card): only while you look; a battery or solar camera stops after 2 minutes, a mains camera with
   *Always live* has no limit. Opened outside Home Assistant, live isn't possible on the page – open it from the card.
 - **Besøg / Visits** – the timeline: picture, cameras in order, people, cars, animals, the clips. Filter by people, cars,
   animals or rang. An unknown or "maybe" person has *It's …* buttons to teach the face.
@@ -51,7 +51,7 @@ they're missing it explains and links to the add-on store.
 
 ### Log level
 
-*Log level: debug* (in the app's Configuration) also logs why things happened – for example why a clip wasn't matched: the
+*Log level: debug* (on the page under *Settings → Advanced*, or in the app's Configuration) also logs why things happened – viewers of live coming and going, the camera's start and stop, the first video – for example why a clip wasn't matched: the
 time window, how many clips the HomeBase listed and the closest one. Normally *info*.
 
 ### Install the integration

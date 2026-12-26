@@ -10,6 +10,7 @@
  * mains camera's stream kept running for others (Frigate later), restarted by itself. Never a battery or solar camera's.
  */
 const { spawn } = require("node:child_process");
+const { debug } = require("./log");
 
 // After a stop, Home Assistant's stream keeps trying the address for up to 5 minutes - it would wake the camera again.
 // So a stopped camera stays paused this long, unless the card (or a person) asks for live again (allow()).
@@ -86,14 +87,20 @@ class Live {
   /** A reader wants the stream: resolves with the run once video flows, rejects if the camera doesn't start. */
   async open(sn, res) {
     let run = this.runs.get(sn);
-    if (!run && !this.always.has(sn) && (this.paused.get(sn) || 0) > this.now()) throw new Error("paused");
+    if (!run && !this.always.has(sn) && (this.paused.get(sn) || 0) > this.now()) {
+      debug(`live ${sn.slice(-4)}: refused - paused after the last stop (until "Live" is asked for again)`);
+      throw new Error("paused");
+    }
     if (!run) {
       run = { readers: new Set(), proc: null, started: null, waiting: [], idle: null, max: null };
       this.runs.set(sn, run);
+      run.asked = this.now();
+      debug(`live ${sn.slice(-4)}: P2P start asked`);
       try {
         await this.bridge.startLive(sn);
       } catch (e) {
         this.runs.delete(sn);
+        debug(`live ${sn.slice(-4)}: P2P start failed: ${(e && e.message) || e}`);
         throw e;
       }
       // always live: no time limit (it still stops when nobody watches)
@@ -101,6 +108,7 @@ class Live {
     }
     if (run.idle) { clearTimeout(run.idle); run.idle = null; }
     run.readers.add(res);
+    debug(`live ${sn.slice(-4)}: ${run.readers.size} reader(s) on one camera stream`);
     if (!run.proc) {
       await new Promise((ok, fail) => {
         const t = setTimeout(() => fail(new Error("the camera didn't start")), this.startMs);
@@ -121,6 +129,7 @@ class Live {
   _began(sn, meta, video, audio) {
     const run = this.runs.get(sn);
     if (!run) { this.bridge.stopLive(sn); return; }  // nobody asked (any more): straight off again
+    debug(`live ${sn.slice(-4)}: the camera's stream began after ${run.asked ? ((this.now() - run.asked) / 1000).toFixed(1) : "?"} s (${meta && meta.videoCodec === 1 ? "H.265" : "H.264"})`);
     const vfmt = meta && meta.videoCodec === 1 ? "hevc" : "h264";
     const withAudio = audio && meta && meta.audioCodec > 0;
     const args = ["-hide_banner", "-loglevel", "error", "-fflags", "+genpts", "-f", vfmt, "-r", String((meta && meta.videoFPS) || 15),
@@ -133,7 +142,8 @@ class Live {
     video.pipe(proc.stdio[3]).on("error", () => {});
     if (withAudio) audio.pipe(proc.stdio[4]).on("error", () => {});
     proc.stdout.on("data", (chunk) => { for (const r of run.readers) r.write(chunk); });
-    proc.on("exit", () => this.stop(sn, "ffmpeg"));
+    if (proc.stderr) proc.stderr.on("data", (d) => debug(`live ${sn.slice(-4)}: ffmpeg: ${String(d).trim().slice(0, 200)}`));
+    proc.on("exit", (code) => { debug(`live ${sn.slice(-4)}: ffmpeg ended (${code})`); this.stop(sn, "ffmpeg"); });
     for (const w of run.waiting.splice(0)) w();
   }
 
@@ -145,6 +155,7 @@ class Live {
   stop(sn, why) {
     const run = this.runs.get(sn);
     if (!run) return;
+    debug(`live ${sn.slice(-4)}: P2P stop (${why}), ${run.readers.size} reader(s) let go`);
     this.runs.delete(sn);
     if (!this.always.has(sn)) this.paused.set(sn, this.now() + this.pauseMs);
     for (const t of [run.idle, run.max]) if (t) clearTimeout(t);

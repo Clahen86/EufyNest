@@ -176,3 +176,47 @@ test("a page action reaches the integration and its answer comes back; the mirro
   await assert.rejects(s.api.uiAction("teach", {}), (e) => e.code === "no_ha", "Home Assistant away: said so at once");
   await s.api.close();
 });
+
+test("regression 0.12.3: /live answers at once and says 'still here' while the camera wakes; two readers share one P2P stream", async () => {
+  const { PassThrough } = require("node:stream");
+  const { EventEmitter } = require("node:events");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ep-"));
+  const fake = new FakeClient();
+  const bridge = new Bridge({ username: "u", password: "p", dataDir: dir }, async () => fake);
+  const procs = [];
+  const spawnFn = () => {
+    const p = new EventEmitter();
+    p.stdout = new PassThrough(); p.stderr = new PassThrough();
+    p.stdio = [null, p.stdout, p.stderr, new PassThrough(), new PassThrough()];
+    p.kill = () => p.emit("exit", 0);
+    procs.push(p);
+    return p;
+  };
+  const live = new Live(bridge, { idleMs: 50, startMs: 3000, spawnFn });
+  const api = new Api({ bridge, live, token: "t".repeat(48), version: "test" });
+  api.liveKeepMs = 40;
+  const port = await api.listen(0, "127.0.0.1");
+  await bridge.start();
+  const url = `http://127.0.0.1:${port}/live/T8173P0000000002.ts?token=${"t".repeat(48)}`;
+  const t0 = Date.now();
+  const [a, b] = await Promise.all([fetch(url), fetch(url)]);
+  assert.equal(a.status, 200);
+  assert.ok(Date.now() - t0 < 1000, "headers at once - not after the camera wakes");
+  assert.deepEqual(fake.lives, ["T8173P0000000002"], "one P2P session for both readers");
+  const ra = a.body.getReader(), rb = b.body.getReader();
+  const first = (await ra.read()).value;
+  assert.deepEqual([...first.subarray(0, 4)], [0x47, 0x1f, 0xff, 0x10], "an empty MPEG-TS packet while waiting");
+  await new Promise((r) => setTimeout(r, 120));
+  // the camera wakes: one ffmpeg, its output to both readers
+  fake.emit("station livestream start", fake.station, fake.cam, { videoCodec: 0, videoFPS: 15, audioCodec: 0 }, new PassThrough(), null);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(procs.length, 1);
+  procs[0].stdout.write(Buffer.from("VIDEO"));
+  const readUntil = async (r) => { let all = ""; for (let i = 0; i < 50 && !all.includes("VIDEO"); i++) all += Buffer.from((await r.read()).value).toString("latin1"); return all; };
+  assert.ok((await readUntil(ra)).includes("VIDEO"));
+  assert.ok((await readUntil(rb)).includes("VIDEO"));
+  await ra.cancel(); await rb.cancel();
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(fake.stops.includes("T8173P0000000002"), "nobody reads: stopped");
+  await api.close();
+});

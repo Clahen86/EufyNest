@@ -66,6 +66,7 @@ class Runtime {
 
   /** New settings, applied at once. */
   apply(s, first = false) {
+    require("./log").setLevel(s.log_level);
     const was = this.s;
     this.s = { ...s };
     this.queue.enabled = !!s.clips;

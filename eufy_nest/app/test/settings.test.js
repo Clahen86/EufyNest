@@ -146,3 +146,18 @@ test("regression 0.12.1: the same values again are no change (not written, not t
   assert.equal(s.lastChange().by, "ui");
   assert.equal(s.get()._by, undefined, "(kept out of the settings themselves)");
 });
+
+test("the log level is a setting like the others (the page, synced) and is applied at once", () => {
+  const d = tmp();
+  const settings = new Settings(d, { log_level: "info" });
+  const log = require("../src/log");
+  const rt = new Runtime(fakeBridge(), { dataDir: d, settings, log: () => {}, makeDetector: () => ({ stop() {}, faceprint: async () => null }) });
+  assert.throws(() => settings.set({ log_level: "loud" }), (e) => e.code === "invalid");
+  settings.set({ log_level: "debug" });
+  rt.apply(settings.get());
+  assert.equal(log.isDebug(), true);
+  settings.set({ log_level: "info" });
+  rt.apply(settings.get());
+  assert.equal(log.isDebug(), false);
+  rt.stop();
+});

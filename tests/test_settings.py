@@ -146,3 +146,18 @@ async def test_regression_0121_types_are_not_taken_for_a_change(hass, addon):
     hass.config_entries.async_update_entry(entry, options={**entry.options, "notify_skip_known": False})
     await hass.async_block_till_done()
     assert len(puts(addon)) == n, "24.0 is 24, '0.85' is 0.85, 'Anna ' is 'Anna'"
+
+
+async def test_regression_0123_the_mirror_timer_runs_in_the_event_loop(hass, addon):
+    """0.12.2: a lambda on async_track_time_interval called async_create_task from a worker thread (Home Assistant warned)."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    await setup(hass, addon_settings_adopted=True)
+    a = addon.instances[-1]
+    n = len([c for c, _ in a.calls if c == "mirror"])
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=3))
+    await hass.async_block_till_done()
+    assert len([c for c, _ in a.calls if c == "mirror"]) == n + 1, "the page's data sent again, from the loop"

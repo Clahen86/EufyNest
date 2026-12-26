@@ -215,7 +215,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     from homeassistant.helpers.event import async_track_time_interval
 
     # (new cars saved and faces taught from a notification reach the page within a couple of minutes, or at once after a tap there)
-    entry.async_on_unload(async_track_time_interval(hass, lambda _now: hass.async_create_task(mirror(hass, entry)), timedelta(minutes=2)))
+    async def _mirror_tick(_now) -> None:
+        # a coroutine function: Home Assistant runs it in its event loop (a plain lambda ran in a worker thread and
+        # called async_create_task from there - Home Assistant warned about it)
+        await mirror(hass, entry)
+
+    entry.async_on_unload(async_track_time_interval(hass, _mirror_tick, timedelta(minutes=2)))
     _health_issue(hass, entry, client)
     if client.auth:
         entry.async_start_reauth(hass)

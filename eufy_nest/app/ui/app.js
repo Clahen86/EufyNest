@@ -31,7 +31,7 @@ const T = {
       cams: "Kameraer", alwaysLive: "Altid live", alwaysLiveTxt: "Kun for kameraer på fast strøm – et batteri ville tømmes.",
       role: "Ser", roles: { door: "Døren", outside_in: "Udenfor (kommer hjem mod kameraet)", outside_out: "Udenfor (går ud mod kameraet)", none: "Bruges ikke" },
       keep: "Gem klip i", hours: "{n} timer", maxMb: "Højst", adv: "Avanceret", frigate: "Frigate", compreface: "CompreFace",
-      guide: "Kør guiden igen", rtsp: ["Del kameraerne med Frigate", "Kameraer på fast strøm live, batterikameraer som klip efter hvert besøg."],
+      guide: "Kør guiden igen", log: ["Logniveau", "Debug skriver også hvorfor ting sker i appens log (live, klip der ikke blev fundet). Normalt Info."], rtsp: ["Del kameraerne med Frigate", "Kameraer på fast strøm live, batterikameraer som klip efter hvert besøg."],
     },
     names: { clips: "Hent klip", detect: "Genkend personer, biler og dyr", faces: "Genkend ansigter", plates: "Læs nummerplader", presence: "Hvem er hjemme" },
     st: {
@@ -102,7 +102,7 @@ const T = {
       cams: "Cameras", alwaysLive: "Always live", alwaysLiveTxt: "Only for mains cameras – a battery would be emptied.",
       role: "Watches", roles: { door: "The door", outside_in: "Outside (coming home towards it)", outside_out: "Outside (going out towards it)", none: "Not used" },
       keep: "Keep clips for", hours: "{n} hours", maxMb: "At most", adv: "Advanced", frigate: "Frigate", compreface: "CompreFace",
-      guide: "Run the guide again", rtsp: ["Share the cameras with Frigate", "Mains cameras live, battery cameras as a clip after each visit."],
+      guide: "Run the guide again", log: ["Log level", "Debug also writes why things happen in the app's log (live, clips that weren't found). Normally Info."], rtsp: ["Share the cameras with Frigate", "Mains cameras live, battery cameras as a clip after each visit."],
     },
     names: { clips: "Fetch clips", detect: "Recognise people, cars and animals", faces: "Recognise faces", plates: "Read number plates", presence: "Who is home" },
     st: {
@@ -383,6 +383,8 @@ function pageSettings() {
       ${S.cameras.some((c) => c.power === "mains") ? `<p class="muted small" style="margin-bottom:0">${t.s.alwaysLiveTxt}</p>` : ""}</div>
     <h2>${t.s.adv}</h2><div class="card">
       ${toggle("frigate", ...t.s.rtsp)}
+      <div class="switch mid"><div class="txt"><b>${t.s.log[0]}</b><span class="muted small">${t.s.log[1]}</span></div>
+        <select data-str="log_level" style="width:auto">${["info", "debug"].map((v) => `<option value="${v}" ${s.log_level === v ? "selected" : ""}>${v === "info" ? "Info" : "Debug"}</option>`).join("")}</select></div>
       <div class="actions"><button data-open="frigate">${t.s.frigate}</button><button data-open="compreface">${t.s.compreface}</button><button data-open="guide">${t.s.guide}</button></div>
     </div>`;
 }
@@ -445,7 +447,9 @@ function openLive(sn) {
   liveSession = new LiveSession({
     hass: parentHass(window), sn, maxSeconds: max,
     play: (url) => playHls(video, url, loadScript),
-    onState: (state) => {
+    playWebRtc: (entity) => playWebRtc(parentHass(window), entity, video),
+    onState: (state, info) => {
+      if (info && info.error) console.warn(`EufyNest live: ${info.error}`);
       const box = $("#livebox"), msg = $("#livemsg");
       if (!box) return;
       box.classList.toggle("on", state === "live");
@@ -631,6 +635,7 @@ document.addEventListener("change", async (ev) => {
   const el = ev.target, d = el.dataset;
   if (d.set) { await setSettings({ [d.set]: el.checked }); return; }
   if (d.num) { await setSettings({ [d.num]: Number(el.value) }); return; }
+  if (d.str) { await setSettings({ [d.str]: el.value }); return; }
   if (d.phone) {
     const on = new Set(S.settings.notify || []);
     el.checked ? on.add(d.phone) : on.delete(d.phone);

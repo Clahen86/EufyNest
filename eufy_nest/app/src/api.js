@@ -1,4 +1,7 @@
 "use strict";
+const { debug } = require("./log");
+// an empty MPEG-TS packet (the null PID 0x1FFF): readers skip it - it only says "still here" while a camera wakes
+const TS_NULL = (() => { const b = Buffer.alloc(188, 0xff); b[0] = 0x47; b[1] = 0x1f; b[2] = 0xff; b[3] = 0x10; return b; })();
 /**
  * The add-on's own small API for the Home Assistant integration - every call needs the token.
  *   GET  /health                 {ok, version} (no token: only that it runs)
@@ -163,16 +166,43 @@ class Api {
     if (m && this.store) { this._file(req, res, this.store.file(m[1], "jpg"), "image/jpeg"); return; }
     m = /^\/live\/([^/]+)\.ts$/.exec(url.pathname);
     if (m && SN.test(m[1])) {
-      res.writeHead(200, { "content-type": "video/mp2t", "cache-control": "no-store" });
-      try {
-        await this.live.open(m[1], res);
-      } catch (e) {
-        res.end();  // paused after a stop, or the camera didn't start
-      }
+      await this._liveReader(m[1], req, res);
       return;
     }
     res.writeHead(404);
     res.end();
+  }
+
+  /**
+   * One reader of a camera's live stream (Home Assistant's go2rtc, its stream worker, the card …). The answer starts at once
+   * (200 and its headers sent straight away), and while a battery camera wakes (~10 s) an empty MPEG-TS packet goes out
+   * every second - a reader that gives up on a silent connection (Home Assistant's stream worker did) keeps waiting.
+   * Several readers share one camera stream: never a second P2P session.
+   */
+  async _liveReader(sn, req, res) {
+    res.writeHead(200, { "content-type": "video/mp2t", "cache-control": "no-store", connection: "close" });
+    res.flushHeaders();
+    let flowing = false, closed = false;
+    const t0 = Date.now();
+    const who = String(req.headers["user-agent"] || "?").slice(0, 40);
+    debug(`live ${sn.slice(-4)}: reader connected (${who})`);
+    const wait = setInterval(() => { if (!flowing && !closed) res.write(TS_NULL); }, this.liveKeepMs || 1000);
+    res.write(TS_NULL);
+    const reader = {
+      write: (b) => {
+        if (!flowing) { flowing = true; clearInterval(wait); debug(`live ${sn.slice(-4)}: first bytes to a reader after ${((Date.now() - t0) / 1000).toFixed(1)} s`); }
+        return res.write(b);
+      },
+      end: () => { clearInterval(wait); try { res.end(); } catch (_e) { /* gone */ } },
+      on: (ev, fn) => res.on(ev, fn),
+    };
+    res.on("close", () => { closed = true; clearInterval(wait); debug(`live ${sn.slice(-4)}: reader left after ${((Date.now() - t0) / 1000).toFixed(1)} s`); });
+    try {
+      await this.live.open(sn, reader);
+    } catch (e) {
+      debug(`live ${sn.slice(-4)}: no stream for the reader (${(e && e.message) || e})`);
+      reader.end();  // paused after a stop, or the camera didn't start
+    }
   }
 
   /** A kept file, with Range (a phone's video player asks in parts). */
@@ -282,4 +312,4 @@ class Api {
   }
 }
 
-module.exports = { Api, same };
+module.exports = { TS_NULL, Api, same };

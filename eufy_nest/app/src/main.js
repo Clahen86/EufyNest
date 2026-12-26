@@ -109,7 +109,7 @@ async function main() {
   for (const s of o.station_ips || []) if (s && s.serial && s.ip) stationIPs[s.serial] = s.ip;
   // the feature settings come from Home Assistant's integration (kept in /data); the old add-on options until then
   const settings = new Settings(DATA, o);
-  require("./log").setLevel(o.log_level);
+  require("./log").setLevel(o.log_level);  // (until the settings say otherwise: they're applied below)
   const zone = await haZone();
   if (zone) console.log(`time zone: ${zone}`);
   const bridge = new Bridge({
