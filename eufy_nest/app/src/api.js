@@ -145,7 +145,7 @@ class Api {
         return;
       }
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ settings: this.settings.get(), saved: this.settings.hasSaved(), integration: this.settings.hasIntegration(),
+      res.end(JSON.stringify({ settings: this.settings.get(), saved: this.settings.hasSaved(), integration: this.settings.hasIntegration(), last_change: this.settings.lastChange(),
                                from_options: this.settings.options }));
       return;
     }

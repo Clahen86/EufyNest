@@ -7,7 +7,6 @@
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
 const { suggest, guessRoles, missing } = require("./guide");
 const frigateSetup = require("./frigate_setup");
 const compreSetup = require("./compreface_setup");
@@ -86,7 +85,7 @@ class Ui {
     if (p === "/api/settings" && req.method === "PUT") {
       try {
         const { changed } = settings.set(await json(req), { from: "ui" });
-        api.settingsChanged();
+        if (Object.keys(changed).length) api.settingsChanged();
         send(res, 200, { changed, state: this.state() });
       } catch (e) {
         send(res, 400, { error: e.message, code: e.code || "invalid", blocked: e.blocked || null, keys: e.keys || null });
@@ -100,8 +99,6 @@ class Ui {
     if (m && ID.test(m[1])) return this._file(req, res, rt.store.file(m[1], "jpg"), "image/jpeg");
     m = /^\/api\/clip\/([^/]+)\.mp4$/.exec(p);
     if (m && ID.test(m[1])) return this._file(req, res, rt.store.file(m[1]), "video/mp4");
-    m = /^\/api\/live\/([^/]+)\.mjpg$/.exec(p);
-    if (m && SN.test(m[1])) return this._live(m[1], req, res);
     if (p === "/api/frigate" && req.method === "GET") return this._frigate(res);
     if (p.startsWith("/api/frigate/") && req.method === "POST") return this._frigateDo(p.split("/").pop(), await json(req), res);
     if (p === "/api/compreface" && req.method === "GET") { send(res, 200, await compreSetup.detect({ fetchFn: this.fetch })); return; }
@@ -131,22 +128,6 @@ class Ui {
       res.writeHead(200, { "content-type": type, "content-length": st.size, "accept-ranges": "bytes", "cache-control": "private, max-age=600" });
     }
     fs.createReadStream(f, { start, end }).pipe(res);
-  }
-
-  /** Live in the page: the camera's stream as small pictures (MJPEG) while it's watched - the same rules as the card. */
-  async _live(sn, req, res) {
-    const live = this.c.rt.live;
-    live.allow(sn);  // (asked for on purpose)
-    const ff = spawn(this.c.ffmpeg || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "mpegts", "-i", "pipe:0", "-vf", "fps=6,scale=640:-2",
-      "-q:v", "6", "-f", "mpjpeg", "-boundary_tag", "frame", "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] });
-    const reader = { write: (b) => { try { ff.stdin.write(b); } catch (_e) { /* gone */ } }, end: () => { try { ff.stdin.end(); } catch (_e) { /* gone */ } },
-                     on: (ev, fn) => (ev === "close" ? res.on("close", fn) : null) };
-    ff.on("error", () => { try { res.destroy(); } catch (_e) { /* gone */ } });  // (no ffmpeg: the page says the camera didn't answer)
-    ff.stdin.on("error", () => {});
-    res.writeHead(200, { "content-type": "multipart/x-mixed-replace; boundary=frame", "cache-control": "no-store" });
-    ff.stdout.pipe(res);
-    res.on("close", () => { try { ff.kill("SIGTERM"); } catch (_e) { /* gone */ } });
-    try { await live.open(sn, reader); } catch (_e) { res.end(); }
   }
 
   async _action({ action, args = {} }, res) {

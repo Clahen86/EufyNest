@@ -77,6 +77,18 @@ async function installIntegration(o) {
   }
 }
 
+/** Home Assistant's time zone (Supervisor's /info): the HomeBase writes its clip times in it. */
+async function haZone() {
+  const sup = process.env.SUPERVISOR_TOKEN;
+  if (!sup) return null;
+  try {
+    const r = await fetch("http://supervisor/info", { headers: { Authorization: `Bearer ${sup}` } });
+    return ((await r.json()).data || {}).timezone || null;
+  } catch (_e) {
+    return null;
+  }
+}
+
 /** The add-on's own slug (the integration's "Open EufyNest" link: /hassio/ingress/<slug>) and the port Supervisor gave its page. */
 async function selfInfo() {
   const sup = process.env.SUPERVISOR_TOKEN;
@@ -97,8 +109,11 @@ async function main() {
   for (const s of o.station_ips || []) if (s && s.serial && s.ip) stationIPs[s.serial] = s.ip;
   // the feature settings come from Home Assistant's integration (kept in /data); the old add-on options until then
   const settings = new Settings(DATA, o);
+  require("./log").setLevel(o.log_level);
+  const zone = await haZone();
+  if (zone) console.log(`time zone: ${zone}`);
   const bridge = new Bridge({
-    username: o.username, password: o.password, country: o.country, dataDir: DATA, trustedDeviceName: o.device_name,
+    timeZone: zone || undefined, username: o.username, password: o.password, country: o.country, dataDir: DATA, trustedDeviceName: o.device_name,
     stationIPs: Object.keys(stationIPs).length ? stationIPs : undefined, liveMaxSeconds: settings.get().live_max_seconds,
   }, async (config, log) => {
     const { EufySecurity } = require("eufy-security-client");

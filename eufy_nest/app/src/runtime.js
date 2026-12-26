@@ -88,7 +88,10 @@ class Runtime {
     if (s.frigate && !this.rtsp) this._rtspStart();
     if (!s.frigate && this.rtsp) this._rtspStop();
     if (!first) this.store.prune();
-    if (!first) this.log(`settings from Home Assistant: clips ${s.clips ? "on" : "off"}, detection ${this.detectOn ? "on" : "off"}, Frigate ${s.frigate ? "on" : "off"}`);
+    // one line when what the app does changed - not for every name or phone changed on the page
+    const line = `settings: clips ${s.clips ? "on" : "off"}, detection ${this.detectOn ? "on" : "off"}, Frigate ${s.frigate ? "on" : "off"}`;
+    if (!first && line !== this._lastLine) this.log(line);
+    this._lastLine = line;
   }
 
   _rtspStart() {
@@ -96,8 +99,13 @@ class Runtime {
     this.live.keepSink = (sn) => { const d = this.bridge.device(sn); return d && !d.rtsp_url && this.rtsp ? this.rtsp.pushSink(sn) : null; };
     this._rtspKey = "";
     this._rtspRefresh();
-    if (this.rtsp.creds && this.rtsp.creds.fresh) {
+    // the password only the first time it's made (a toggle or restart later: never again - it's in eufy_nest.frigate_config)
+    if (this.rtsp.creds && this.rtsp.creds.fresh && !this.rtsp.creds.shown && !this._rtspShown) {
       this.log(`Frigate: RTSP on port 8554, user ${this.rtsp.creds.read.user}, password ${this.rtsp.creds.read.pass} (shown once - also in Home Assistant: eufy_nest.frigate_config)`);
+      this._rtspShown = true;
+      if (this.rtsp.markShown) this.rtsp.markShown();
+    } else if (this.rtsp.creds) {
+      this.log("Frigate: RTSP on port 8554 (its login: eufy_nest.frigate_config in Home Assistant)");
     }
   }
 

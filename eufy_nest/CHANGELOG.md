@@ -6,6 +6,13 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.12.1 – 2026-12-26
+- Clips are found on a HomeBase 3 again: the HomeBase writes its clip times in local time, and the app read them as UTC – every clip came out an hour off its event (in Denmark) and none was fetched. Now read in Home Assistant's time zone, summer and winter
+- Live on EufyNest's page uses Home Assistant's own camera stream, like the dashboard card (the old way broke over the sidebar and the phone app). Opened outside Home Assistant, the page says to open live from the card instead of waiting
+- The settings no longer bounce between the app and the integration: only a real change is sent, once, and a value just received is never sent back. Two quick changes on the page can't bring the older one back any more
+- The Frigate password is logged only the first time it's made
+- New option "Log level": debug also logs why a clip wasn't matched (the closest clip and how far off it was)
+
 ## 0.12.0 – 2026-12-26
 - EufyNest's own page in Home Assistant's sidebar, made for a phone, in Danish and English, light and dark: cameras with live, the visits with clips, people, cars, settings and status
 - All settings in one place: the app keeps them, and the page and the integration change the same ones both ways. The integration's Configure now just links to the page (the old form stays under Advanced)

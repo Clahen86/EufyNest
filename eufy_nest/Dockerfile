@@ -2,7 +2,7 @@
 FROM docker.io/library/node:24-alpine
 # ffmpeg wraps the camera's own video for Home Assistant (copied, never re-encoded) - and, with detection on, reads a few
 # small frames of a clip
-RUN apk add --no-cache ffmpeg
+RUN apk add --no-cache ffmpeg tzdata
 # Frigate's RTSP server: MediaMTX v1.23.0 (MIT), its release for this machine, checked by SHA-256
 ARG TARGETARCH
 RUN set -e; case "$TARGETARCH" in \

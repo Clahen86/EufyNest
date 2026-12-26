@@ -117,3 +117,32 @@ test("round trip over the API: PUT /settings -> kept -> applied -> told to Home 
   await api.close();
   rt.stop();
 });
+
+test("the Frigate password is logged only the first time it's made - not on each toggle, not after a restart", () => {
+  const d = tmp();
+  const settings = new Settings(d, {});
+  const lines = [];
+  const { Rtsp } = require("../src/rtsp");
+  const mk = () => new Runtime(fakeBridge(), { dataDir: d, settings, log: (l) => lines.push(l), makeDetector: () => ({ stop() {}, faceprint: async () => null }),
+    makeRtsp: (dir) => { const r = new Rtsp({ dir, spawnFn: () => ({ on() {}, kill() {}, stdout: { on() {} }, stderr: { on() {} } }) }); r.start = () => {}; r.stop = () => {}; return r; } });
+  const rt = mk();
+  for (const on of [true, false, true, false, true]) { settings.set({ frigate: on }); rt.apply(settings.get()); }
+  rt.stop();
+  const rt2 = mk();
+  rt2.apply(settings.get(), true);
+  rt2.stop();
+  assert.equal(lines.filter((l) => /password/.test(l)).length, 1, lines.join("\n"));
+});
+
+test("regression 0.12.1: the same values again are no change (not written, not told); types like Home Assistant's are the same", () => {
+  const d = tmp();
+  const s = new Settings(d, {});
+  s.set({ clip_hours: 12 }, { from: "integration" });
+  assert.equal(s.lastChange().by, "integration");
+  const before = fs.statSync(path.join(d, "settings.json")).mtimeMs;
+  assert.deepEqual(s.set({ clip_hours: 12.0, face_threshold: "0.85", household: [] }, { from: "integration" }).changed, {});
+  assert.equal(fs.statSync(path.join(d, "settings.json")).mtimeMs, before, "not even written");
+  assert.deepEqual(s.set({ clip_hours: 6 }, { from: "ui" }).changed, { clip_hours: 6 });
+  assert.equal(s.lastChange().by, "ui");
+  assert.equal(s.get()._by, undefined, "(kept out of the settings themselves)");
+});

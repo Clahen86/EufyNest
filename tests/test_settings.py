@@ -103,3 +103,46 @@ async def test_page_actions_are_carried_out_and_answered(hass, addon):
     a.push("ui_action", {"event": "ui_action", "ref": "ui2", "action": "nonsense", "args": {}})
     await hass.async_block_till_done()
     assert ("ui_result", {"ref": "ui2", "ok": False, "result": {}, "error": "unknown action"}) in a.calls
+
+
+async def test_regression_0121_a_form_change_settles_after_one_round_trip(hass, addon):
+    """0.12.0 pushed settings back and forth (13 times in a row in a real log). One change here: one PUT, the add-on's
+    answer (its 'settings' event) is taken in, nothing goes back."""
+    entry = await setup(hass, addon_settings_adopted=True)
+    a = addon.instances[-1]
+    n = len(puts(addon))
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "clip_hours": 6})
+    await hass.async_block_till_done()
+    assert puts(addon)[n:] == [{"clip_hours": 6}], "only what changed, once"
+    # the add-on tells everyone (the real one broadcasts after a PUT)
+    a.addon_settings = dict(addon.addon_settings["settings"])
+    a.push("settings", {"settings": a.addon_settings, "capabilities": a.capabilities})
+    await hass.async_block_till_done()
+    assert len(puts(addon)) == n + 1, "its answer isn't sent back"
+    assert entry.runtime_data.last_by == "addon" or entry.runtime_data.last_by == "integration"
+
+
+async def test_regression_0121_two_quick_page_changes_never_bring_the_older_back(hass, addon):
+    """The race behind 'Frigate on, then off': the older change's handler must not push its stale value."""
+    entry = await setup(hass, addon_settings_adopted=True)
+    a = addon.instances[-1]
+    n = len(puts(addon))
+    base = dict(addon.addon_settings["settings"])
+    for v in ({**base, "frigate": True}, {**base, "frigate": True, "clip_hours": 12}):
+        a.addon_settings = dict(v)
+        addon.addon_settings = {"settings": dict(v), "saved": True, "integration": True}
+        a.push("settings", {"settings": dict(v), "capabilities": a.capabilities})
+    await hass.async_block_till_done()
+    assert len(puts(addon)) == n, "nothing sent back"
+    assert entry.options["frigate"] is True and entry.options["clip_hours"] == 12
+    assert entry.runtime_data.last_by == "addon"
+
+
+async def test_regression_0121_types_are_not_taken_for_a_change(hass, addon):
+    addon.addon_settings = {"settings": {**addon.addon_settings["settings"], "face_threshold": 0.85, "household": ["Anna"]},
+                            "saved": True, "integration": True}
+    entry = await setup(hass, addon_settings_adopted=True, clip_hours=24.0, face_threshold="0.85", household=["Anna "])
+    n = len(puts(addon))
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "notify_skip_known": False})
+    await hass.async_block_till_done()
+    assert len(puts(addon)) == n, "24.0 is 24, '0.85' is 0.85, 'Anna ' is 'Anna'"

@@ -92,6 +92,14 @@ class Rtsp {
     this.pushes = new Map();     // sn -> ffmpeg (a mains camera's P2P stream pushed in)
   }
 
+  /** The password was shown in the log: kept in the file, so it never is again (not after a restart or a toggle either). */
+  markShown() {
+    if (this.creds.shown) return;
+    this.creds.shown = true;
+    const { fresh, ...keep } = this.creds;
+    try { fs.writeFileSync(path.join(this.dir, "rtsp_auth.json"), JSON.stringify(keep), { mode: 0o600 }); } catch (_e) { /* memory */ }
+  }
+
   /** The cameras and which mains ones pull their own RTSP. -> the paths. */
   setCameras(cameras) {
     this.paths = slugs(cameras);

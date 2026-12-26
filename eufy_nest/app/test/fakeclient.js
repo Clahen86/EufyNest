@@ -2,12 +2,23 @@
 // A stand-in for eufy-security-client: made-up serials, no network.
 const { EventEmitter } = require("node:events");
 
+function localDate(wall) {
+  const [d, t] = wall.split(" "); const [y, mo, da] = d.split("-").map(Number); const [h, mi, se] = t.split(":").map(Number);
+  return new Date(y, mo - 1, da, h, mi, se);
+}
+
 class FakeStation {
   constructor(c, sn) { this.c = c; this.sn = sn; this.connected = true; this.props = { name: "HomeBase", model: "T8030", serialNumber: sn, guardMode: 1, currentMode: 1 }; }
   getSerial() { return this.sn; }
   getProperties() { return this.props; }
   isConnected() { return this.connected; }
   close() { this.connected = false; this.c.closes += 1; }
+  databaseQueryByDate(sns, from, to) {
+    this.c.byDate = { sns, from, to };
+    // like the library: the HomeBase's local wall clock "YYYY-MM-DD HH:mm:ss" read in the process's own zone
+    const rows = (this.c.dbRows || []).map((r) => ({ ...r, start_time: localDate(r.start_time), end_time: localDate(r.end_time) }));
+    setImmediate(() => this.c.emit("station database query by date", this, 0, rows));
+  }
   databaseQueryLatestInfo() { this.c.probes += 1; if (this.c.answers) setImmediate(() => this.c.emit("station database query latest", this, 0, [])); }
 }
 

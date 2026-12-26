@@ -100,8 +100,13 @@ class Settings {
   get() {
     const s = withNeeds({ ...this.options, ...(this.saved || {}) });
     delete s._integration;
+    delete s._by;
+    delete s._at;
     return s;
   }
+
+  /** Who changed the settings last ("ui" - the page, "integration" - Home Assistant's form) and when. */
+  lastChange() { return this.saved && this.saved._by ? { by: this.saved._by, at: this.saved._at || null } : null; }
 
   hasSaved() { return !!this.saved; }
 
@@ -116,7 +121,11 @@ class Settings {
     const now = this.get(), next = { ...now }, bad = [];
     for (const [k, v] of Object.entries(incoming || {})) {
       if (!SPEC[k]) continue;
-      const val = k === "household" && Array.isArray(v) ? [...new Set(v.map((n) => String(n).trim()).filter(Boolean))] : v;
+      let val = k === "household" && Array.isArray(v) ? [...new Set(v.map((n) => String(n).trim()).filter(Boolean))] : v;
+      // the same shape as the integration keeps them: 24.0 is 24, "0.85" is 0.85
+      const def = SPEC[k][0];
+      if (typeof def === "number" && typeof val === "string" && val.trim() !== "" && Number.isFinite(Number(val))) val = Number(val);
+      if (typeof def === "number" && Number.isInteger(def) && typeof val === "number" && Math.abs(val - Math.round(val)) < 1e-9 && !String(def).includes(".")) val = Math.round(val);
       if (!SPEC[k][1](val)) { bad.push(k); continue; }
       next[k] = val;
     }
@@ -131,11 +140,14 @@ class Settings {
     }
     if (Object.keys(blocked).length) throw Object.assign(new Error("needed"), { code: "needed", blocked });
     const final = withNeeds(next);
-    this.saved = { ...final, _integration: this.hasIntegration() || from === "integration" };
+    const changedKeys = Object.keys(SPEC).filter((k) => JSON.stringify(now[k]) !== JSON.stringify(final[k]));
+    if (!changedKeys.length && this.saved && (this.hasIntegration() || from !== "integration")) return { changed: {}, settings: final };  // nothing new: not even written
+    const by = changedKeys.length ? { _by: from, _at: Date.now() } : { _by: this.saved && this.saved._by, _at: this.saved && this.saved._at };
+    this.saved = { ...final, ...by, _integration: this.hasIntegration() || from === "integration" };
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(this.saved), { mode: 0o600 });
     fs.renameSync(tmp, this.file);
-    const changed = Object.fromEntries(Object.keys(SPEC).filter((k) => JSON.stringify(now[k]) !== JSON.stringify(final[k])).map((k) => [k, final[k]]));
+    const changed = Object.fromEntries(changedKeys.map((k) => [k, final[k]]));
     return { changed, settings: final };
   }
 }

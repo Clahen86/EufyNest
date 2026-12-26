@@ -6,7 +6,7 @@ const T = {
     tabs: { cams: "Kameraer", visits: "Besøg", people: "Personer", cars: "Biler", settings: "Indstillinger", status: "Status" },
     battery: "Batteri", solar: "Sol", mains: "Fast strøm", charging: "lader", offline: "Offline", lowOff: "Offline – lavt batteri",
     signal: ["Intet signal", "Svagt signal", "Godt signal", "Stærkt signal", "Fuldt signal"],
-    live: "Live", close: "Luk", liveLeft: "Stopper om {s} sek. for at spare batteriet", liveMains: "Fast strøm – ingen tidsgrænse", liveStart: "Henter live …", liveFailed: "Kameraet svarede ikke. Prøv igen om lidt.",
+    live: "Live", close: "Luk", liveLeft: "Stopper om {s} sek. for at spare batteriet", liveMains: "Fast strøm – ingen tidsgrænse", liveStart: "Henter live …", liveFailed: "Kameraet svarede ikke. Prøv igen om lidt.", liveNoHa: "Live kan ikke åbnes her. Åbn live fra kortet på dit dashboard.", liveEnded: "Live er stoppet for at spare batteriet.",
     noCams: "Ingen kameraer endnu. Er appen logget ind hos Eufy?",
     all: "Alle", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
     person: "Person", car: "Bil", animal: "Dyr", rang: "ringede på", motion: "Bevægelse", unknown: "Ukendt person", maybe: "måske",
@@ -77,7 +77,7 @@ const T = {
     tabs: { cams: "Cameras", visits: "Visits", people: "People", cars: "Cars", settings: "Settings", status: "Status" },
     battery: "Battery", solar: "Solar", mains: "Mains", charging: "charging", offline: "Offline", lowOff: "Offline – low battery",
     signal: ["No signal", "Weak signal", "Good signal", "Strong signal", "Full signal"],
-    live: "Live", close: "Close", liveLeft: "Stops in {s} s to save the battery", liveMains: "Mains – no time limit", liveStart: "Getting live …", liveFailed: "The camera didn't answer. Try again in a moment.",
+    live: "Live", close: "Close", liveLeft: "Stops in {s} s to save the battery", liveMains: "Mains – no time limit", liveStart: "Getting live …", liveFailed: "The camera didn't answer. Try again in a moment.", liveNoHa: "Live can't be opened here. Open live from the card on your dashboard.", liveEnded: "Live stopped to save the battery.",
     noCams: "No cameras yet. Is the app logged in to Eufy?",
     all: "All", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
     person: "Person", car: "Car", animal: "Animal", rang: "rang the bell", motion: "Motion", unknown: "Unknown person", maybe: "maybe",
@@ -423,39 +423,57 @@ function render() {
 
 /* ---------- live ---------- */
 
+let liveSession = null;
+function loadScript(src) {
+  return new Promise((ok, fail) => { const el = document.createElement("script"); el.src = src; el.onload = ok; el.onerror = fail; document.head.appendChild(el); });
+}
+
 function openLive(sn) {
   const c = S.cameras.find((x) => x.sn === sn);
   if (!c || !c.online) return;
   const max = c.live_max;
-  let left = max;
   const sheet = $("#sheet");
-  sheet.innerHTML = `<div class="panel"><h3>${esc(c.name)}</h3><div class="livebox" style="background-image:url('api/snapshot/${esc(sn)}.jpg?t=${c.snapshot_at || 0}')">
-    <img id="liveimg" alt="" src="api/live/${esc(sn)}.mjpg?t=${Date.now()}" onload="this.parentNode.classList.add('on')" onerror="this.parentNode.classList.add('failed')">
-    <span class="livemsg wait">${t.liveStart}</span><span class="livemsg fail">${t.liveFailed}</span>
-    <span class="chip count" id="livecount"><i class="rec"></i>${t.live}</span></div><p class="muted small" id="livetxt">${max ? fmt(t.liveLeft, { s: left }) : t.liveMains}</p>
+  sheet.innerHTML = `<div class="panel"><h3>${esc(c.name)}</h3><div class="livebox" id="livebox" style="background-image:url('api/snapshot/${esc(sn)}.jpg?t=${c.snapshot_at || 0}')">
+    <video id="livevideo" muted playsinline autoplay></video>
+    <span class="livemsg" id="livemsg">${t.liveStart}</span>
+    <span class="chip count" id="livecount"><i class="rec"></i>${t.live}</span></div><p class="muted small" id="livetxt">${max ? fmt(t.liveLeft, { s: max }) : t.liveMains}</p>
     <div class="actions"><button class="primary" data-close>${t.close}</button></div></div>`;
   sheet.hidden = false;
+  const video = $("#livevideo");
+  let left = max;
   clearInterval(openLive.timer);
-  if (max) {
-    openLive.timer = setInterval(() => {
-      left -= 1;
-      const el = $("#livetxt");
-      if (el) el.textContent = fmt(t.liveLeft, { s: left }).replace(/&amp;/g, "&");
-      if (left <= 0) closeSheet();
-    }, 1000);
-  }
+  liveSession = new LiveSession({
+    hass: parentHass(window), sn, maxSeconds: max,
+    play: (url) => playHls(video, url, loadScript),
+    onState: (state) => {
+      const box = $("#livebox"), msg = $("#livemsg");
+      if (!box) return;
+      box.classList.toggle("on", state === "live");
+      const text = { starting: t.liveStart, no_ha: t.liveNoHa, no_camera: t.liveNoHa, failed: t.liveFailed, ended: t.liveEnded }[state];
+      if (msg) { msg.textContent = text || ""; msg.hidden = !text; }
+      if (state === "no_ha" || state === "no_camera" || state === "failed") { const tx = $("#livetxt"); if (tx) tx.hidden = true; }
+      if (state === "live" && max) {
+        openLive.timer = setInterval(() => {
+          left -= 1;
+          const el = $("#livetxt");
+          if (el) el.textContent = fmt(t.liveLeft, { s: Math.max(0, left) }).replace(/&amp;/g, "&");
+          if (left <= 0) clearInterval(openLive.timer);
+        }, 1000);
+      }
+    },
+  });
+  liveSession.start();
 }
 
 function closeSheet() {
   clearInterval(openLive.timer);
-  const img = $("#liveimg");
-  if (img) img.src = "";  // (the stream stops at once - the camera goes back to sleep)
+  if (liveSession) { liveSession.stop(); liveSession = null; }  // (stopped at once - the camera goes back to sleep)
   $("#sheet").hidden = true;
   $("#sheet").innerHTML = "";
   guideOpen = false;
 }
 
-document.addEventListener("visibilitychange", () => { if (document.hidden && $("#liveimg")) closeSheet(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && liveSession) closeSheet(); });
 
 /* ---------- guide ---------- */
 

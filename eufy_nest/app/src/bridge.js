@@ -8,6 +8,7 @@
  */
 const { EventEmitter } = require("node:events");
 const { classify } = require("./power");
+const { fixRows } = require("./localtime");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -46,6 +47,7 @@ class Bridge extends EventEmitter {
     this.snapAt = new Map();    // sn -> ms of the last picture
     this._probes = new Map();   // sn -> resolve
     this._queries = new Map();  // station sn -> resolve(rows)
+    this.timeZone = opts.timeZone || process.env.TZ || null;  // the home's zone (Home Assistant's): the HomeBase's clock
     this._downloads = new Map(); // device sn -> {start, finish}
   }
 
@@ -117,7 +119,8 @@ class Bridge extends EventEmitter {
     }
     c.on("station database query by date", (s, code, data) => {
       const done = this._queries.get(s.getSerial());
-      if (done) { this._queries.delete(s.getSerial()); done(Array.isArray(data) ? data : []); }
+      // (the HomeBase's local times, read again in the home's zone - see localtime.js)
+      if (done) { this._queries.delete(s.getSerial()); done(fixRows(Array.isArray(data) ? data : [], this.timeZone)); }
     });
     c.on("station download start", (s, d, meta, video, audio) => {
       const w = this._downloads.get(d.getSerial());
@@ -217,7 +220,8 @@ class Bridge extends EventEmitter {
     return new Promise((resolve) => {
       const t = setTimeout(() => { this._queries.delete(stationSn); resolve([]); }, answerMs);
       this._queries.set(stationSn, (rows) => { clearTimeout(t); resolve(rows.filter((r) => r.device_sn === deviceSn)); });
-      try { s.databaseQueryByDate([deviceSn], new Date(from), new Date(to)); }
+      // (asked by whole days, written in the process's zone: widened by half a day so the home's day is always in it)
+      try { s.databaseQueryByDate([deviceSn], new Date(from - 12 * 3600e3), new Date(to + 12 * 3600e3)); }
       catch (_e) { clearTimeout(t); this._queries.delete(stationSn); resolve([]); }
     });
   }

@@ -6,12 +6,24 @@
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const { debug } = require("./log");
 
 function pick(rows, from, to) {
   const hits = (rows || []).filter((r) => r.storage_path && toMs(r.end_time) >= from && toMs(r.start_time) <= to);
   if (!hits.length) return null;
   const mid = (from + to) / 2;
   return hits.sort((a, b) => Math.abs(toMs(a.start_time) - mid) - Math.abs(toMs(b.start_time) - mid))[0];
+}
+
+/** Why nothing matched: how many rows, and the closest one's distance from the event (for the debug log). */
+function nearest(rows, from, to) {
+  const mid = (from + to) / 2;
+  const withPath = (rows || []).filter((r) => r.storage_path);
+  if (!withPath.length) return { rows: (rows || []).length, closest: null };
+  const best = withPath.reduce((a, b) => (Math.abs(toMs(a.start_time) - mid) <= Math.abs(toMs(b.start_time) - mid) ? a : b));
+  const s = toMs(best.start_time), e = toMs(best.end_time);
+  const off = e < from ? e - from : s > to ? s - to : 0;  // (ms outside the window: minus = before it)
+  return { rows: (rows || []).length, closest: { start: new Date(s).toISOString(), end: new Date(e).toISOString(), off_s: Math.round(off / 1000) } };
 }
 
 function toMs(v) {
@@ -71,6 +83,11 @@ class ClipFetcher {
       const rows = method === "database" ? await this.bridge.queryClips(sn, from, to)
         : (this.bridge.eventClips ? await this.bridge.eventClips(sn, from, to) : []);
       const hit = pick(rows, from, to);
+      if (!hit) {
+        const n = nearest(rows, from, to);
+        debug(`no clip matched via ${method} for a camera ending ${String(sn).slice(-4)}: window ${new Date(from).toISOString()} - ${new Date(to).toISOString()}, `
+          + `${n.rows} rows${n.closest ? `, closest ${n.closest.start} - ${n.closest.end} (${n.closest.off_s} s outside)` : ""}`);
+      }
       if (hit) {
         this.methods.worked(station, method);
         console.log(`clip found for a camera ending ${String(sn).slice(-4)} via ${method === "database" ? "the station's database" : "Eufy's event list"}`);
@@ -117,4 +134,4 @@ class ClipFetcher {
   }
 }
 
-module.exports = { ClipFetcher, ClipMethods, toMs, METHODS };
+module.exports = { ClipFetcher, ClipMethods, toMs, nearest, pick, METHODS };

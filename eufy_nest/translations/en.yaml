@@ -13,6 +13,9 @@ configuration:
   install_integration:
     name: Install the integration
     description: Puts EufyNest's integration into Home Assistant when it's missing (and updates its own copy). A copy from HACS or made by hand is never touched.
+  log_level:
+    name: Log level
+    description: "debug also logs why things happened (for example why a clip wasn't matched). Normally info."
   station_ips:
     name: HomeBase address
     description: Only if the HomeBase isn't found by itself - its serial number and IP address.

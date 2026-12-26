@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import time
 from pathlib import Path
 
 import voluptuous as vol
@@ -39,6 +40,9 @@ class Runtime:
     teacher: Teacher | None = None
     plates: Plates | None = None
     frigate: FrigateFindings | None = None
+    seen: dict | None = None  # the add-on's settings as last received (normalised) - what "no change" is measured against
+    last_by: str | None = None  # who changed the settings last: "addon" (its page) or "integration" (the form)
+    last_at: float | None = None
 
 
 type EufyNestConfigEntry = ConfigEntry[Runtime]
@@ -149,7 +153,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
 
     def changed(kind: str, data: dict) -> None:
         if kind == "settings" and client.addon_settings is not None:
-            adopt(hass, entry)  # changed on the add-on's page: mirrored here
+            entry.runtime_data.last_by, entry.runtime_data.last_at = "addon", time.time()
+            adopt(hass, entry)  # changed on the add-on's page: mirrored here (and never sent back)
         if kind == "ui_action":
             hass.async_create_task(ui_action(hass, entry, data))
             return
@@ -267,42 +272,94 @@ def _synced(o: dict) -> dict:
     return {k: o.get(k, v) for k, v in SYNCED.items()}
 
 
+def normalise(d: dict) -> dict:
+    """The synced settings in one shape, the same as the add-on keeps them: types of the defaults, the household's names
+    trimmed and once each - so "0.85" and 0.85, or ["Anna "] and ["Anna"], are never taken for a change."""
+    out: dict = {}
+    for k, default in SYNCED.items():
+        v = d.get(k, default)
+        try:
+            if isinstance(default, bool):
+                v = bool(v)
+            elif isinstance(default, int):
+                v = int(round(float(v)))
+            elif isinstance(default, float):
+                v = round(float(v), 4)
+            elif isinstance(default, list):
+                v = list(v or [])
+                if k == "household":
+                    v = list(dict.fromkeys(str(n).strip() for n in v if str(n).strip()))
+            elif isinstance(default, dict):
+                v = dict(v or {})
+            else:
+                v = str(v or "")
+        except (TypeError, ValueError):
+            v = default
+        out[k] = v
+    return out
+
+
 async def sync_settings(hass: HomeAssistant, entry: EufyNestConfigEntry, push: bool = False) -> None:
-    """All settings live in the add-on (its page and this integration change the same ones). The first time, this
-    integration's own settings are handed over (an existing install keeps everything). After that the add-on's count when
-    it (re)connects - a change on its page while Home Assistant was away isn't undone - and a change made here (the
-    advanced form, push=True) is sent there."""
-    client = entry.runtime_data.client
-    o = dict(entry.options)
+    """All settings live in the add-on (its page and this integration change the same ones).
+
+    At a (re)connect the add-on's are read: the first time ever, this integration's own are handed over (an existing install
+    keeps everything); after that the add-on's count - a change on its page while Home Assistant was away isn't undone.
+    A change made here (push=True: the advanced form) is sent - only the keys that differ from what the add-on last said,
+    normalised the same way on both sides; a value just received from the add-on is never sent back (no ping-pong)."""
+    rt = entry.runtime_data
+    client = rt.client
+    if push:
+        if rt.seen is None:
+            return  # nothing heard from the add-on yet: the next connect sorts it out
+        mine = normalise(_synced(entry.options))
+        change = {k: v for k, v in mine.items() if rt.seen.get(k) != v}
+        if not change:
+            return  # (an echo of what the add-on said, or nothing that matters)
+        try:
+            body = await client.put_settings(change)
+        except AddonError as err:
+            _LOGGER.warning("EufyNest: the app didn't take the settings: %s", err)
+            return
+        rt.last_by, rt.last_at = "integration", time.time()
+        _received(hass, entry, body.get("settings") or {**rt.seen, **change})
+        return
     try:
         got = await client.get_settings()
     except AddonError:
         return  # an older add-on or not answering: tried again when it's back
     there = dict(got.get("settings") or {})
-    client.addon_settings = there
-    change: dict = {}
     if not got.get("integration"):
         # never had ours: ours, with the add-on's own old options where we have nothing yet
-        change = {k: o[k] if k in o else there.get(k, v) for k, v in SYNCED.items()}
-    elif push:
-        change = {k: o[k] for k in SYNCED if k in o and o[k] != there.get(k, SYNCED[k])}
-    if change:
+        o = dict(entry.options)
+        change = normalise({k: o[k] if k in o else there.get(k, v) for k, v in SYNCED.items()})
         try:
-            await client.put_settings(change)
+            body = await client.put_settings(change)
+            there = body.get("settings") or {**there, **change}
         except AddonError as err:
             _LOGGER.warning("EufyNest: the app didn't take the settings: %s", err)
             return
+    _received(hass, entry, there)
+
+
+def _received(hass: HomeAssistant, entry: EufyNestConfigEntry, there: dict) -> None:
+    """The add-on's settings, as it says them: remembered, and mirrored into this entry when they differ."""
+    rt = entry.runtime_data
+    rt.client.addon_settings = dict(there)
+    rt.seen = normalise({**SYNCED, **there})
     adopt(hass, entry)
 
 
 def adopt(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
     """The add-on's settings (the one place) mirrored into this entry - only when they differ."""
-    there = entry.runtime_data.client.addon_settings
+    rt = entry.runtime_data
+    there = rt.client.addon_settings
     if not there:
         return
+    if rt.seen is None or rt.client.addon_settings is not None:
+        rt.seen = normalise({**SYNCED, **there})
     o = dict(entry.options)
-    new = {**o, **_synced({**SYNCED, **there}), "addon_settings_adopted": True}
-    if new != o:
+    new = {**o, **rt.seen, "addon_settings_adopted": True}
+    if normalise(_synced(o)) != rt.seen or not o.get("addon_settings_adopted"):
         hass.config_entries.async_update_entry(entry, options=new)
 
 
