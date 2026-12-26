@@ -12,6 +12,7 @@ const { ClipQueue, ClipStore } = require("./clips");
 const { ClipFetcher } = require("./fetch");
 const { Pipeline } = require("./pipeline");
 const { Detector } = require("./detect");
+const { Faces } = require("./faces");
 
 const DATA = process.env.DATA_DIR || "/data";
 const PORT = Number(process.env.PORT || 8765);
@@ -75,10 +76,13 @@ async function main() {
   // detection needs the clips: it runs on them, after the event (off by default)
   const detector = o.detect && queue ? new Detector({ model: process.env.MODEL || "/app/model/ssd_mobilenet_v1_12.onnx" }) : null;
   if (o.detect && !queue) console.log("Detection needs \"Fetch clips\" on - it runs on the clips");
-  const pipeline = new Pipeline({ bridge, visits, queue, store, detector });
+  // faces ride on the detection (they crop its person frames); Eufy's own names need nothing more. On only from Home
+  // Assistant (set_faces), per camera
+  const faces = new Faces({ store });
+  const pipeline = new Pipeline({ bridge, visits, queue, store, detector, faces });
   store.prune();
   setInterval(() => store.prune(), 3600e3).unref();
-  const api = new Api({ bridge, live, watchdog, token: tok, version: VERSION, liveMax: o.live_max_seconds || 120, visits, store, queue, detector });
+  const api = new Api({ bridge, live, watchdog, token: tok, version: VERSION, liveMax: o.live_max_seconds || 120, visits, store, queue, detector, faces });
   await api.listen(PORT);
   console.log(`EufyNest ${VERSION} on port ${PORT}`);
   await announce(tok);

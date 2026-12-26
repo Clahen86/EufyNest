@@ -16,3 +16,13 @@ start_live:
           integration: eufy_nest
           domain: camera
           multiple: true
+teach_face:
+  fields:
+    visit_id:
+      required: true
+      selector:
+        text:
+    name:
+      required: true
+      selector:
+        text:

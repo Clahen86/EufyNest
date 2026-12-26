@@ -55,6 +55,23 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                             pass
         return handle
 
+    async def teach_face(call: ServiceCall) -> None:
+        """This visit's best face added to a person in CompreFace (the person is made if missing)."""
+        from homeassistant.exceptions import HomeAssistantError
+
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            client = entry.runtime_data.client
+            if call.data["visit_id"] in client.visits:
+                try:
+                    await client.call("teach_face", visit=call.data["visit_id"], name=call.data["name"])
+                except AddonError as err:
+                    raise HomeAssistantError(str(err)) from err
+                return
+        raise HomeAssistantError("No such visit")
+
+    hass.services.async_register(DOMAIN, "teach_face", teach_face,
+                                 schema=vol.Schema({vol.Required("visit_id"): cv.string, vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=60))}))
+
     schema = vol.Schema({vol.Required("entity_id"): cv.entity_ids})
     hass.services.async_register(DOMAIN, "start_live", live("live_start"), schema=schema)
     hass.services.async_register(DOMAIN, "stop_live", live("live_stop"), schema=schema)
@@ -81,9 +98,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         raise ConfigEntryNotReady(f"The EufyNest add-on isn't answering: {err}") from err
 
     # one notification per visit - only to the phones picked in the options (none: off)
-    notifier = Notifier(hass, list(entry.options.get("notify") or []), entry.options.get("notify_on"))
+    notifier = Notifier(hass, list(entry.options.get("notify") or []), entry.options.get("notify_on"),
+                        skip_known=bool(entry.options.get("notify_skip_known")))
 
     def changed(kind: str, data: dict) -> None:
+        if kind == "online" and data.get("online"):
+            hass.async_create_task(send_faces(entry))  # the add-on (re)started: it hears the face settings again
         if kind == "health":
             _health_issue(hass, entry, client)
         if kind == "auth" and client.auth:
@@ -93,6 +113,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id), kind, data)
 
     entry.runtime_data = Runtime(client, client.listen(changed), notifier)
+    await send_faces(entry)
     entry.async_on_unload(entry.add_update_listener(_options_changed))
     _health_issue(hass, entry, client)
     if client.auth:
@@ -133,7 +154,22 @@ def _health_issue(hass: HomeAssistant, entry: EufyNestConfigEntry, client: Addon
         ir.async_delete_issue(hass, DOMAIN, issue)
 
 
+async def send_faces(entry: EufyNestConfigEntry) -> None:
+    """Faces to the add-on: on/off, CompreFace's address and key, the threshold and which cameras may - in its memory only."""
+    o, client = entry.options, entry.runtime_data.client
+    # on only once every camera's own switch is known - a camera switched off is never briefly "allowed" at a start
+    cams = [sn for sn, d in client.devices.items() if d.get("camera")]
+    ready = all(sn in client.face_cameras for sn in cams)
+    try:
+        await client.call("set_faces", enabled=bool(o.get("faces")) and ready, url=o.get("compreface_url") or None, key=o.get("compreface_key") or None,
+                          threshold=float(o.get("face_threshold") or 0.85), cameras=dict(client.face_cameras))
+    except AddonError:
+        pass  # told again when the add-on is back
+
+
 async def _options_changed(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
+    await send_faces(entry)
+    entry.runtime_data.notifier.skip_known = bool(entry.options.get("notify_skip_known"))
     entry.runtime_data.notifier.targets = [t.removeprefix("notify.") for t in entry.options.get("notify") or []]
     if entry.options.get("notify_on"):
         entry.runtime_data.notifier.on_kinds = list(entry.options["notify_on"])

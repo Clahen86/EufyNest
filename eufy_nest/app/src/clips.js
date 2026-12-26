@@ -41,6 +41,24 @@ class ClipStore {
 
   bytes() { return this.files().reduce((s, f) => s + f.size, 0); }
 
+  /** A clip and everything made from it (its best frames, the face crops) - they go together. */
+  removeClip(id) {
+    const f = this.file(id);
+    if (f) this._rm(f);
+    for (const x of this.files()) if (x.name.startsWith(`${id}-`) && x.name.endsWith(".jpg")) this._rm(x.path);
+  }
+
+  /** Frames and face crops whose clip is gone. */
+  _orphans() {
+    const names = new Set(this.files().map((f) => f.name));
+    const gone = [];
+    for (const f of this.files()) {
+      const m = /^(.+?)-(person|car|animal)(-face)?\.jpg$/.exec(f.name);
+      if (m && !names.has(`${m[1]}.mp4`)) { this._rm(f.path); gone.push(f.name); }
+    }
+    return gone;
+  }
+
   /** Too old, or over the size cap (oldest first). Run after every new clip and every hour. */
   prune() {
     const life = (this.hours > 0 ? this.hours : 1) * 3600e3;
@@ -55,14 +73,13 @@ class ClipStore {
       gone.push(f.name);
       total -= f.size;
     }
-    return gone;
+    return gone.concat(this._orphans());  // a clip's frames and face crops go with it
   }
 
   /** hours = 0: a clip is deleted once it has been fetched. */
   used(id) {
     if (this.hours > 0) return;
-    const f = this.file(id);
-    if (f) setTimeout(() => this._rm(f), 60e3).unref?.();  // (a minute: a phone that asks for it in parts gets all of it)
+    if (this.file(id)) setTimeout(() => this.removeClip(id), 60e3).unref?.();  // (a minute: a phone that asks for it in parts gets all of it)
   }
 
   _rm(p) { try { fs.unlinkSync(p); } catch (_e) { /* already gone */ } }

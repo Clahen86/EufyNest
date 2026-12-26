@@ -32,7 +32,11 @@ the batteries.
   clip, by a small model inside the add-on (SSD MobileNet v1 - MIT/Apache-2.0), at the lowest priority. Notifications only
   for what you pick - by default a person or a ring - and none for a false alarm.
 
-Coming later, each one you can turn on or leave off: faces, and who is home. Left off,
+- **Faces** (off by default): Eufy's own names, and your own CompreFace if you have one - "Mor ved Fordør", "Ukendt person
+  ved Fordør" - with a switch per camera and no notification for known people if you like. Recognising strangers is
+  personal data under the GDPR: see the add-on's documentation before turning it on.
+
+Coming later, each one you can turn on or leave off: who is home. Left off,
 EufyNest is just your cameras in Home Assistant.
 
 ## Install

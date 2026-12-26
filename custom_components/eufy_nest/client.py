@@ -35,6 +35,7 @@ class AddonClient:
         self.features: dict[str, bool] = {}
         self.always_live: dict[str, bool] = {}  # sn -> Home Assistant's "always live" switch
         self.detect: dict[str, Any] | None = None  # the add-on's detection stats (None: detection off)
+        self.face_cameras: dict[str, bool] = {}  # sn -> Home Assistant's "face recognition" switch
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._ids = itertools.count(1)
         self._wait: dict[int, asyncio.Future] = {}

@@ -129,9 +129,20 @@ class EufyNestOptions(OptionsFlow):
     """Which phones get one notification per visit (none: no notifications - the default)."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data={**self.config_entry.options, "notify": list(user_input.get("notify") or []),
-                                                 "notify_on": list(user_input.get("notify_on") or ["person", "ring"])})
+            url = (user_input.get("compreface_url") or "").strip().rstrip("/")
+            key = (user_input.get("compreface_key") or "").strip()
+            if (url or key) and not await self._compreface_ok(url, key):
+                errors["base"] = "compreface_failed"
+            else:
+                return self.async_create_entry(data={
+                    **self.config_entry.options, "notify": list(user_input.get("notify") or []),
+                    "notify_on": list(user_input.get("notify_on") or ["person", "ring"]),
+                    "notify_skip_known": bool(user_input.get("notify_skip_known")),
+                    "faces": bool(user_input.get("faces")), "compreface_url": url, "compreface_key": key,
+                    "face_threshold": float(user_input.get("face_threshold") or 0.85)})
+        o = self.config_entry.options
         phones = sorted(s for s in (self.hass.services.async_services().get("notify") or {}) if s.startswith("mobile_app_"))
         now = [t for t in self.config_entry.options.get("notify") or [] if t in phones]
         schema = vol.Schema({
@@ -140,5 +151,24 @@ class EufyNestOptions(OptionsFlow):
             vol.Optional("notify_on", default=self.config_entry.options.get("notify_on") or ["person", "ring"]): SelectSelector(
                 SelectSelectorConfig(options=["person", "car", "animal", "ring", "any"], multiple=True, mode=SelectSelectorMode.LIST,
                                      translation_key="notify_on")),
+            vol.Optional("notify_skip_known", default=bool(o.get("notify_skip_known"))): bool,
+            # faces: off by default; Eufy's own names, and CompreFace if its address and key are given (checked here)
+            vol.Optional("faces", default=bool(o.get("faces"))): bool,
+            vol.Optional("compreface_url", description={"suggested_value": o.get("compreface_url") or ""}): str,
+            vol.Optional("compreface_key", description={"suggested_value": o.get("compreface_key") or ""}): str,
+            vol.Optional("face_threshold", default=float(o.get("face_threshold") or 0.85)): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=0.99)),
         })
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
+
+    async def _compreface_ok(self, url: str, key: str) -> bool:
+        """A test call: CompreFace's list of people, with the recognition key."""
+        if not url or not key:
+            return False
+        import aiohttp
+
+        try:
+            async with async_get_clientsession(self.hass).get(f"{url}/api/v1/recognition/subjects", headers={"x-api-key": key},
+                                                              timeout=aiohttp.ClientTimeout(total=10)) as r:
+                return r.status == 200
+        except (aiohttp.ClientError, TimeoutError, ValueError):
+            return False

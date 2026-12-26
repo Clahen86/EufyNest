@@ -1,5 +1,12 @@
 # Changelog – EufyNest
 
+## 0.5.0 – not released
+- Faces (off by default): Eufy's own face recognition (the name on the person event) and, if you have it, CompreFace - the person in the visit's best frames is cropped and sent to it, at most 3 per visit
+- Combined: Eufy's name first, CompreFace when Eufy has none, the more certain one when they differ; a weak match shows as "maybe"; nobody known is "Unknown person"
+- A "Face recognition" switch per camera, "no notification for known people", and the text "Mor ved Fordør" / "Ukendt person ved Fordør"
+- teach_face: adds a visit's best face to a person in CompreFace
+- Face crops are deleted with their clip, and go nowhere but your own CompreFace
+
 ## 0.4.0 – not released
 - Recognises person, car and animal on the fetched clips (turn on "Recognise", needs "Fetch clips"): a few small frames per clip, by a small model in the add-on - lowest priority, one thread, skipped when the CPU is busy, at most 20 s per clip
 - The visit gets its labels and the best frame per label; a frame with the person (or car, animal) becomes the visit's picture. Nothing found and no person from Eufy: "ingen" - no notification

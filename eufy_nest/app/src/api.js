@@ -8,7 +8,7 @@
  *   GET  /visit/<id>.jpg         a visit's best picture
  *   WS   /ws                     {id, cmd, ...} -> {id, ok, result|error}; events pushed as {event, ...}
  * Commands: state, login {code|captcha}, set_guard_mode {sn, mode}, set_always_live {sn, on}, live_start {sn}, live_stop {sn},
- *           health
+ *           set_faces {enabled, url, key, threshold, cameras}, teach_face {visit, name}, health
  */
 const http = require("node:http");
 const fs = require("node:fs");
@@ -29,8 +29,10 @@ function tokenOf(req) {
 const SN = /^[A-Za-z0-9]{6,32}$/;
 
 class Api {
-  constructor({ bridge, live, watchdog, token, version = "dev", liveMax = 120, visits = null, store = null, queue = null, detector = null }) {
+  constructor({ bridge, live, watchdog, token, version = "dev", liveMax = 120, visits = null, store = null, queue = null, detector = null,
+                faces = null }) {
     this.detector = detector;
+    this.faces = faces;
     this.bridge = bridge;
     this.visits = visits;
     this.store = store;
@@ -150,7 +152,7 @@ class Api {
     switch (msg.cmd) {
       case "state":
         return { ...this.bridge.state(), health: this.watchdog ? this.watchdog.all() : {}, version: this.version, live_max: this.liveMax,
-                 visits: this.visits ? this.visits.list() : [], features: { clips: !!this.queue, keep_ready: !!this.live.keepReady, detect: !!this.detector },
+                 visits: this.visits ? this.visits.list() : [], features: { clips: !!this.queue, keep_ready: !!this.live.keepReady, detect: !!this.detector, faces: !!this.faces },
                  detect: this.detector ? this.detector.stats : null };
       case "health":
         return this.watchdog ? this.watchdog.all() : {};
@@ -165,6 +167,17 @@ class Api {
         if (!SN.test(String(msg.sn || ""))) throw new Error("bad camera");
         this.live.setAlways(msg.sn, !!msg.on);
         return { always: [...this.live.always], kept: [...this.live.kept.keys()] };
+      case "set_faces":
+        // from Home Assistant on every connect: on/off, CompreFace's address and key, threshold, cameras - kept in memory only
+        if (!this.faces) return { faces: false };
+        this.faces.configure(msg);
+        return { faces: this.faces.cfg.enabled, compreface: !!(this.faces.cfg.url && this.faces.cfg.key) };
+      case "teach_face": {
+        if (!this.faces) throw new Error("faces need the clips and detection");
+        const raw = this.visits && this.visits.raw(String(msg.visit || ""));
+        if (!raw) throw new Error("no such visit");
+        return this.faces.teach(raw.id, msg.name, raw.personHits);
+      }
       case "live_start":
         if (SN.test(String(msg.sn || ""))) this.live.allow(msg.sn);
         return {};

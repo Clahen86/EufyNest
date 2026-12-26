@@ -119,6 +119,9 @@
             }
           }
         }
+      },
+      "faces": {
+        "name": "Face recognition"
       }
     }
   },
@@ -148,6 +151,20 @@
           "description": "The camera."
         }
       }
+    },
+    "teach_face": {
+      "name": "Teach a face",
+      "description": "Adds this visit's best face to a person in CompreFace (made if missing).",
+      "fields": {
+        "visit_id": {
+          "name": "Visit",
+          "description": "The visit's id (in the Visit event)."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Who it is."
+        }
+      }
     }
   },
   "options": {
@@ -157,9 +174,17 @@
         "description": "One notification per visit, with the picture, the cameras in order and a link to the clip - updated when more happens, not sent again. Pick no phone for no notifications. Car and animal need the add-on's detection.",
         "data": {
           "notify": "Phones",
-          "notify_on": "Notify on"
+          "notify_on": "Notify on",
+          "notify_skip_known": "No notification for known people",
+          "faces": "Face recognition (off by default)",
+          "compreface_url": "CompreFace address (optional)",
+          "compreface_key": "CompreFace recognition key",
+          "face_threshold": "Similarity threshold"
         }
       }
+    },
+    "error": {
+      "compreface_failed": "CompreFace didn't answer with that address and key."
     }
   },
   "selector": {

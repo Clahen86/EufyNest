@@ -36,7 +36,7 @@ class Visits extends EventEmitter {
       this.n += 1;
       v = { id: `${new Date(at).toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${this.n}`, start: at, end: at, last: at,
             cameras: [], kinds: [], rang: false, picture: null, clips: [], open: true, best: {}, detected: 0, picture_frame: null,
-            detect_ms: 0 };
+            detect_ms: 0, people: null, personHits: [] };
       this.open = v;
       this.recent.unshift(v);
       this.recent.length = Math.min(this.recent.length, this.keep);
@@ -77,6 +77,7 @@ class Visits extends EventEmitter {
     if (!v) return null;
     v.detected += 1;
     v.detect_ms += result.ms || 0;
+    if (result.labels && result.labels.person && result.labels.person.file) v.personHits.push({ ...result.labels.person, sn });
     for (const [label, hit] of Object.entries(result.labels || {})) {
       const was = v.best[label];
       if (!was || hit.area > was.area) v.best[label] = { ...hit, sn };
@@ -87,6 +88,16 @@ class Visits extends EventEmitter {
     this.emit("visit", this.view(v));
     return v;
   }
+
+  /** Who it was (faces on): [{name|null, source, confidence, maybe}]. */
+  people(visitId, people) {
+    const v = this.recent.find((x) => x.id === visitId);
+    if (!v || !people) return;
+    v.people = people;
+    this.emit("visit", this.view(v));
+  }
+
+  raw(visitId) { return this.recent.find((x) => x.id === visitId) || null; }
 
   /** The picture changed (Eufy fetched the event's picture after the event): the best one may be another now. */
   picture(sn) {
@@ -119,7 +130,8 @@ class Visits extends EventEmitter {
              detected: v.detected || 0,
              none: (v.detected || 0) > 0 && !labelsOf(v.best || {}, v.kinds).length && !v.rang,
              best: Object.fromEntries(Object.entries(v.best || {}).map(([l, h]) => [l, { sn: h.sn, score: Math.round(h.score * 100) / 100 }])),
-             detect_ms: v.detect_ms || 0 };
+             detect_ms: v.detect_ms || 0,
+             people: v.people ? v.people.map((p) => ({ ...p })) : null };
   }
 
   list() { return this.recent.map((v) => this.view(v)); }

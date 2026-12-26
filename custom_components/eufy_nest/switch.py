@@ -20,6 +20,7 @@ from .entity import EufyNestEntity
 async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback) -> None:
     client = entry.runtime_data.client
     add(EufyNestAlwaysLive(entry, sn) for sn, d in client.devices.items() if d.get("camera"))
+    add(EufyNestFaces(entry, sn) for sn, d in client.devices.items() if d.get("camera"))
 
 
 class EufyNestAlwaysLive(EufyNestEntity, SwitchEntity, RestoreEntity):
@@ -57,6 +58,46 @@ class EufyNestAlwaysLive(EufyNestEntity, SwitchEntity, RestoreEntity):
             await self.client.call("set_always_live", sn=self.sn, on=bool(self._attr_is_on))
         except AddonError:
             pass  # told again when the add-on is back
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self._attr_is_on = True
+        await self._tell()
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self._attr_is_on = False
+        await self._tell()
+        self.async_write_ha_state()
+
+
+class EufyNestFaces(EufyNestEntity, SwitchEntity, RestoreEntity):
+    """Ansigtsgenkendelse / Face recognition, per camera: on by itself only when faces are turned on (off for a camera that
+    sees the pavement or the neighbours). Kept across restarts."""
+
+    _attr_translation_key = "faces"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:face-recognition"
+
+    def __init__(self, entry, sn: str) -> None:
+        super().__init__(entry, sn, "faces")
+        self._attr_is_on = bool(entry.options.get("faces"))
+
+    @property
+    def available(self) -> bool:
+        return self.client.online and bool(self.data)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if (last := await self.async_get_last_state()) is not None and last.state in ("on", "off"):
+            self._attr_is_on = last.state == "on"
+        self.client.face_cameras[self.sn] = bool(self._attr_is_on)
+        await self._tell()
+
+    async def _tell(self) -> None:
+        from . import send_faces
+
+        self.client.face_cameras[self.sn] = bool(self._attr_is_on)
+        await send_faces(self.entry)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         self._attr_is_on = True

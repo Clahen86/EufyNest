@@ -47,3 +47,19 @@ set and never more than the size cap.
 - Runtime: **onnxruntime-web** (MIT), in WebAssembly - it runs on the add-on's Alpine image, where onnxruntime-node's
   ready-made binaries don't.
 - No Ultralytics/YOLOv5/v8 (AGPL) is used.
+
+
+## Faces
+
+Off by default. Turned on in the integration (*Devices & services → EufyNest → Configure → Face recognition*), it uses:
+
+- **Eufy's own face recognition** - the names you taught the HomeBase in the Eufy app, when Eufy puts one on a person event.
+- **CompreFace** (optional, self-hosted): give its address and recognition key there - they are checked with a test call.
+  With detection on, the person in a visit's best frames is cropped (the upper part, where the face is) and sent to it - at
+  most 3 crops per visit. A name counts above the similarity threshold (default 0.85); just under it, it shows as "maybe".
+  To teach it someone, call `eufy_nest.teach_face` with the visit's id (it's in the *Visit* event) and the name.
+
+**Privacy - please read.** Recognising faces of people who don't live in your home is processing personal data under the
+GDPR. Only point face recognition at your own door and garden, and turn it off on any camera that sees the pavement, the
+road or the neighbours: each camera has its own switch, *Face recognition*. Unknown faces are never kept or sent anywhere
+but the CompreFace you set up, and every face crop is deleted together with its clip (*Keep clips*).

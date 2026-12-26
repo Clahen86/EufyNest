@@ -9,12 +9,14 @@ const fs = require("node:fs");
 const MAX_EVENT_MS = 60e3;  // an event whose end Eufy never tells is taken as ended after this
 
 class Pipeline {
-  constructor({ bridge, visits, queue = null, store = null, detector = null, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
+  constructor({ bridge, visits, queue = null, store = null, detector = null, faces = null, setTimer = setTimeout, clearTimer = clearTimeout,
+                now = Date.now }) {
     this.bridge = bridge;
     this.visits = visits;
     this.queue = queue;  // null: clips off (basic mode)
     this.store = store;
     this.detector = detector;  // null: no detection (off by default)
+    this.faces = faces;        // null or off: no faces (off by default)
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
     this.now = now;
@@ -30,6 +32,8 @@ class Pipeline {
     if (!e || !e.sn) return;
     if (e.state) {
       const v = this.visits.event(e);
+      // Eufy's own face recognition: a name on the person event (only with faces on for this camera)
+      if (v && this.faces && e.kind === "person" && e.person !== undefined) this.visits.people(v.id, this.faces.eufy(v.id, e.sn, e.person));
       const was = this.active.get(e.sn);
       if (was) { this.clearTimer(was.timer); }
       const run = { start: was ? was.start : (e.at || this.now()), visit: v ? v.id : (was && was.visit), timer: null };
@@ -56,6 +60,10 @@ class Pipeline {
       if (out && await this.detector.saveFrame(file, hit.frame, out)) hit.file = `${clip.id}-${label}`;
     }
     const v = clip.visit ? this.visits.detected(clip.visit, clip.sn, res) : null;
+    if (v && this.faces && res.labels && res.labels.person && res.labels.person.file) {
+      const people = await this.faces.clip(v.id, clip.sn, [res.labels.person]);
+      if (people) this.visits.people(v.id, people);
+    }
     if (v && v.picture_frame) this._copy(this.store.file(v.picture_frame, "jpg"), this.store.file(v.id, "jpg"));
     this.bridge.emit("detected", { sn: clip.sn, visit: clip.visit, labels: Object.keys(res.labels || {}), ms: res.ms, skipped: res.skipped || null,
                                    at: this.now() });

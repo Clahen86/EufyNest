@@ -25,9 +25,11 @@ LINK_LIFE = timedelta(hours=24)  # a link in a notification works this long (the
 DEBOUNCE_S = 3  # changes this close together are one update of the notification
 
 TEXT = {
-    "da": {"title": "Besøg", "rang": "ringede på", "clip": "Tryk for klippet", "at": "ved",
+    "da": {"title": "Besøg", "rang": "ringede på", "clip": "Tryk for klippet", "at": "ved", "and": "og", "maybe": "måske",
+           "unknown": "Ukendt person",
            "labels": {"person": "Person", "car": "Bil", "animal": "Dyr", "motion": "Bevægelse"}},
-    "en": {"title": "Visit", "rang": "rang the bell", "clip": "Tap for the clip", "at": "at",
+    "en": {"title": "Visit", "rang": "rang the bell", "clip": "Tap for the clip", "at": "at", "and": "and", "maybe": "maybe",
+           "unknown": "Unknown person",
            "labels": {"person": "Person", "car": "Car", "animal": "Animal", "motion": "Motion"}},
 }
 NOTIFY_ON = ["person", "ring"]  # the default: a notification for a person or a ring - not every bush in the wind
@@ -92,6 +94,10 @@ def summary(hass: HomeAssistant, client, visit: dict[str, Any]) -> dict[str, Any
         "clips": [visit_path("clip", c["id"]) for c in clips],
         "labels": visit.get("labels") or [], "none": bool(visit.get("none")), "detected": visit.get("detected", 0),
         "detect_ms": visit.get("detect_ms", 0),
+        # who it was (faces on): names - "maybe" for a weak match, None for an unknown face
+        "people": [{"name": p.get("name"), "source": p.get("source"), "confidence": p.get("confidence"), "maybe": bool(p.get("maybe"))}
+                   for p in visit.get("people") or []],
+        "names": [p["name"] for p in visit.get("people") or [] if p.get("name") and not p.get("maybe")],
     }
 
 
@@ -115,6 +121,12 @@ def text(lang: str, visit: dict[str, Any]) -> str:
         labels.add("person")
     top = next((l for l in ("person", "car", "animal") if l in labels), None)  # the one that matters most
     what = t["labels"][top] if top else t["labels"]["motion"]
+    people = visit.get("people")
+    if people is not None and (top == "person" or people):
+        # faces on: "Mor ved Fordør", "måske Mor ved …", "Ukendt person ved …"
+        named = [(f"{t['maybe']} " if p.get("maybe") else "") + p["name"] for p in people if p.get("name")]
+        what = f" {t['and']} ".join(named) if named else t["unknown"]
+        what = what[:1].upper() + what[1:]
     cams = " → ".join(c.get("name") or c.get("sn") for c in visit.get("cameras") or [])
     return f"{what} {t['at']} {cams}" + (f", {t['rang']}" if visit.get("rang") else "")
 
@@ -122,9 +134,10 @@ def text(lang: str, visit: dict[str, Any]) -> str:
 class Notifier:
     """One notification per visit (tag = the visit): a new camera, the ring, the clip - the same one is updated."""
 
-    def __init__(self, hass: HomeAssistant, targets: list[str], on: list[str] | None = None) -> None:
+    def __init__(self, hass: HomeAssistant, targets: list[str], on: list[str] | None = None, skip_known: bool = False) -> None:
         self.hass, self.targets = hass, [t.removeprefix("notify.") for t in targets]
         self.on_kinds = list(on) if on else list(NOTIFY_ON)
+        self.skip_known = skip_known  # no notification when everyone in the visit is known (and nobody rang)
         self._pending: dict[str, Any] = {}
         self._sent: dict[str, tuple] = {}
 
@@ -139,6 +152,9 @@ class Notifier:
         vid = visit["id"]
         if not worth(visit, self.on_kinds):
             return  # (not yet: detection may still find a person - then it comes)
+        people = visit.get("people") or []
+        if self.skip_known and people and not visit.get("rang") and all(p.get("name") and not p.get("maybe") for p in people):
+            return  # only people the house knows
         key = (tuple(c.get("sn") for c in visit.get("cameras") or []), visit.get("rang"), len(visit.get("clips") or []),
                visit.get("picture"), visit.get("picture_at"), tuple(visit.get("labels") or []))
         if self._sent.get(vid) == key:

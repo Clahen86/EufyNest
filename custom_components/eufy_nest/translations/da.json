@@ -119,6 +119,9 @@
             }
           }
         }
+      },
+      "faces": {
+        "name": "Ansigtsgenkendelse"
       }
     }
   },
@@ -148,6 +151,20 @@
           "description": "Kameraet."
         }
       }
+    },
+    "teach_face": {
+      "name": "Lær et ansigt",
+      "description": "Lægger besøgets bedste ansigt til en person i CompreFace (personen oprettes, hvis den mangler).",
+      "fields": {
+        "visit_id": {
+          "name": "Besøg",
+          "description": "Besøgets id (i Besøg-eventet)."
+        },
+        "name": {
+          "name": "Navn",
+          "description": "Hvem det er."
+        }
+      }
     }
   },
   "options": {
@@ -157,9 +174,17 @@
         "description": "Én besked pr. besøg med billedet, kameraerne i rækkefølge og et link til klippet - den opdateres, når der sker mere, i stedet for at komme igen. Vælg ingen telefon for ingen beskeder. Bil og dyr kræver add-on'ens genkendelse.",
         "data": {
           "notify": "Telefoner",
-          "notify_on": "Besked ved"
+          "notify_on": "Besked ved",
+          "notify_skip_known": "Ingen besked for kendte personer",
+          "faces": "Ansigtsgenkendelse (slået fra som standard)",
+          "compreface_url": "CompreFace-adresse (valgfri)",
+          "compreface_key": "CompreFace-genkendelsesnøgle",
+          "face_threshold": "Grænse for lighed"
         }
       }
+    },
+    "error": {
+      "compreface_failed": "CompreFace svarede ikke med den adresse og nøgle."
     }
   },
   "selector": {
