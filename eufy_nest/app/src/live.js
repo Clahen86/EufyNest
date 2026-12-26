@@ -61,8 +61,8 @@ class Live {
     const k = this.kept.get(sn) || { tries: 0, timer: null, sink: null };
     this.kept.set(sn, k);
     if (this.runs.has(sn)) return;
-    // a reader that is always there - so "nobody watches" never stops it
-    const sink = { write() {}, end() {}, on() {} };
+    // a reader that is always there - so "nobody watches" never stops it (with Frigate on: it pushes into the RTSP server)
+    const sink = (this.keepSink && this.keepSink(sn)) || { write() {}, end() {}, on() {} };
     k.sink = sink;
     this.open(sn, sink).then(() => { k.tries = 0; }).catch(() => this._again(sn));
   }

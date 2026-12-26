@@ -25,6 +25,9 @@ configuration:
   detect:
     name: Genkend person, bil og dyr
     description: På hvert hentet klip (kræver "Hent klip") ser en lille model i add-on'en på nogle få billeder - med laveste prioritet, én tråd, og den springes over, når CPU'en har travlt. Slået fra som standard.
+  frigate:
+    name: RTSP til Frigate
+    description: En lille RTSP-server (port 8554, altid med login) - kameraer på fast strøm live, når de holdes klar, og batteri- og solkameraers klip spillet ind efter hvert besøg. Slået fra som standard. Se dokumentationen.
   clip_hours:
     name: Gem klip (timer)
     description: Derefter slettes de. 0 - slettes lige efter, de er åbnet. Standard 24.

@@ -3,6 +3,14 @@ FROM docker.io/library/node:24-alpine
 # ffmpeg wraps the camera's own video for Home Assistant (copied, never re-encoded) - and, with detection on, reads a few
 # small frames of a clip
 RUN apk add --no-cache ffmpeg
+# Frigate's RTSP server: MediaMTX v1.23.0 (MIT), its release for this machine, checked by SHA-256
+ARG TARGETARCH
+RUN set -e; case "$TARGETARCH" in \
+      amd64) a=amd64; sum=cd82c51ba450f2a495a54e3a2780c63cfe06fc2686ef453171b71759f1c30bbc ;; \
+      arm64) a=arm64; sum=012019f4a4b63f3b6a0fded157ec849b0731e16a650e074ce0111f6769dbb8ef ;; \
+      *) echo "no MediaMTX for $TARGETARCH"; exit 1 ;; esac; \
+    wget -q -O /tmp/mtx.tgz "https://github.com/bluenviron/mediamtx/releases/download/v1.23.0/mediamtx_v1.23.0_linux_${a}.tar.gz"; \
+    echo "$sum  /tmp/mtx.tgz" | sha256sum -c -; mkdir -p /app/bin; tar -xzf /tmp/mtx.tgz -C /app/bin mediamtx; rm /tmp/mtx.tgz
 WORKDIR /app
 # The detector: SSD MobileNet v1 (COCO), from the ONNX Model Zoo - MIT (the zoo), Apache-2.0 (TensorFlow's original).
 # Pinned to one commit and checked, so a changed file never gets in.

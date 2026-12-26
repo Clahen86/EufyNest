@@ -217,6 +217,10 @@
           "description": "The number plate."
         }
       }
+    },
+    "frigate_config": {
+      "name": "Frigate config",
+      "description": "Ready Frigate YAML for EufyNest's cameras - copy it into Frigate's config.yml."
     }
   },
   "options": {
@@ -240,7 +244,8 @@
           "plates": "Number plates (off by default)",
           "motorapi_key": "MotorAPI.dk key (car lookup, Denmark)",
           "vegvesen_key": "Statens vegvesen key (car lookup, Norway)",
-          "dvla_key": "DVLA VES key (car lookup, UK)"
+          "dvla_key": "DVLA VES key (car lookup, UK)",
+          "frigate_findings": "Use Frigate's findings (labels, faces, plates)"
         }
       },
       "presence": {

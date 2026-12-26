@@ -73,8 +73,12 @@ class FakeAddon:
         for fn in self._listeners:
             fn(kind, data)
 
+    frigate_info = {"enabled": False}
+
     async def call(self, cmd: str, **args):
         self.calls.append((cmd, args))
+        if cmd == "frigate":
+            return FakeAddon.frigate_info
         if cmd == "login":
             self.auth = None
             return {"auth": None}
@@ -117,5 +121,6 @@ def addon():
     FakeAddon.instances.clear()
     FakeAddon.auth = None
     FakeAddon.fail = False
+    FakeAddon.frigate_info = {"enabled": False}
     with patch("custom_components.eufy_nest.AddonClient", FakeAddon), patch("custom_components.eufy_nest.config_flow.AddonClient", FakeAddon):
         yield FakeAddon

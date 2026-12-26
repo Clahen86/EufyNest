@@ -6,6 +6,11 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.10.0 – not released
+- Frigate (off by default): an RTSP server in the add-on (MediaMTX, port 8554, always with a login). Mains cameras kept ready are live on it; a battery or solar camera's clip is played in after each visit - Frigate sees the whole event, a few seconds late, and never a live battery camera
+- eufy_nest.frigate_config gives ready Frigate YAML for the cameras (live or replayed, retries, recording) to copy
+- "Use Frigate's findings" (option, off by default): Frigate's labels, faces and plates join the visit beside EufyNest's own; the most confident wins. Not needed - without Frigate everything works as before
+
 ## 0.9.0 – not released
 - Clips for HomeBase 1/2 and for cameras without a HomeBase (they're their own station): when the station has no database to ask, Eufy's event list is used to find the clip, which is then fetched from the station or the camera's own storage. Each station's way is learnt and kept; the other is tried when it finds nothing. Untested - testers wanted
 - A "Clip method" diagnostic per station (station database / Eufy's event list / none yet), and a log line saying which way was used

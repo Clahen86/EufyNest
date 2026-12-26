@@ -14,6 +14,7 @@ const { Pipeline } = require("./pipeline");
 const { Detector } = require("./detect");
 const { Faces } = require("./faces");
 const { FaceBank } = require("./facebank");
+const { Rtsp } = require("./rtsp");
 
 const DATA = process.env.DATA_DIR || "/data";
 const PORT = Number(process.env.PORT || 8765);
@@ -83,9 +84,33 @@ async function main() {
   // the built-in face engine rides on the detection's worker (YuNet + SFace); its prints of taught people live in /data
   const faces = new Faces({ store, printer: detector ? (f) => detector.faceprint(f) : null, bank: new FaceBank(DATA) });
   const pipeline = new Pipeline({ bridge, visits, queue, store, detector, faces });
+  // Frigate (off by default): an RTSP server for it - mains cameras live (kept ready), battery/solar clips played in
+  const rtsp = o.frigate ? new Rtsp({ dir: DATA }) : null;
+  if (rtsp) {
+    const cams = () => [...bridge.devices.keys()].map((sn) => bridge.device(sn)).filter((d) => d && d.camera).map((d) => ({
+      sn: d.sn, name: d.name, pull: d.power === "mains" && live.shouldKeep(d.sn) && d.rtsp_url ? d.rtsp_url : null }));
+    let last = "";
+    const refresh = () => {
+      const c = cams();
+      const key = JSON.stringify(c);
+      if (key === last) return;
+      last = key;
+      rtsp.setCameras(c);
+      rtsp.start();
+    };
+    bridge.on("device", refresh);
+    live.keepSink = (sn) => { const d = bridge.device(sn); return d && !d.rtsp_url ? rtsp.pushSink(sn) : null; };
+    if (queue) queue.on("clip", (c) => {
+      // a battery/solar camera's clip, played once into its path - never a live stream for those
+      const d = bridge.device(c.sn);
+      if (d && !(d.power === "mains" && live.shouldKeep(c.sn))) rtsp.replay(c.sn, store.file(c.id));
+    });
+    if (rtsp.creds.fresh) console.log(`Frigate: RTSP on port 8554, user ${rtsp.creds.read.user}, password ${rtsp.creds.read.pass} (shown once - also in Home Assistant: eufy_nest.frigate_config)`);
+    setTimeout(refresh, 5e3).unref();
+  }
   store.prune();
   setInterval(() => store.prune(), 3600e3).unref();
-  const api = new Api({ bridge, live, watchdog, token: tok, version: VERSION, liveMax: o.live_max_seconds || 120, visits, store, queue, detector, faces, pipeline, methods });
+  const api = new Api({ bridge, live, watchdog, token: tok, version: VERSION, liveMax: o.live_max_seconds || 120, visits, store, queue, detector, faces, pipeline, methods, rtsp });
   await api.listen(PORT);
   console.log(`EufyNest ${VERSION} on port ${PORT}`);
   await announce(tok);
@@ -96,7 +121,7 @@ async function main() {
     watchdog.start();
   }
   const bye = async () => {
-    live.stopAll(); watchdog.stop(); pipeline.stop(); if (detector) detector.stop(); visits.stop(); if (queue) queue.stop(); bridge.close(); await api.close(); process.exit(0);
+    live.stopAll(); watchdog.stop(); pipeline.stop(); if (rtsp) rtsp.stop(); if (detector) detector.stop(); visits.stop(); if (queue) queue.stop(); bridge.close(); await api.close(); process.exit(0);
   };
   process.on("SIGTERM", bye);
   process.on("SIGINT", bye);

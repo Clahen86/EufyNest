@@ -217,6 +217,10 @@
           "description": "Nummerpladen."
         }
       }
+    },
+    "frigate_config": {
+      "name": "Frigate-konfiguration",
+      "description": "Færdig Frigate-YAML til EufyNests kameraer - kopiér den ind i Frigates config.yml."
     }
   },
   "options": {
@@ -240,7 +244,8 @@
           "plates": "Nummerplader (slået fra som standard)",
           "motorapi_key": "MotorAPI.dk-nøgle (bilopslag, Danmark)",
           "vegvesen_key": "Statens vegvesen-nøgle (bilopslag, Norge)",
-          "dvla_key": "DVLA VES-nøgle (bilopslag, UK)"
+          "dvla_key": "DVLA VES-nøgle (bilopslag, UK)",
+          "frigate_findings": "Brug Frigates fund (genkendelse, ansigter, plader)"
         }
       },
       "presence": {

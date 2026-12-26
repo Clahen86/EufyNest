@@ -1,5 +1,5 @@
 name: EufyNest
-version: "0.9.0"
+version: "0.10.0"
 slug: eufy_nest
 description: Eufy cameras in Home Assistant - a connection that keeps itself alive, light on the batteries.
 url: https://github.com/Clahen86/EufyNest
@@ -21,6 +21,7 @@ options:
   clips: false
   keep_ready: false
   detect: false
+  frigate: false
   station_ips: []
 schema:
   username: str
@@ -32,6 +33,7 @@ schema:
   clips: bool
   keep_ready: bool
   detect: bool
+  frigate: bool
   clip_hours: int(0,168)?
   clip_max_mb: int(50,5000)?
   visit_gap_seconds: int(30,600)?

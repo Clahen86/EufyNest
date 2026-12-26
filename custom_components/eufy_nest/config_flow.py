@@ -162,7 +162,8 @@ class EufyNestOptions(OptionsFlow):
                     "presence": bool(user_input.get("presence")),
                     "household": [n.strip() for n in user_input.get("household") or [] if n and n.strip()],
                     "household_persons": list(user_input.get("household_persons") or []),
-                    "plates": bool(user_input.get("plates"))}
+                    "plates": bool(user_input.get("plates")),
+                    "frigate_findings": bool(user_input.get("frigate_findings"))}
                 if keyname:
                     self._opts[keyname] = plate_key
                 if self._opts["presence"]:
@@ -195,6 +196,8 @@ class EufyNestOptions(OptionsFlow):
                 EntitySelectorConfig(domain="person", multiple=True)),
             # number plates (off by default): only the ones you save are kept, and looked up once in your country
             vol.Optional("plates", default=bool(o.get("plates"))): bool,
+            # Frigate's labels, faces and plates for EufyNest's cameras, beside its own (only when Frigate is there)
+            vol.Optional("frigate_findings", default=bool(o.get("frigate_findings"))): bool,
         })
         from .plates import LOOKUPS
 

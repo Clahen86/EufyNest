@@ -45,6 +45,9 @@ the batteries.
   isn't seen.
 - **Number plates** (off by default): "Ny bil – vil du gemme den?" once per new car; save it with a name, and it's looked
   up once in your country (DK, NL, NO, UK) - "Mors bil (hvid Tesla Model 3)". Only plates you save are kept.
+- **Frigate, if you use it** (off by default): an RTSP server in the add-on - mains cameras live, battery cameras' clips
+  played in after each visit (never a live battery camera) - and ready Frigate YAML from one action. Frigate's own findings
+  can join the visits. Not needed: everything works without Frigate.
 - **Teach faces from the notification**: "Det er Mor" / "Ukendt" buttons on a notification with an unknown face - no
   need to open CompreFace. Left off,
 EufyNest is just your cameras in Home Assistant.

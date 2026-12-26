@@ -25,6 +25,9 @@ configuration:
   detect:
     name: Recognise person, car and animal
     description: On each fetched clip (needs "Fetch clips"), a few frames are looked at by a small model in the add-on - at the lowest priority, one thread, skipped when the CPU is busy. Off by default.
+  frigate:
+    name: RTSP for Frigate
+    description: A small RTSP server (port 8554, always with a login) - mains cameras live when kept ready, battery and solar cameras' clips played in after each visit. Off by default. See the documentation.
   clip_hours:
     name: Keep clips (hours)
     description: Then they're deleted. 0 - deleted right after they're opened. Default 24.

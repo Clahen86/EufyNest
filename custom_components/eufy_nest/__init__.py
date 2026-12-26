@@ -12,7 +12,7 @@ from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -20,6 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .client import AddonClient, AddonError
 from .const import CARD_URL, DOMAIN, SIGNAL_UPDATE
+from .frigate import FrigateFindings, frigate_yaml, host_of
 from .plates import Plates
 from .teach import Teacher, actions as teach_actions, needs_teaching
 from .visits import FileView, Notifier
@@ -35,6 +36,7 @@ class Runtime:
     notifier: Notifier | None = None
     teacher: Teacher | None = None
     plates: Plates | None = None
+    frigate: FrigateFindings | None = None
 
 
 type EufyNestConfigEntry = ConfigEntry[Runtime]
@@ -95,6 +97,18 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             else:
                 await p.lookup(call.data["plate"])
 
+    async def frigate_config(call: ServiceCall) -> dict:
+        """Ready Frigate YAML for EufyNest's cameras - to copy into Frigate's config.yml."""
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            try:
+                info = await entry.runtime_data.client.call("frigate")
+            except AddonError:
+                info = {"enabled": False}
+            entry.runtime_data.frigate.set_paths(info)
+            return {"yaml": frigate_yaml(info, host_of(hass))}
+        return {"yaml": "# EufyNest isn't set up.\n"}
+
+    hass.services.async_register(DOMAIN, "frigate_config", frigate_config, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "rename_plate", plate_service,
                                  schema=vol.Schema({vol.Required("plate"): cv.string, vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=60))}))
     hass.services.async_register(DOMAIN, "forget_plate", plate_service, schema=vol.Schema({vol.Required("plate"): cv.string}))
@@ -140,9 +154,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         if kind == "auth" and client.auth:
             entry.async_start_reauth(hass)  # Eufy asks for a code again (2FA or captcha): one form, not YAML
         if kind == "visit" and data.get("visit"):
-            plates.visit(data["visit"])
-            notifier.visit(client, data["visit"])
+            visit_seen(frigate.apply(data["visit"]))  # (with what Frigate already said about it, when that's on)
+            return
         async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id), kind, data)
+
+    def visit_seen(visit: dict) -> None:
+        client.visits[visit["id"]] = visit
+        plates.visit(visit)
+        notifier.visit(client, visit)
+        async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id), "visit", {"visit": visit})
 
     teacher = Teacher(hass, entry)
     await teacher.load()
@@ -159,11 +179,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     notifier.actions_for = buttons
     plates = Plates(hass, entry)
     await plates.load()
+    frigate = FrigateFindings(hass, entry)
+    frigate.on_change = lambda v: visit_seen(v)
     client.plates = plates  # (the visit's cars as shown: saved names only)
-    entry.runtime_data = Runtime(client, client.listen(changed), notifier, teacher, plates)
+    entry.runtime_data = Runtime(client, client.listen(changed), notifier, teacher, plates, frigate)
     teacher.listen()
     plates.listen()
     await send_plates(entry)
+    try:
+        frigate.set_paths(await client.call("frigate"))  # Frigate's camera names are the add-on's RTSP paths
+    except AddonError:
+        pass
+    await frigate.subscribe()  # (only when MQTT - Frigate - is there; nothing changes without it)
     await send_faces(entry)
     entry.async_on_unload(entry.add_update_listener(_options_changed))
     _health_issue(hass, entry, client)

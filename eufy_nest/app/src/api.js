@@ -9,7 +9,7 @@
  *   WS   /ws                     {id, cmd, ...} -> {id, ok, result|error}; events pushed as {event, ...}
  * Commands: state, login {code|captcha}, set_guard_mode {sn, mode}, set_always_live {sn, on}, live_start {sn}, live_stop {sn},
  *           set_faces {enabled, url, key, threshold, cameras, engines, builtin_threshold}, teach_face {visit, name},
- *           forget_face {name}, set_plates {enabled}, health
+ *           forget_face {name}, set_plates {enabled}, frigate, health
  */
 const http = require("node:http");
 const fs = require("node:fs");
@@ -31,7 +31,8 @@ const SN = /^[A-Za-z0-9]{6,32}$/;
 
 class Api {
   constructor({ bridge, live, watchdog, token, version = "dev", liveMax = 120, visits = null, store = null, queue = null, detector = null,
-                faces = null, pipeline = null, methods = null }) {
+                faces = null, pipeline = null, methods = null, rtsp = null }) {
+    this.rtsp = rtsp;
     this.pipeline = pipeline;
     this.methods = methods;
     this.detector = detector;
@@ -180,6 +181,14 @@ class Api {
         if (!this.faces) return { faces: false };
         this.faces.configure(msg);
         return { faces: this.faces.cfg.enabled, compreface: !!(this.faces.cfg.url && this.faces.cfg.key) };
+      case "frigate": {
+        // for the integration's Frigate config: each camera's path and kind, and the reader login (never logged here)
+        if (!this.rtsp) return { enabled: false };
+        const cams = [...this.bridge.devices.keys()].map((sn) => this.bridge.device(sn)).filter((d) => d && d.camera);
+        return { enabled: true, port: this.rtsp.port, user: this.rtsp.creds.read.user, pass: this.rtsp.creds.read.pass,
+                 cameras: cams.map((d) => ({ sn: d.sn, name: d.name, path: this.rtsp.paths[d.sn] || null, power: d.power,
+                                              mode: d.power === "mains" && this.live.shouldKeep(d.sn) ? "live" : "replay" })) };
+      }
       case "set_plates":
         // number plates on/off - from Home Assistant on every connect (needs the detection: it reads the cars it finds)
         if (this.pipeline) this.pipeline.plates = !!msg.enabled && !!this.detector;

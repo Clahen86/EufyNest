@@ -78,6 +78,45 @@ never looked up again, unless you call `eufy_nest.lookup_plate`. Your name alway
 stays in memory - it is never written to disk, a log or an entity's attributes (Home Assistant writes those to its
 database). It does appear in the one notification that asks you.
 
+## Frigate
+
+Not needed - EufyNest does detection, faces and plates itself. If you run Frigate, turn on **RTSP for Frigate** in the
+add-on's configuration. A small RTSP server (MediaMTX, MIT) then runs on port **8554**, always with a login: the reader's
+user and password are made once, shown in the add-on's log the first time, and are in the Frigate config below.
+
+- **Mains cameras** with *Always live* and *Keep the stream ready*: `rtsp://<home assistant>:8554/<camera>` is their live
+  stream, always (from the camera's own RTSP, or EufyNest's stream).
+- **Battery and solar cameras**: never live for Frigate (that would empty them). After each visit, its clip is played once,
+  in real time, on the camera's path - so Frigate sees the whole event from its start, about 5-15 seconds late. EufyNest's
+  visit keeps the real time. Between visits the path is empty: Frigate shows the camera as offline and retries - that is
+  expected. The config below retries only every 60 seconds and leaves Frigate's own recording off for these cameras
+  (EufyNest keeps the clips), so the log stays quiet.
+
+Call **`eufy_nest.frigate_config`** (Developer tools → Actions, "return response") for ready YAML - the `go2rtc` streams and
+`cameras` - and copy it into Frigate's config. It looks like:
+
+```yaml
+go2rtc:
+  streams:
+    fordor:
+      - rtsp://frigate:<password>@homeassistant.local:8554/fordor
+cameras:
+  fordor:
+    ffmpeg:
+      retry_interval: 60
+      inputs:
+        - path: rtsp://127.0.0.1:8554/fordor
+          input_args: preset-rtsp-restream
+          roles: [detect, record]
+    detect:
+      enabled: true
+    record:
+      enabled: false
+```
+
+With **Use Frigate's findings** on (the integration's options; Frigate must send its events over MQTT), Frigate's labels,
+faces (sub labels) and plates for these cameras join EufyNest's visit beside its own - the most confident wins.
+
 ## The detection model and its licence
 
 - Model: **SSD MobileNet v1** (COCO), from the ONNX Model Zoo - [MIT](https://github.com/onnx/models); the original model is
@@ -90,6 +129,8 @@ database). It does appear in the one notification that asks you.
 - Number plates: **PP-OCRv5 mobile det** (PaddleOCR, Apache-2.0; the ONNX from [RapidOCR](https://www.modelscope.cn/models/RapidAI/RapidOCR),
   Apache-2.0, v3.4.0) and **fast-plate-ocr cct-s-v2-global** ([fast-plate-ocr](https://github.com/ankandrew/fast-plate-ocr), MIT;
   the model file is published in the author's `cnn-ocr-lp` releases). Both pinned and checked by SHA-256.
+- Frigate's RTSP server: **MediaMTX v1.23.0** ([MIT](https://github.com/bluenviron/mediamtx)), the release for the
+  machine, checked by SHA-256 when the image is built.
 - No Ultralytics/YOLOv5/v8 (AGPL) and no open-image-models plate detector (its weights' licence is unclear) is used.
 
 

@@ -54,3 +54,5 @@ lookup_plate:
       required: true
       selector:
         text:
+frigate_config:
+  fields: {}
