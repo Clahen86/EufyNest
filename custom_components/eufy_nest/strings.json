@@ -179,8 +179,13 @@
           "faces": "Face recognition (off by default)",
           "compreface_url": "CompreFace address (optional)",
           "compreface_key": "CompreFace recognition key",
-          "face_threshold": "Similarity threshold"
+          "face_threshold": "Similarity threshold",
+          "presence": "Home/away per known person (cameras only)"
         }
+      },
+      "presence": {
+        "title": "Home and away",
+        "description": "What each camera sees. Door: someone coming towards it is arriving. Outside (in): towards it is arriving. Outside (out): towards it is leaving. Someone leaving by a door without a camera isn't seen - their state stays until a camera sees them again."
       }
     },
     "error": {
@@ -195,6 +200,14 @@
         "animal": "Animal",
         "ring": "Ring",
         "any": "Anything (not false alarms)"
+      }
+    },
+    "camera_role": {
+      "options": {
+        "none": "Not used",
+        "door": "Watches the door (towards = arriving)",
+        "outside_in": "Watches outside (towards = arriving)",
+        "outside_out": "Watches outside (towards = leaving)"
       }
     }
   }

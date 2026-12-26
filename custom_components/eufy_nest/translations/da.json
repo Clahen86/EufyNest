@@ -179,8 +179,13 @@
           "faces": "Ansigtsgenkendelse (slået fra som standard)",
           "compreface_url": "CompreFace-adresse (valgfri)",
           "compreface_key": "CompreFace-genkendelsesnøgle",
-          "face_threshold": "Grænse for lighed"
+          "face_threshold": "Grænse for lighed",
+          "presence": "Hjemme/ude pr. kendt person (kun kameraer)"
         }
+      },
+      "presence": {
+        "title": "Hjemme og ude",
+        "description": "Hvad hvert kamera ser. Dør: kommer man imod den, er man på vej hjem. Udenfor (ind): imod den er hjem. Udenfor (ud): imod den er ud. Går nogen ud ad en dør uden kamera, ses det ikke - tilstanden bliver, til et kamera ser personen igen."
       }
     },
     "error": {
@@ -195,6 +200,14 @@
         "animal": "Dyr",
         "ring": "Ringer",
         "any": "Alt (ikke falske alarmer)"
+      }
+    },
+    "camera_role": {
+      "options": {
+        "none": "Bruges ikke",
+        "door": "Ser døren (imod = kommer hjem)",
+        "outside_in": "Ser udenfor (imod = kommer hjem)",
+        "outside_out": "Ser udenfor (imod = går ud)"
       }
     }
   }

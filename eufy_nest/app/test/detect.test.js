@@ -98,3 +98,17 @@ test("off by default: without a detector the queue only fetches clips", async ()
   new Pipeline({ bridge, visits: new Visits(), queue, store: null });
   assert.equal(queue.afterSave, undefined);
 });
+
+test("the person's size frame by frame is kept for the visit (growing = towards the camera)", async () => {
+  let i = 0;
+  const sizes = [null, 0.02, 0.04, 0.08];
+  const d = new Detector({ busy: () => false, frames: async () => sizes.map(() => Buffer.alloc(3)),
+    infer: async () => { const a = sizes[i++]; return a ? out([[1, 0.9, [0, 0, Math.sqrt(a), Math.sqrt(a)]]]) : out([]); } });
+  const r = await d.detect("clip.mp4");
+  assert.deepEqual(r.track.map((x) => (x == null ? null : Math.round(x * 100) / 100)), [null, 0.02, 0.04, 0.08]);
+  const v = new Visits({ info: () => ({ name: "Garden" }) });
+  const a = v.event({ sn: "A", kind: "person", state: true, at: 1 });
+  v.detected(a.id, "A", r);
+  assert.equal(v.view(a).tracks[0].sn, "A");
+  v.stop();
+});

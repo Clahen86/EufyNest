@@ -136,12 +136,16 @@ class EufyNestOptions(OptionsFlow):
             if (url or key) and not await self._compreface_ok(url, key):
                 errors["base"] = "compreface_failed"
             else:
-                return self.async_create_entry(data={
+                self._opts = {
                     **self.config_entry.options, "notify": list(user_input.get("notify") or []),
                     "notify_on": list(user_input.get("notify_on") or ["person", "ring"]),
                     "notify_skip_known": bool(user_input.get("notify_skip_known")),
                     "faces": bool(user_input.get("faces")), "compreface_url": url, "compreface_key": key,
-                    "face_threshold": float(user_input.get("face_threshold") or 0.85)})
+                    "face_threshold": float(user_input.get("face_threshold") or 0.85),
+                    "presence": bool(user_input.get("presence"))}
+                if self._opts["presence"]:
+                    return await self.async_step_presence()  # which camera watches what
+                return self.async_create_entry(data=self._opts)
         o = self.config_entry.options
         phones = sorted(s for s in (self.hass.services.async_services().get("notify") or {}) if s.startswith("mobile_app_"))
         now = [t for t in self.config_entry.options.get("notify") or [] if t in phones]
@@ -157,8 +161,31 @@ class EufyNestOptions(OptionsFlow):
             vol.Optional("compreface_url", description={"suggested_value": o.get("compreface_url") or ""}): str,
             vol.Optional("compreface_key", description={"suggested_value": o.get("compreface_key") or ""}): str,
             vol.Optional("face_threshold", default=float(o.get("face_threshold") or 0.85)): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=0.99)),
+            # home/away per known person, from the cameras only (needs faces): off by default
+            vol.Optional("presence", default=bool(o.get("presence"))): bool,
         })
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
+
+    def _cameras(self) -> dict[str, str]:
+        """Each camera's field name in the form (its own name - with the end of its serial when two share a name) -> serial."""
+        client = self.config_entry.runtime_data.client
+        cams = {sn: d.get("name") or sn for sn, d in client.devices.items() if d.get("camera")}
+        seen: dict[str, int] = {}
+        for n in cams.values():
+            seen[n] = seen.get(n, 0) + 1
+        return {(f"{n} ({sn[-4:]})" if seen[n] > 1 else n): sn for sn, n in sorted(cams.items(), key=lambda x: x[1])}
+
+    async def async_step_presence(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """What each camera sees for home/away: the door (towards it = arriving), outside (towards = arriving, or leaving), or nothing."""
+        fields = self._cameras()
+        if user_input is not None:
+            roles = {sn: user_input.get(label, "none") for label, sn in fields.items()}
+            return self.async_create_entry(data={**self._opts, "camera_roles": roles})
+        now = dict(self.config_entry.options.get("camera_roles") or {})
+        role = SelectSelector(SelectSelectorConfig(options=["none", "door", "outside_in", "outside_out"], mode=SelectSelectorMode.DROPDOWN,
+                                                   translation_key="camera_role"))
+        schema = vol.Schema({vol.Optional(label, default=now.get(sn, "none")): role for label, sn in fields.items()})
+        return self.async_show_form(step_id="presence", data_schema=schema)
 
     async def _compreface_ok(self, url: str, key: str) -> bool:
         """A test call: CompreFace's list of people, with the recognition key."""

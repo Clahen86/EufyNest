@@ -36,7 +36,7 @@ class Visits extends EventEmitter {
       this.n += 1;
       v = { id: `${new Date(at).toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${this.n}`, start: at, end: at, last: at,
             cameras: [], kinds: [], rang: false, picture: null, clips: [], open: true, best: {}, detected: 0, picture_frame: null,
-            detect_ms: 0, people: null, personHits: [] };
+            detect_ms: 0, people: null, personHits: [], tracks: [] };
       this.open = v;
       this.recent.unshift(v);
       this.recent.length = Math.min(this.recent.length, this.keep);
@@ -78,6 +78,7 @@ class Visits extends EventEmitter {
     v.detected += 1;
     v.detect_ms += result.ms || 0;
     if (result.labels && result.labels.person && result.labels.person.file) v.personHits.push({ ...result.labels.person, sn });
+    if (Array.isArray(result.track) && result.track.some((a) => a)) v.tracks.push({ sn, areas: result.track });
     for (const [label, hit] of Object.entries(result.labels || {})) {
       const was = v.best[label];
       if (!was || hit.area > was.area) v.best[label] = { ...hit, sn };
@@ -131,7 +132,8 @@ class Visits extends EventEmitter {
              none: (v.detected || 0) > 0 && !labelsOf(v.best || {}, v.kinds).length && !v.rang,
              best: Object.fromEntries(Object.entries(v.best || {}).map(([l, h]) => [l, { sn: h.sn, score: Math.round(h.score * 100) / 100 }])),
              detect_ms: v.detect_ms || 0,
-             people: v.people ? v.people.map((p) => ({ ...p })) : null };
+             people: v.people ? v.people.map((p) => ({ ...p })) : null,
+             tracks: (v.tracks || []).map((t) => ({ sn: t.sn, areas: [...t.areas] })) };
   }
 
   list() { return this.recent.map((v) => this.view(v)); }

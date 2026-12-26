@@ -109,13 +109,15 @@ class Detector {
       hits.push(frameHits(r.classes, r.scores, r.boxes, r.num, this.thresholds));
     }
     const ms = Date.now() - t0;
+    // the person's size frame by frame (the largest box, null without one): growing = coming towards the camera
+    const track = hits.map((h) => { const a = h.filter((x) => x.label === "person").map((x) => x.area); return a.length ? Math.round(Math.max(...a) * 10000) / 10000 : null; });
     const s = this.stats;
     s.clips += 1;
     s.frames += hits.length;
     s.last_ms = ms;
     s.avg_ms = Math.round(s.avg_ms == null ? ms : s.avg_ms * 0.8 + ms * 0.2);
     s.per_frame_ms = hits.length ? Math.round(inferMs / hits.length) : s.per_frame_ms;
-    return { labels: best(hits), frames: hits.length, ms, timeout };
+    return { labels: best(hits), frames: hits.length, ms, timeout, track };
   }
 
   stop() { if (this.child) { try { this.child.kill(); } catch (_e) { /* gone */ } this.child = null; } }
