@@ -12,6 +12,14 @@ const T = {
 };
 const MAX_LIVE_MS = 60000;
 
+/* The EufyNest cameras, by name (the registry's platform; without it, the attribute only EufyNest sets) */
+function eufyCams(hass) {
+  const reg = hass.entities || {};
+  return Object.keys(hass.states).filter((e) => e.startsWith("camera.") && (reg[e] ? reg[e].platform === "eufy_nest"
+    : "snapshot_at" in (hass.states[e].attributes || {}))).sort((a, b) =>
+    (hass.states[a].attributes.friendly_name || a).localeCompare(hass.states[b].attributes.friendly_name || b));
+}
+
 class EufyNestCard extends HTMLElement {
   setConfig(config) {
     if (!config || !config.entity || !config.entity.startsWith("camera.")) throw new Error("entity: camera.… is needed");
@@ -19,9 +27,11 @@ class EufyNestCard extends HTMLElement {
     this._live = false;
   }
 
-  static getStubConfig() {
-    return {};  // every camera, found by itself
+  static getStubConfig(hass) {
+    return { entity: eufyCams(hass)[0] || "camera." };  // the first camera - another is picked in the editor
   }
+
+  static getConfigElement() { return document.createElement("eufy-nest-camera-editor"); }
 
   getCardSize() { return 5; }
 
@@ -175,10 +185,7 @@ class EufyNestGrid extends HTMLElement {
 
   _cams() {
     if (Array.isArray(this._config.entities) && this._config.entities.length) return this._config.entities.filter((e) => this._hass.states[e]);
-    const reg = this._hass.entities || {};
-    return Object.keys(this._hass.states).filter((e) => e.startsWith("camera.") && (reg[e] ? reg[e].platform === "eufy_nest"
-      : "snapshot_at" in (this._hass.states[e].attributes || {}))).sort((a, b) =>
-      (this._hass.states[a].attributes.friendly_name || a).localeCompare(this._hass.states[b].attributes.friendly_name || b));
+    return eufyCams(this._hass);
   }
 
   _build() {
@@ -255,6 +262,31 @@ class EufyNestGrid extends HTMLElement {
 }
 
 customElements.define("eufy-nest-card", EufyNestGrid);
+
+/* The one-camera card's editor: the camera picked from a list, nothing typed */
+class EufyNestCameraEditor extends HTMLElement {
+  setConfig(config) { this._config = { ...config }; this._render(); }
+  set hass(hass) { this._hass = hass; this._render(); }
+  _render() {
+    if (!this._hass || !this._config) return;
+    const cams = eufyCams(this._hass), cur = this._config.entity;
+    const da = (this._hass.language || "en").startsWith("da");
+    const key = cams.join(",") + "|" + cur;
+    if (this._key === key) return;
+    this._key = key;
+    this.innerHTML = `<label style="display:block;font-weight:500;margin:4px 0 6px">${da ? "Kamera" : "Camera"}</label>
+      <select style="width:100%;padding:10px;border-radius:8px;font-size:15px">${cams.map((e) =>
+        `<option value="${e}"${e === cur ? " selected" : ""}>${(this._hass.states[e].attributes.friendly_name || e).replace(/</g, "&lt;")}</option>`).join("")}</select>`;
+    this.querySelector("select").addEventListener("change", (ev) => {
+      this._config = { ...this._config, entity: ev.target.value };
+      this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+    });
+  }
+}
+customElements.define("eufy-nest-camera-editor", EufyNestCameraEditor);
+
 window.customCards = window.customCards || [];
-window.customCards.push({ type: "eufy-nest-card", name: "EufyNest cameras",
-  description: "Every camera's last picture - tap one for it big, with live only while you watch. Pick one camera with entity:" });
+window.customCards.push({ type: "eufy-nest-card", name: "EufyNest – all cameras",
+  description: "Every camera's last picture - tap one for it big, with live only while you watch", preview: true });
+window.customCards.push({ type: "eufy-nest-camera", name: "EufyNest – one camera",
+  description: "One camera: its last picture, battery and live only while you watch - pick the camera in the editor", preview: true });
