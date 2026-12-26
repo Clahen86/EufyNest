@@ -1,0 +1,87 @@
+"use strict";
+// A made-up house for the add-on's page: four cameras, a few visits, two people, a car - for tests and screenshots only.
+const fs = require("node:fs");
+const path = require("node:path");
+const { Ui } = require("../src/ui");
+const { Settings } = require("../src/settings");
+const { Status } = require("../src/status");
+const { FrigateSetup } = require("../src/frigate_setup");
+
+const H = 3600e3;
+
+function scene(kind, hue) {
+  // a drawn picture instead of a camera's (no real pictures anywhere)
+  const sky = kind === "night" ? ["#0d1626", "#22324d"] : [`hsl(${hue},55%,72%)`, `hsl(${hue},45%,88%)`];
+  const ground = kind === "night" ? "#1d2a1f" : "#6f8f4e";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky[0]}"/><stop offset="1" stop-color="${sky[1]}"/></linearGradient></defs>
+<rect width="640" height="400" fill="url(#s)"/><rect y="260" width="640" height="140" fill="${ground}"/>
+<polygon points="360,140 470,80 580,140" fill="#7a4b3a"/><rect x="375" y="140" width="190" height="125" fill="#d9cfc0"/>
+<rect x="450" y="190" width="40" height="75" fill="#5a3d2b"/><rect x="390" y="160" width="40" height="32" fill="#9fc3e0"/>
+<ellipse cx="140" cy="250" rx="70" ry="90" fill="${kind === "night" ? "#18301c" : "#3f6b3a"}"/><rect x="134" y="250" width="12" height="50" fill="#4b3526"/>
+${kind === "person" ? '<circle cx="290" cy="215" r="14" fill="#e0b48f"/><rect x="274" y="230" width="32" height="55" rx="10" fill="#33507a"/>' : ""}
+${kind === "car" ? '<rect x="200" y="255" width="150" height="40" rx="12" fill="#b0302a"/><rect x="225" y="235" width="90" height="28" rx="8" fill="#c94a40"/><circle cx="230" cy="297" r="12" fill="#222"/><circle cx="320" cy="297" r="12" fill="#222"/>' : ""}
+${kind === "animal" ? '<ellipse cx="300" cy="290" rx="30" ry="14" fill="#8a6a4a"/><circle cx="330" cy="280" r="10" fill="#8a6a4a"/>' : ""}
+</svg>`;
+}
+
+function make({ dir, now = Date.now(), fetchFn, guideDone = true, cameras } = {}) {
+  fs.mkdirSync(path.join(dir, "store"), { recursive: true });
+  const cams = cameras || [
+    { sn: "T8210AAAA0001", name: "Fordør", model: "T8210", doorbell: true, power: "battery", battery: 82, wifiSignalLevel: 3, chargingStatus: 0, hue: 205 },
+    { sn: "T8160AAAA0002", name: "Indkørsel", model: "T8160", power: "battery", battery: 64, powerSource: 1, wifiSignalLevel: 2, hue: 195 },
+    { sn: "T8600AAAA0003", name: "Have", model: "T8600", power: "battery", battery: 14, wifiSignalLevel: 1, hue: 215 },
+    { sn: "T8400AAAA0004", name: "Garage", model: "T8400", power: "mains", wifiSignalLevel: 4, hue: 200 },
+  ];
+  for (const c of cams) fs.writeFileSync(path.join(dir, "store", `snap-${c.sn}.svg`), scene("day", c.hue));
+  const pic = (id, kind) => fs.writeFileSync(path.join(dir, "store", `${id}.jpg`), scene(kind, 205));
+  const visits = [
+    { id: "v-0001", start: now - 0.2 * H, cameras: [cams[1], cams[0]], kinds: ["motion", "person", "ring"], rang: true, labels: ["person"],
+      people: [{ name: null }], picture_ready: true, kind: "person" },
+    { id: "v-0002", start: now - 1.5 * H, cameras: [cams[0]], kinds: ["person"], labels: ["person"], people: [{ name: "Anna" }], picture_ready: true, kind: "person",
+      clips: [{ id: "c-0002", sn: cams[0].sn }] },
+    { id: "v-0003", start: now - 3 * H, cameras: [cams[1]], kinds: ["motion"], labels: ["car"], cars: [{ plate: "AB12345", name: "Familiebilen" }], picture_ready: true, kind: "car" },
+    { id: "v-0004", start: now - 20 * H, cameras: [cams[2]], kinds: ["motion"], labels: ["animal"], picture_ready: true, kind: "night" },
+    { id: "v-0005", start: now - 26 * H, cameras: [cams[2], cams[1]], kinds: ["person"], labels: ["person"], people: [{ name: "Bo", maybe: true }], picture_ready: true, kind: "person" },
+  ].map((v) => { pic(v.id, v.kind); return { clips: [], cars: [], ...v, cameras: v.cameras.map((c) => ({ sn: c.sn, name: c.name })) }; });
+  const devices = new Map(cams.map((c) => [c.sn, c]));
+  const bridge = {
+    devices, auth: null,
+    device: (sn) => { const c = devices.get(sn); return c && { ...c, camera: true, snapshot_at: now - 0.4 * H, state: 1 }; },
+    state: () => ({ connected: true, auth: bridge.auth, stations: [{ sn: "T8030AAAA0000", name: "HomeBase", model: "T8030" }] }),
+    snapshotFile: (sn) => path.join(dir, "store", `snap-${sn}.svg`),
+    login: async () => { bridge.auth = null; },
+  };
+  const settings = new Settings(dir, {});
+  if (guideDone) settings.set({ guide_done: true, clips: true, detect: true, faces: true, plates: true, household: ["Anna", "Bo", "Ida"], notify: ["mobile_app_annas_telefon"] });
+  const store = { file: (id, ext = "mp4") => path.join(dir, "store", `${id}.${ext}`), bytes: () => 184e6, maxBytes: 500e6 };
+  const live = { always: new Set(["T8400AAAA0004"]), maxSeconds: 120, allow() {}, async open() { throw new Error("no camera here"); }, shouldKeep: () => false };
+  const rt = {
+    live, store, visits: { list: () => visits },
+    capabilities: () => ({ clips: true, detect: true, face_builtin: true, face_crops: true, plates: true, rtsp: settings.get().frigate }),
+    watchdog: { all: () => ({ T8030AAAA0000: { state: "ok" } }) },
+    faces: { bank: { names: () => ({ Anna: 6, Bo: 2 }), rename() {} }, forget() {} },
+    get rtsp() { return settings.get().frigate ? { paths: Object.fromEntries(cams.map((c) => [c.sn, c.name.toLowerCase().replace(/ø/g, "oe")])), creds: { read: { user: "frigate", pass: "x" } }, port: 8554 } : null; },
+  };
+  const actions = [];
+  const api = {
+    mirror: { at: now, language: "da", country: "DK", frigate: false, host: "homeassistant.local",
+              phones: [{ service: "mobile_app_annas_telefon", name: "Annas telefon" }, { service: "mobile_app_bos_telefon", name: "Bos telefon" }],
+              cars: [{ plate: "AB12345", name: "Familiebilen", make: "Volkswagen", model: "ID.3", colour: "Grå", year: 2022 }],
+              taught: { Anna: { total: 6, night: 1 }, Bo: { total: 2, night: 0 } } },
+    actions,
+    async uiAction(action, args) { actions.push([action, args]); return {}; },
+    settingsChanged() { actions.push(["settings_changed"]); },
+  };
+  const status = new Status({ dir, store });
+  status.problem("clip_missing", { sn: cams[2].sn });
+  status.problems[0].at = now - 5 * H;
+  const ui = new Ui({ bridge, rt, settings, api, status, version: "0.12.0", fetchFn: fetchFn || (async () => { throw new Error("nothing there"); }),
+                      frigate: new FrigateSetup({ dir, fetchFn: fetchFn || fetch }), allowAll: true });
+  // (the fake's pictures are drawings: served as SVG)
+  const orig = ui._file.bind(ui);
+  ui._file = (req, res, f, type) => orig(req, res, f, f && f.endsWith(".svg") || (f && f.endsWith(".jpg")) ? "image/svg+xml" : type);
+  return { ui, settings, api, bridge, rt, status, cams, visits };
+}
+
+module.exports = { make, scene };

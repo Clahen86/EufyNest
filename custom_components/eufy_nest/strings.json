@@ -230,7 +230,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Notifications",
+        "title": "EufyNest",
+        "description": "Everything is set on **EufyNest's own page** – in Home Assistant's sidebar.\n\n[Open EufyNest]({link})\n\nThe advanced form below changes the same settings.",
+        "data": {
+          "advanced": "Show the advanced form"
+        }
+      },
+      "advanced": {
+        "title": "Advanced",
         "description": "One notification per visit, with the picture, the cameras in order and a link to the clip - updated when more happens, not sent again. Pick no phone for no notifications. Car and animal need the add-on's detection.\n\nTurning faces or plates on also turns the app's clips and detection on (they work on the clips).",
         "data": {
           "notify": "Phones",

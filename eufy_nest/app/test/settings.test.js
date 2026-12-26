@@ -22,15 +22,17 @@ test("settings: the old add-on options count until the integration sends its own
   assert.equal(s.get().clips, true);
   assert.equal(s.get().clip_hours, 48);
   assert.equal(s.get().visit_gap_seconds, 90, "defaults for what the options didn't have");
-  const changed = s.set({ detect: true, clip_hours: 12, unknown: 1 });
+  const { changed } = s.set({ detect: true, clip_hours: 12, unknown: 1 });
   assert.deepEqual(changed, { clip_hours: 12, detect: true });
   const again = new Settings(d, { clips: false, clip_hours: 1 });
   assert.equal(again.hasSaved(), true);
   assert.equal(again.get().clips, true, "the integration's settings win over the old options");
   assert.equal(again.get().clip_hours, 12);
   assert.throws(() => s.set({ clip_hours: 999 }), /invalid: clip_hours/);
-  s.set({ clips: false, detect: true });
-  assert.equal(s.get().clips, true, "detection runs on the clips: it brings them along");
+  assert.throws(() => s.set({ clips: false }), (e) => e.code === "needed" && e.blocked.clips.includes("detect"),
+    "detection runs on the clips: they can't be turned off while it's on - and why is said");
+  s.set({ clips: false, detect: false });
+  assert.equal(s.get().clips, false, "both off together is fine");
 });
 
 test("installer: missing -> copied with a marker; our own and older -> updated; HACS/by hand -> untouched", () => {

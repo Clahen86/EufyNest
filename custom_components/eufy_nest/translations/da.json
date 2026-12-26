@@ -230,7 +230,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Beskeder",
+        "title": "EufyNest",
+        "description": "Alt indstilles på **EufyNests egen side** – i Home Assistants sidemenu.\n\n[Åbn EufyNest]({link})\n\nDen avancerede formular herunder ændrer de samme indstillinger.",
+        "data": {
+          "advanced": "Vis den avancerede formular"
+        }
+      },
+      "advanced": {
+        "title": "Avanceret",
         "description": "Én besked pr. besøg med billedet, kameraerne i rækkefølge og et link til klippet - den opdateres, når der sker mere, i stedet for at komme igen. Vælg ingen telefon for ingen beskeder. Bil og dyr kræver add-on'ens genkendelse.\n\nNår ansigter eller plader slås til, slås appens klip og genkendelse også til (de arbejder på klippene).",
         "data": {
           "notify": "Telefoner",

@@ -53,6 +53,8 @@ class FakeAddon:
         self.clip_methods: dict[str, str] = {}
         self.capabilities = dict(FakeAddon.capabilities)
         self.plates = None
+        self.slug = None
+        self.addon_settings = None
         self._listeners = []
         FakeAddon.instances.append(self)
 
@@ -93,8 +95,10 @@ class FakeAddon:
 
     async def put_settings(self, settings):
         self.calls.append(("put_settings", dict(settings)))
-        FakeAddon.addon_settings = {"settings": dict(settings), "saved": True}
-        return {"settings": settings, "capabilities": self.capabilities}
+        merged = {**FakeAddon.addon_settings["settings"], **dict(settings)}
+        FakeAddon.addon_settings = {"settings": merged, "saved": True, "integration": True}
+        self.addon_settings = dict(merged)
+        return {"settings": merged, "capabilities": self.capabilities}
 
     async def snapshot(self, sn):
         return b"\xff\xd8\xff\xd9"

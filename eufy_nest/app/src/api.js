@@ -36,6 +36,9 @@ class Api {
                 faces = null, pipeline = null, methods = null, rtsp = null, runtime = null, settings = null }) {
     this._rtsp = rtsp;
     this.runtime = runtime;    // (settings applied live, capabilities)
+    this.mirror = {};          // from the integration: its phones, saved cars, teaching counts, Home Assistant's language/country
+    this._uiWait = new Map();  // page actions the integration carries out: id -> resolve
+    this._uiIds = 0;
     this.settings = settings;  // (the integration's settings, kept in /data)
     this.pipeline = pipeline;
     this.methods = methods;
@@ -77,6 +80,24 @@ class Api {
 
   get rtsp() { return this.runtime ? this.runtime.rtsp : this._rtsp; }
 
+  /** A page action the integration carries out (teach, a car renamed …): sent to it, its answer awaited. */
+  uiAction(action, args = {}, ms = 30e3) {
+    const open = [...this.wss.clients].filter((c) => c.readyState === 1);
+    if (!open.length) return Promise.reject(Object.assign(new Error("Home Assistant isn't connected"), { code: "no_ha" }));
+    const ref = `ui${++this._uiIds}`;
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => { this._uiWait.delete(ref); reject(Object.assign(new Error("no answer"), { code: "timeout" })); }, ms);
+      this._uiWait.set(ref, (m) => { clearTimeout(t); m.ok ? resolve(m.result || {}) : reject(Object.assign(new Error(m.error || "failed"), { code: m.code })); });
+      this.broadcast({ event: "ui_action", ref, action, args });
+    });
+  }
+
+  /** Settings changed (from the page or the integration): applied, and told to every client - so both always agree. */
+  settingsChanged() {
+    if (this.runtime) this.runtime.apply(this.settings.get());
+    this.broadcast({ event: "settings", settings: this.settings.get(), capabilities: this._caps() });
+  }
+
   set rtsp(v) { this._rtsp = v; }
 
   _caps() {
@@ -113,19 +134,19 @@ class Api {
         let body = "";
         for await (const chunk of req) { body += chunk; if (body.length > 16384) break; }
         try {
-          const changed = this.settings.set(JSON.parse(body || "{}"));
-          if (this.runtime) this.runtime.apply(this.settings.get());
-          this.broadcast({ event: "settings", settings: this.settings.get(), capabilities: this._caps() });
+          const { changed } = this.settings.set(JSON.parse(body || "{}"), { from: "integration" });
+          if (Object.keys(changed).length) this.settingsChanged();
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ settings: this.settings.get(), changed, capabilities: this._caps() }));
         } catch (e) {
           res.writeHead(400, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: String(e.message || e) }));
+          res.end(JSON.stringify({ error: String(e.message || e), code: e.code, blocked: e.blocked }));
         }
         return;
       }
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ settings: this.settings.get(), saved: this.settings.hasSaved(), from_options: this.settings.options }));
+      res.end(JSON.stringify({ settings: this.settings.get(), saved: this.settings.hasSaved(), integration: this.settings.hasIntegration(),
+                               from_options: this.settings.options }));
       return;
     }
     let m = /^\/snapshot\/([^/]+)\.jpg$/.exec(url.pathname);
@@ -199,7 +220,7 @@ class Api {
                  clip_methods: Object.fromEntries(this.bridge.stations().map((sn) => [sn, this.methods ? this.methods.of(sn) : "none"])),
                  detect: this.detector ? this.detector.stats : null,
                  // what this add-on can do now - the integration offers only what works (no teach buttons without a face engine)
-                 capabilities: this._caps() };
+                 capabilities: this._caps(), slug: this.slug || null };
       case "health":
         return this.watchdog ? this.watchdog.all() : {};
       case "login":
@@ -225,6 +246,15 @@ class Api {
         return { enabled: true, port: this.rtsp.port, user: this.rtsp.creds.read.user, pass: this.rtsp.creds.read.pass,
                  cameras: cams.map((d) => ({ sn: d.sn, name: d.name, path: this.rtsp.paths[d.sn] || null, power: d.power,
                                               mode: d.power === "mains" && this.live.shouldKeep(d.sn) ? "live" : "replay" })) };
+      }
+      case "mirror":
+        // the integration's own data, for the add-on's page (phones, saved cars, counts, whether Frigate is in Home Assistant)
+        this.mirror = { ...this.mirror, ...(msg.data || {}), at: Date.now() };
+        return {};
+      case "ui_result": {
+        const w = this._uiWait.get(msg.ref);
+        if (w) { this._uiWait.delete(msg.ref); w(msg); }
+        return {};
       }
       case "set_plates":
         // number plates on/off - from Home Assistant on every connect (needs the detection: it reads the cars it finds)

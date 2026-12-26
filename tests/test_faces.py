@@ -52,6 +52,7 @@ async def test_options_check_compreface(hass, addon, aioclient_mock):
     aioclient_mock.get("http://bad:8000/api/v1/recognition/subjects", status=401)
     aioclient_mock.get("http://cf:8000/api/v1/recognition/subjects", json={"subjects": []})
     r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"advanced": True})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"faces": True, "compreface_url": "http://bad:8000", "compreface_key": "x"})
     assert r["errors"] == {"base": "compreface_failed"}
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"faces": True, "compreface_url": "http://cf:8000/", "compreface_key": "k",
@@ -60,6 +61,7 @@ async def test_options_check_compreface(hass, addon, aioclient_mock):
     assert entry.options["faces"] is True and entry.options["compreface_url"] == "http://cf:8000" and entry.options["face_threshold"] == 0.9
     assert aioclient_mock.mock_calls[-1][3]["x-api-key"] == "k"
     r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"advanced": True})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"faces": True})
     assert entry.options["faces"] is True and entry.options["compreface_url"] == "", "Eufy's own names only: no CompreFace needed"
 

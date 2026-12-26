@@ -63,8 +63,8 @@ EufyNest is just your cameras in Home Assistant.
    integration from HACS - both work.)
 4. *Devices & services* shows **EufyNest found**. If Eufy asks for a code (sent by e-mail) or a picture code, the form asks
    for it there.
-5. Everything else - clips, detection, faces, plates, notifications, Frigate - is set in one place: *Devices & services →
-   EufyNest → Configure*.
+5. Open **EufyNest** in Home Assistant's sidebar: a short guide asks four things, and everything else - cameras and live,
+   visits, people, cars, settings, status, Frigate and CompreFace help - is on that one page, in Danish or English.
 6. Add the card: *Edit dashboard → Add card → EufyNest camera*.
 
 Using another Eufy integration today? Both can run side by side while you try it - with the separate account.

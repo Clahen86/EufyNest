@@ -6,6 +6,14 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.12.0 – 2026-12-26
+- EufyNest's own page in Home Assistant's sidebar, made for a phone, in Danish and English, light and dark: cameras with live, the visits with clips, people, cars, settings and status
+- All settings in one place: the app keeps them, and the page and the integration change the same ones both ways. The integration's Configure now just links to the page (the old form stays under Advanced)
+- Plain switches that look after themselves: a feature turns on what it needs, and what is still needed can't be turned off – the page says why
+- A short guide the first time: the Eufy connection, phones, names and features suggested from your cameras
+- Status with the app's real processor, memory and disk use, the clips' space, recent problems in plain words, and what's missing
+- Advanced: help with Frigate (adds the cameras itself when Frigate allows it – with a preview, the old config kept and Undo – otherwise copy and paste) and CompreFace (connect with its admin login once, or paste a key)
+
 ## 0.11.0 – 2026-12-26
 - All settings in one place: clips, detection, how long clips are kept, live, Frigate and the rest are set in the integration (Devices & services → EufyNest → Configure), in two groups. The app applies them at once, without a restart. Its own Configuration keeps only the Eufy login
 - An existing install keeps its settings: the first time, the integration takes over the app's old options

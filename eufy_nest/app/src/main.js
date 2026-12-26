@@ -8,6 +8,11 @@ const { Api } = require("./api");
 const { Runtime } = require("./runtime");
 const { Settings } = require("./settings");
 const { install } = require("./installer");
+const { Ui } = require("./ui");
+const { Status } = require("./status");
+const { FrigateSetup } = require("./frigate_setup");
+
+const UI_PORT = Number(process.env.UI_PORT || 8099);  // Supervisor ingress (Home Assistant's sidebar) - outside the add-on only
 
 const DATA = process.env.DATA_DIR || "/data";
 const PORT = Number(process.env.PORT || 8765);
@@ -72,6 +77,18 @@ async function installIntegration(o) {
   }
 }
 
+/** The add-on's own slug (the integration's "Open EufyNest" link: /hassio/ingress/<slug>) and the port Supervisor gave its page. */
+async function selfInfo() {
+  const sup = process.env.SUPERVISOR_TOKEN;
+  if (!sup || process.env.EUFY_NEST_ADDON !== "1") return {};
+  try {
+    const r = await fetch("http://supervisor/addons/self/info", { headers: { Authorization: `Bearer ${sup}` } });
+    return (await r.json()).data || {};
+  } catch (_e) {
+    return {};
+  }
+}
+
 async function main() {
   const o = options();
   const tok = token();
@@ -95,8 +112,18 @@ async function main() {
   const api = new Api({ bridge, live: rt.live, watchdog: rt.watchdog, token: tok, version: VERSION, liveMax: settings.get().live_max_seconds,
                         visits: rt.visits, store: rt.store, queue: rt.queue, detector: rt.detector, faces: rt.faces, pipeline: rt.pipeline,
                         methods: rt.methods, runtime: rt, settings });
+  const self = await selfInfo();
+  api.slug = self.slug || null;
   await api.listen(PORT);
   console.log(`EufyNest ${VERSION} on port ${PORT}`);
+  // the add-on's own page (Home Assistant's sidebar): status, problems in plain words
+  const status = new Status({ dir: DATA, store: rt.store });
+  rt.watchdog.on("status", (sn, st) => { if (st.state !== "ok") status.problem(st.state === "down" ? "station_down" : "station_recovering", { sn }); });
+  bridge.on("auth", (a) => { if (a) status.problem(a.type === "captcha" ? "captcha" : "code"); });
+  rt.queue.on("failed", (j) => status.problem("clip_failed", { sn: j.sn }));
+  rt.queue.on("missing", (j) => status.problem("clip_missing", { sn: j.sn }));
+  const ui = new Ui({ bridge, rt, settings, api, status, version: VERSION, frigate: new FrigateSetup({ dir: DATA }) });
+  await ui.listen(Number(self.ingress_port) || UI_PORT);
   await announce(tok);
   if (!o.username || !o.password) {
     console.log("Fill in the Eufy account under the add-on's Configuration, then restart it.");
@@ -104,7 +131,7 @@ async function main() {
     await bridge.start();
     rt.watchdog.start();
   }
-  const bye = async () => { rt.stop(); bridge.close(); await api.close(); process.exit(0); };
+  const bye = async () => { rt.stop(); bridge.close(); await api.close(); await ui.close(); process.exit(0); };
   process.on("SIGTERM", bye);
   process.on("SIGINT", bye);
 }

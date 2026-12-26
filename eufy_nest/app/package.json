@@ -1,6 +1,6 @@
 {
   "name": "eufy-nest",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "description": "Eufy cameras in Home Assistant - kept alive, light on the batteries",
   "main": "src/main.js",
@@ -10,6 +10,7 @@
   "dependencies": {
     "eufy-security-client": "4.1.0",
     "onnxruntime-web": "1.31.1",
+    "yaml": "2.9.1",
     "ws": "8.18.3"
   }
 }

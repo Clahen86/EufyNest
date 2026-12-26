@@ -1,0 +1,288 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { make } = require("./fake-ui");
+const { Settings, withNeeds } = require("../src/settings");
+const { suggest, guessRoles, missing } = require("../src/guide");
+const frigate = require("../src/frigate_setup");
+const compre = require("../src/compreface_setup");
+const { Ui } = require("../src/ui");
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "en-ui-"));
+
+async function serve(opts = {}) {
+  const f = make({ dir: tmp(), ...opts });
+  const port = await f.ui.listen(0, "127.0.0.1");
+  const base = `http://127.0.0.1:${port}`;
+  const call = async (p, o = {}) => {
+    const r = await fetch(base + p, { ...o, headers: { "content-type": "application/json" } });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  };
+  return { ...f, base, call };
+}
+
+// ---- dependencies ----
+
+test("turning a feature on turns on what it needs; what is needed can't be turned off, and why is said", () => {
+  const s = new Settings(tmp(), {});
+  s.set({ presence: true });
+  const g = s.get();
+  assert.ok(g.presence && g.faces && g.detect && g.clips, "home/away brings faces, detection and the clips");
+  assert.throws(() => s.set({ detect: false }), (e) => e.code === "needed" && e.blocked.detect.includes("faces"));
+  assert.throws(() => s.set({ faces: false }), (e) => e.code === "needed" && e.blocked.faces.includes("presence"));
+  s.set({ presence: false, faces: false });
+  assert.equal(s.get().faces, false, "turned off from the top down, it goes");
+  assert.deepEqual(withNeeds({ plates: true }), { plates: true, detect: true, clips: true });
+});
+
+test("settings are checked, kept, and the household's names cleaned", () => {
+  const dir = tmp();
+  const s = new Settings(dir, { clips: true });
+  assert.throws(() => s.set({ clip_hours: 999 }), (e) => e.code === "invalid");
+  assert.throws(() => s.set({ camera_roles: { X: "upside_down" } }), (e) => e.code === "invalid");
+  s.set({ household: [" Anna ", "Bo", "Anna", ""] });
+  assert.deepEqual(s.get().household, ["Anna", "Bo"]);
+  assert.equal(new Settings(dir, {}).get().household.length, 2, "kept in settings.json");
+  assert.equal(new Settings(dir, {}).get()._integration, undefined, "(the internal flag isn't shown)");
+});
+
+test("the integration's first settings are marked as taken over; the page's aren't", () => {
+  const s = new Settings(tmp(), {});
+  s.set({ clips: true });
+  assert.equal(s.hasIntegration(), false);
+  s.set({ notify: ["mobile_app_x"] }, { from: "integration" });
+  assert.equal(s.hasIntegration(), true);
+  s.set({ clips: false });
+  assert.equal(s.hasIntegration(), true, "stays");
+});
+
+// ---- the guide ----
+
+test("the guide suggests by camera: battery -> clips after motion, mains -> always live; roles guessed", () => {
+  const cams = [{ sn: "A", power: "battery", doorbell: true }, { sn: "B", power: "solar" }, { sn: "C", power: "mains" }];
+  const s = suggest(cams);
+  assert.equal(s.clips, true);
+  assert.equal(s.detect, true);
+  assert.deepEqual(s.always_live, { C: true });
+  assert.deepEqual(s.camera_roles, { A: "door", B: "outside_in", C: "outside_in" }, "a doorbell sees the door, the rest outside");
+  assert.equal(suggest([{ sn: "C", power: "mains" }]).clips, false, "only mains cameras: no clips needed");
+  assert.deepEqual(guessRoles(cams, { B: "none" }).B, "none", "a role set by hand stays");
+});
+
+test("what's missing, for what is on", () => {
+  const base = new Settings(tmp(), {}).get();
+  assert.deepEqual(missing(base, {}, { loggedIn: false }).map((m) => m.key), ["login", "no_phone"]);
+  const on = { ...base, faces: true, plates: true, notify: ["x"], face_engines: "both" };
+  const keys = missing(on, { face_builtin: true }, { loggedIn: true, country: "DK" }).map((m) => m.key);
+  assert.deepEqual(keys, ["no_names", "compreface_missing", "plate_key"]);
+  assert.deepEqual(missing({ ...on, household: ["Anna"], motorapi_key: "k", face_engines: "builtin" }, { face_builtin: true }, { loggedIn: true, country: "DK" }), []);
+});
+
+// ---- the page's server ----
+
+test("only Home Assistant's ingress proxy may open the page", async () => {
+  const f = make({ dir: tmp() });
+  const ui = new Ui({ ...f.ui.c, allowAll: false });
+  const port = await ui.listen(0, "127.0.0.1");
+  const r = await fetch(`http://127.0.0.1:${port}/api/state`);
+  assert.equal(r.status, 403);
+  await ui.close();
+});
+
+test("the page's state: cameras with power, visits, people, cars, phones, status - keys hidden", async () => {
+  const s = await serve();
+  s.settings.set({ motorapi_key: "secret-key" });
+  const { body } = await s.call("/api/state");
+  assert.equal(body.cameras.length, 4);
+  assert.equal(body.cameras.find((c) => c.name === "Garage").power, "mains");
+  assert.equal(body.cameras.find((c) => c.name === "Garage").live_max, null, "mains + always live: no time limit");
+  assert.equal(body.cameras.find((c) => c.name === "Have").live_max, 120, "a battery camera: at most 2 minutes");
+  assert.equal(body.visits.length, 5);
+  assert.deepEqual(body.people.names, ["Anna", "Bo", "Ida"]);
+  assert.equal(body.cars[0].name, "Familiebilen");
+  assert.equal(body.settings.motorapi_key, "••••", "a key is never sent to the page");
+  assert.ok(body.status.ram > 0 && body.status.disk && body.status.problems.length === 1);
+  assert.equal(body.roles.T8210AAAA0001, "door");
+  await s.ui.close();
+});
+
+test("settings from the page: applied and told to the integration; a needed one refused with why", async () => {
+  const s = await serve();
+  let r = await s.call("/api/settings", { method: "PUT", body: JSON.stringify({ notify_on: ["person", "car"] }) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.state.settings.notify_on, ["person", "car"]);
+  assert.ok(s.api.actions.some((a) => a[0] === "settings_changed"));
+  r = await s.call("/api/settings", { method: "PUT", body: JSON.stringify({ detect: false }) });
+  assert.equal(r.status, 400);
+  assert.equal(r.body.code, "needed");
+  assert.ok(r.body.blocked.detect.includes("faces") && r.body.blocked.detect.includes("plates"));
+  assert.equal(s.settings.get().detect, true, "nothing changed");
+  await s.ui.close();
+});
+
+test("people: added, renamed and deleted on the page; teaching and cars go to the integration", async () => {
+  const s = await serve();
+  await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "add_person", args: { name: "Carl" } }) });
+  assert.deepEqual(s.settings.get().household, ["Anna", "Bo", "Ida", "Carl"]);
+  await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "rename_person", args: { from: "Carl", to: "Carla" } }) });
+  assert.ok(s.settings.get().household.includes("Carla") && !s.settings.get().household.includes("Carl"));
+  await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "forget_person", args: { name: "Carla" } }) });
+  assert.ok(!s.settings.get().household.includes("Carla"));
+  await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "teach", args: { visit: "v-0001", name: "Ida" } }) });
+  await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "rename_plate", args: { plate: "AB12345", name: "Bilen" } }) });
+  assert.deepEqual(s.api.actions.filter((a) => a[0] === "teach" || a[0] === "rename_plate"),
+    [["teach", { visit: "v-0001", name: "Ida" }], ["rename_plate", { plate: "AB12345", name: "Bilen" }]]);
+  const bad = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "rm -rf", args: {} }) });
+  assert.equal(bad.status, 400);
+  await s.ui.close();
+});
+
+test("pictures and clips are served (with ranges), nothing outside the store", async () => {
+  const s = await serve();
+  fs.writeFileSync(s.rt.store.file("c-0002"), Buffer.alloc(1000, 7));
+  let r = await fetch(`${s.base}/api/clip/c-0002.mp4`, { headers: { range: "bytes=10-19" } });
+  assert.equal(r.status, 206);
+  assert.equal((await r.arrayBuffer()).byteLength, 10);
+  r = await fetch(`${s.base}/api/clip/..%2F..%2Fsettings.mp4`);
+  assert.equal(r.status, 404);
+  r = await fetch(`${s.base}/`);
+  assert.match(await r.text(), /<title>EufyNest<\/title>/);
+  r = await fetch(`${s.base}/../src/ui.js`);
+  assert.notEqual(r.status, 200);
+  await s.ui.close();
+});
+
+// ---- Frigate ----
+
+const RAW = `mqtt:\n  enabled: false\n# my own camera\ncameras:\n  gammel:\n    ffmpeg:\n      inputs:\n        - path: rtsp://x/y\n          roles: [detect]\n`;
+
+function fakeFrigate({ open = true } = {}) {
+  const st = { raw: RAW, saves: [] };
+  const fn = async (url, o = {}) => {
+    const u = new URL(url);
+    const reply = (status, body) => ({ status, text: async () => body, json: async () => JSON.parse(body) });
+    if (u.port === "5000" && !open) throw new Error("refused");
+    if (u.port === "8971") return reply(401, "{}");
+    if (u.pathname === "/api/version") return reply(200, "0.16.0");
+    if (u.pathname === "/api/config/raw") return reply(200, JSON.stringify(st.raw));
+    if (u.pathname === "/api/config/save") {
+      assert.equal(u.searchParams.get("save_option"), "restart");
+      if (String(o.body).includes("broken:")) return reply(400, JSON.stringify({ message: "bad config" }));
+      st.saves.push(o.body);
+      st.raw = o.body;
+      return reply(200, "{}");
+    }
+    if (u.port === "8000") throw new Error("refused");
+    return reply(404, "{}");
+  };
+  return { st, fn };
+}
+
+test("Frigate: found on its internal port = saving allowed; only behind login = copy instead", async () => {
+  assert.deepEqual(await frigate.detect({ fetchFn: fakeFrigate().fn }), { found: true, api: true, base: "http://127.0.0.1:5000" });
+  const d = await frigate.detect({ fetchFn: fakeFrigate({ open: false }).fn });
+  assert.equal(d.found, true);
+  assert.equal(d.api, false);
+  const none = await frigate.detect({ fetchFn: async () => { throw new Error("no"); } });
+  assert.equal(none.found, false);
+});
+
+test("Frigate's config per camera: mains live + recorded, battery the replayed clip", () => {
+  const add = frigate.camerasConfig({ user: "u", pass: "p", port: 8554, cameras: [{ path: "garage", mode: "live" }, { path: "have", mode: "replay" }] }, "ha.local");
+  assert.equal(add.cameras.garage.record.enabled, true);
+  assert.equal(add.cameras.have.record.enabled, false);
+  assert.match(add.go2rtc.streams.have[0], /^rtsp:\/\/u:p@ha\.local:8554\/have$/);
+});
+
+test("Frigate: preview, save with the old config kept, and undo", async () => {
+  const fr = fakeFrigate();
+  const dir = tmp();
+  const setup = new frigate.FrigateSetup({ dir, fetchFn: fr.fn });
+  const add = frigate.camerasConfig({ user: "u", pass: "p", cameras: [{ path: "garage", mode: "live" }] }, "ha.local");
+  const pv = await setup.preview("http://127.0.0.1:5000", add);
+  assert.ok(pv.diff.every((d) => d.op === "+"), "only added lines: nothing of the user's is removed");
+  assert.ok(pv.diff.some((d) => d.line.includes("garage:")));
+  assert.equal(fr.st.saves.length, 0, "a preview writes nothing");
+  const { backup } = await setup.apply("http://127.0.0.1:5000", add);
+  assert.equal(fs.readFileSync(path.join(dir, "frigate_backups", backup), "utf8"), RAW, "the old config kept as it was");
+  assert.match(fr.st.raw, /# my own camera/, "its comments kept");
+  assert.match(fr.st.raw, /gammel:/, "its own cameras kept");
+  assert.match(fr.st.raw, /garage:/);
+  await setup.undo("http://127.0.0.1:5000", backup);
+  assert.equal(fr.st.raw, RAW, "undo puts it back exactly");
+  await assert.rejects(setup.undo("http://127.0.0.1:5000", "../../etc/passwd"), /no such backup/);
+});
+
+test("Frigate refusing the config: said, nothing else changed", async () => {
+  const fr = fakeFrigate();
+  const setup = new frigate.FrigateSetup({ dir: tmp(), fetchFn: fr.fn });
+  fr.st.raw = "broken: [1\n";
+  await assert.rejects(setup.apply("http://127.0.0.1:5000", frigate.camerasConfig({ cameras: [{ path: "g", mode: "live" }] }, "h")), /couldn't be read/);
+  assert.equal(fr.st.saves.length, 0);
+});
+
+test("Frigate from the page: auto only after a confirm", async () => {
+  const fr = fakeFrigate();
+  const s = await serve({ fetchFn: fr.fn });
+  s.ui.c.frigate = new frigate.FrigateSetup({ dir: tmp(), fetchFn: fr.fn });
+  let r = await s.call("/api/frigate");
+  assert.equal(r.body.found, true);
+  assert.equal(r.body.rtsp_on, false, "RTSP off: it says to turn it on first");
+  s.settings.set({ frigate: true });
+  r = await s.call("/api/frigate");
+  assert.equal(r.body.api, true);
+  assert.match(r.body.yaml, /go2rtc:/);
+  assert.deepEqual(r.body.cameras.map((c) => c.mode), ["replay", "replay", "replay", "replay"], "(keep-ready off: no camera is live for Frigate)");
+  r = await s.call("/api/frigate/apply", { method: "POST", body: "{}" });
+  assert.equal(r.status, 400);
+  assert.equal(fr.st.saves.length, 0, "not without the tap");
+  r = await s.call("/api/frigate/apply", { method: "POST", body: JSON.stringify({ confirm: true }) });
+  assert.equal(r.status, 200);
+  assert.equal(fr.st.saves.length, 1);
+  await s.ui.close();
+});
+
+// ---- CompreFace ----
+
+test("CompreFace: the admin login once makes an app and a recognition key; the login isn't kept", async () => {
+  const seen = [];
+  const fn = async (url, o = {}) => {
+    const u = new URL(url);
+    seen.push([u.pathname, o.headers && o.headers.Authorization]);
+    const reply = (status, body) => ({ status, json: async () => body });
+    if (u.pathname === "/admin/oauth/token") {
+      assert.equal(o.headers.Authorization, "Basic Q29tbW9uQ2xpZW50SWQ6cGFzc3dvcmQ=");
+      const f = new URLSearchParams(o.body);
+      return f.get("password") === "right" && f.get("grant_type") === "password" ? reply(200, { access_token: "T" }) : reply(400, {});
+    }
+    if (u.pathname === "/admin/app") return reply(201, { id: "app-1", name: "EufyNest" });
+    if (u.pathname === "/admin/app/app-1/model") {
+      assert.deepEqual(JSON.parse(o.body), { name: "EufyNest", type: "RECOGNITION" });
+      return reply(201, { id: "m-1", apiKey: "key-123", type: "RECOGNITION" });
+    }
+    if (u.pathname === "/api/v1/recognition/subjects") return reply(o.headers && o.headers["x-api-key"] === "key-123" ? 200 : 401, {});
+    return reply(404, {});
+  };
+  await assert.rejects(compre.connect("http://cf:8000", "a@b", "wrong", { fetchFn: fn }), (e) => e.code === "login");
+  assert.deepEqual(await compre.connect("http://cf:8000/", "a@b", "right", { fetchFn: fn }), { key: "key-123", url: "http://cf:8000" });
+  assert.ok(seen.filter(([p]) => p === "/admin/app").every(([, a]) => a === "Bearer T"));
+
+  const s = await serve({ fetchFn: fn });
+  const r = await s.call("/api/compreface/connect", { method: "POST", body: JSON.stringify({ url: "http://cf:8000", email: "a@b", password: "right" }) });
+  assert.equal(r.status, 200);
+  const kept = fs.readFileSync(s.settings.file, "utf8");
+  assert.ok(kept.includes("key-123") && !kept.includes("right") && !kept.includes("a@b"), "the key is kept, the login is not");
+  assert.equal(s.settings.get().face_engines, "both", "both engines from now on");
+  const bad = await s.call("/api/compreface/connect", { method: "POST", body: JSON.stringify({ url: "http://cf:8000", key: "nope" }) });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.code, "key");
+  await s.ui.close();
+});
+
+test("CompreFace found by its port", async () => {
+  const d = await compre.detect({ fetchFn: async (url) => { if (url.includes(":8000/")) return { status: 401 }; throw new Error("no"); } });
+  assert.deepEqual(d, { found: true, url: "http://127.0.0.1:8000" });
+});

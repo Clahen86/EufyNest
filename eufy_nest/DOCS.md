@@ -8,12 +8,45 @@ The app's Configuration has only the **Eufy login**: e-mail, password, country, 
 address. Best a separate Eufy account that your HomeBase is shared with (in the Eufy app: *Settings → Device sharing*) -
 your own login here would log out the Eufy app on your phone.
 
-**Everything else is set in Home Assistant**: *Settings → Devices & services → EufyNest → Configure*. There you find the
-notifications, faces, plates, presence - and, in two groups, the app's own settings: *Clips and detection* (fetch clips,
-recognise, keep for, at most, one visit) and *Live and Frigate* (keep the stream ready, RTSP for Frigate, live at most,
-connection check). The app applies them at once and keeps them; turning faces or plates on also turns clips and detection
-on. The old options in the app's Configuration (clips, detect, …) are only read once, the first time, so an existing install
-keeps its settings - after that they are ignored.
+**Everything else is set on EufyNest's own page** – *EufyNest* in Home Assistant's sidebar (also *Open web UI* on the app,
+and a link under *Devices & services → EufyNest → Configure*). It is made for a phone, follows Home Assistant's language
+(Danish or English) and its light or dark theme:
+
+- **Kameraer / Cameras** – each camera's last picture, battery, sun, signal and power. Tap for live: only while you look;
+  a battery or solar camera stops after 2 minutes, a mains camera with *Always live* has no limit.
+- **Besøg / Visits** – the timeline: picture, cameras in order, people, cars, animals, the clips. Filter by people, cars,
+  animals or rang. An unknown or "maybe" person has *It's …* buttons to teach the face.
+- **Personer / People** – the household's names, how many pictures are learnt by day and at night, rename and delete.
+- **Biler / Cars** – saved cars with make, model and colour: rename, delete, look up again.
+- **Indstillinger / Settings** – plain switches with one line each. What a feature needs is turned on with it (faces,
+  plates and home/away need detection, detection needs the clips), and what is still needed can't be turned off – the page
+  says by what. Phones and what to be told about; each camera's role for home/away (guessed: a doorbell watches the door);
+  *Always live* for mains cameras.
+- **Status** – the connection, the app's real use of processor, memory and disk, the clips' space, recent problems in
+  plain words, and what is missing ("Pick a phone …").
+
+The first time, a short guide asks four things (the Eufy connection or its code, phones, names, features – suggested from
+your cameras: clips after motion for battery cameras, always live for mains ones). It can be run again from Settings.
+
+The settings live in the app (`/data/settings.json`) – one place. The integration mirrors them both ways: a change on the
+page reaches Home Assistant at once, and the integration's *Advanced* form (behind *Configure*) changes the same values.
+An existing install keeps everything: the first time, the integration's settings are handed to the app.
+
+The page is only reachable through Home Assistant (Supervisor's ingress, which has already checked who is logged in).
+
+### Advanced: Frigate and CompreFace
+
+Under *Settings → Advanced* the page finds out whether Frigate or CompreFace runs – nothing is ever installed for you; when
+they're missing it explains and links to the add-on store.
+
+- **Frigate**: shows how each camera is shared (mains: live and recorded; battery/solar: the clip replayed after each visit,
+  20–40 s late). When Frigate's own port 5000 answers, *Add to Frigate automatically* shows exactly what changes, asks
+  once more, keeps the old config in `/data/frigate_backups` and offers *Undo*. Otherwise: a *Copy* button and where to
+  paste it (Frigate's config.yml).
+- **CompreFace**: EufyNest's built-in face recognition is usually enough; CompreFace needs 2–4 GB of memory. With its admin
+  login (used once, never kept) EufyNest makes an application and a recognition key in CompreFace; or paste a key yourself.
+  People taught before can't be moved over (the built-in engine keeps prints, not pictures) – what you teach from then on is
+  learnt in both.
 
 ### Install the integration
 

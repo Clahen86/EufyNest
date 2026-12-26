@@ -29,25 +29,77 @@ async def test_first_start_adopts_the_addons_old_options_then_sends_them(hass, a
 async def test_round_trip_from_the_form(hass, addon):
     entry = await setup(hass, addon_settings_adopted=True)
     r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"advanced": True})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"app": {"clips": True, "clip_hours": 6, "visit_gap_seconds": 60},
                                                                           "live": {"live_max_seconds": 200, "frigate": True}})
     await hass.async_block_till_done()
     sent = puts(addon)[-1]
     assert sent["clips"] is True and sent["clip_hours"] == 6 and sent["visit_gap_seconds"] == 60
-    assert sent["live_max_seconds"] == 200 and sent["frigate"] is True and sent["detect"] is False
+    assert sent["live_max_seconds"] == 200 and sent["frigate"] is True
+    assert "detect" not in sent, "only what changed is sent"
+    assert addon.addon_settings["settings"]["detect"] is False
 
 
 async def test_faces_bring_clips_and_detection(hass, addon):
     entry = await setup(hass, addon_settings_adopted=True)
     r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"advanced": True})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"faces": True, "app": {"clips": False, "detect": False}})
     await hass.async_block_till_done()
     assert entry.options["clips"] is True and entry.options["detect"] is True
-    assert puts(addon)[-1]["detect"] is True
+    assert addon.addon_settings["settings"]["detect"] is True
 
 
 async def test_an_addon_already_set_from_here_is_not_overwritten_by_its_old_options(hass, addon):
-    addon.addon_settings = {"settings": {**addon.addon_settings["settings"], "clips": True, "detect": True}, "saved": True}
+    addon.addon_settings = {"settings": {**addon.addon_settings["settings"], "clips": True, "detect": True}, "saved": True, "integration": True}
     entry = await setup(hass)
     assert entry.options["addon_settings_adopted"] is True
     assert entry.options["clips"] is True and entry.options["detect"] is True, "the add-on's own settings from here are kept"
+
+
+async def test_options_only_point_to_the_page(hass, addon):
+    entry = await setup(hass, addon_settings_adopted=True, notify=["mobile_app_x"])
+    addon.instances[-1].slug = "abc_eufy_nest"
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    assert r["step_id"] == "init" and r["description_placeholders"]["link"] == "/hassio/ingress/abc_eufy_nest"
+    assert [str(k) for k in r["data_schema"].schema] == ["advanced"], "nothing else to fill in"
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {})
+    await hass.async_block_till_done()
+    assert entry.options["notify"] == ["mobile_app_x"], "nothing changes"
+
+
+async def test_a_change_on_the_page_is_mirrored_here(hass, addon):
+    entry = await setup(hass, addon_settings_adopted=True)
+    a = addon.instances[-1]
+    n = len(puts(addon))
+    a.addon_settings = {**addon.addon_settings["settings"], "household": ["Alfa", "Beta"], "notify": ["mobile_app_y"]}
+    addon.addon_settings = {"settings": dict(a.addon_settings), "saved": True, "integration": True}  # (what the add-on now answers)
+    a.push("settings", {"settings": a.addon_settings, "capabilities": a.capabilities})
+    await hass.async_block_till_done()
+    assert entry.options["household"] == ["Alfa", "Beta"] and entry.options["notify"] == ["mobile_app_y"]
+    assert entry.runtime_data.notifier.targets == ["mobile_app_y"], "applied here too"
+    assert len(puts(addon)) == n, "not sent back (no loop)"
+
+
+async def test_a_page_change_while_home_assistant_was_away_is_kept(hass, addon):
+    addon.addon_settings = {"settings": {**addon.addon_settings["settings"], "plates": True, "clips": True, "detect": True},
+                            "saved": True, "integration": True}
+    entry = await setup(hass, addon_settings_adopted=True, plates=False)
+    assert entry.options["plates"] is True, "the add-on's (newer) value wins at a start"
+    assert not puts(addon)
+
+
+async def test_page_actions_are_carried_out_and_answered(hass, addon):
+    entry = await setup(hass, addon_settings_adopted=True)
+    a = addon.instances[-1]
+    plates = entry.runtime_data.plates
+    plates.saved["AB12345"] = {"name": "Testbil"}
+    a.push("ui_action", {"event": "ui_action", "ref": "ui1", "action": "rename_plate", "args": {"plate": "AB12345", "name": "Ny bil"}})
+    await hass.async_block_till_done()
+    assert plates.saved["AB12345"]["name"] == "Ny bil"
+    assert ("ui_result", {"ref": "ui1", "ok": True, "result": {}, "error": None}) in a.calls
+    mirrors = [x for c, x in a.calls if c == "mirror"]
+    assert mirrors and mirrors[-1]["data"]["cars"][0]["name"] == "Ny bil", "the page sees it at once"
+    a.push("ui_action", {"event": "ui_action", "ref": "ui2", "action": "nonsense", "args": {}})
+    await hass.async_block_till_done()
+    assert ("ui_result", {"ref": "ui2", "ok": False, "result": {}, "error": "unknown action"}) in a.calls

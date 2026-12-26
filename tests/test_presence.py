@@ -93,6 +93,7 @@ async def test_a_tracker_per_known_name_made_by_itself(hass, addon):
 async def test_options_camera_roles(hass, addon):
     entry = await setup(hass)
     r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"advanced": True})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"presence": True})
     assert r["step_id"] == "presence"
     fields = [str(k) for k in r["data_schema"].schema]

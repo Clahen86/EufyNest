@@ -108,6 +108,7 @@ async def test_options_pick_phones(hass, addon):
     async_mock_service(hass, "notify", "mobile_app_phone")
     entry = await setup(hass)
     r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"advanced": True})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"notify": ["mobile_app_phone"]})
     await hass.async_block_till_done()
     assert entry.options["notify"] == ["mobile_app_phone"]

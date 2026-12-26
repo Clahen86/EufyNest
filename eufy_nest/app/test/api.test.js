@@ -159,3 +159,20 @@ test("a clip is served with the token and in parts (a phone's player asks with R
   assert.equal((await fetch(`http://127.0.0.1:${port}/clip/..%2Fapi_token.mp4?token=${"t".repeat(48)}`)).status, 404);
   await api.close();
 });
+
+test("a page action reaches the integration and its answer comes back; the mirror is kept", async () => {
+  const s = await setup();
+  const c = await ws(s.port, "t".repeat(48));
+  c.on("message", (m) => {
+    const d = JSON.parse(m);
+    if (d.event === "ui_action") c.send(JSON.stringify({ id: "r1", cmd: "ui_result", ref: d.ref, ok: d.args.name === "Ida", result: { done: 1 }, error: "no" }));
+  });
+  assert.deepEqual(await s.api.uiAction("teach", { name: "Ida" }), { done: 1 });
+  await assert.rejects(s.api.uiAction("teach", { name: "Ukendt" }), /no/);
+  await call(c, { cmd: "mirror", data: { phones: [{ service: "mobile_app_x", name: "X" }], language: "da" } });
+  assert.equal(s.api.mirror.language, "da");
+  c.close();
+  await new Promise((r) => setTimeout(r, 50));
+  await assert.rejects(s.api.uiAction("teach", {}), (e) => e.code === "no_ha", "Home Assistant away: said so at once");
+  await s.api.close();
+});

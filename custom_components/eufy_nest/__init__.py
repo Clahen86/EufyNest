@@ -19,7 +19,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .client import AddonClient, AddonError
-from .const import ADDON_SETTINGS, CARD_URL, DOMAIN, SIGNAL_UPDATE
+from .const import CARD_URL, DOMAIN, SIGNAL_UPDATE, SYNCED
 from .frigate import FrigateFindings, frigate_yaml, host_of
 from .plates import Plates
 from .teach import Teacher, actions as teach_actions, can_teach, needs_teaching
@@ -148,8 +148,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
                         skip_known=bool(entry.options.get("notify_skip_known")))
 
     def changed(kind: str, data: dict) -> None:
+        if kind == "settings" and client.addon_settings is not None:
+            adopt(hass, entry)  # changed on the add-on's page: mirrored here
+        if kind == "ui_action":
+            hass.async_create_task(ui_action(hass, entry, data))
+            return
         if kind == "online" and data.get("online"):
             hass.async_create_task(sync_settings(hass, entry))  # the add-on (re)started: it hears the settings again
+            hass.async_create_task(mirror(hass, entry))
             _faces_issue(hass, entry)
             hass.async_create_task(send_faces(entry))  # the add-on (re)started: it hears the face settings again
             hass.async_create_task(send_plates(entry))
@@ -199,6 +205,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     _faces_issue(hass, entry)
     await send_faces(entry)
     entry.async_on_unload(entry.add_update_listener(_options_changed))
+    await mirror(hass, entry)
+    from datetime import timedelta
+    from homeassistant.helpers.event import async_track_time_interval
+
+    # (new cars saved and faces taught from a notification reach the page within a couple of minutes, or at once after a tap there)
+    entry.async_on_unload(async_track_time_interval(hass, lambda _now: hass.async_create_task(mirror(hass, entry)), timedelta(minutes=2)))
     _health_issue(hass, entry, client)
     if client.auth:
         entry.async_start_reauth(hass)
@@ -251,25 +263,118 @@ def _health_issue(hass: HomeAssistant, entry: EufyNestConfigEntry, client: Addon
         ir.async_delete_issue(hass, DOMAIN, issue)
 
 
-async def sync_settings(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
-    """The add-on's feature settings live here (all settings in one place). The first time, the add-on's own old options
-    are taken over - nothing changes for an existing install. Then these are sent to the add-on, which applies them at once."""
+def _synced(o: dict) -> dict:
+    return {k: o.get(k, v) for k, v in SYNCED.items()}
+
+
+async def sync_settings(hass: HomeAssistant, entry: EufyNestConfigEntry, push: bool = False) -> None:
+    """All settings live in the add-on (its page and this integration change the same ones). The first time, this
+    integration's own settings are handed over (an existing install keeps everything). After that the add-on's count when
+    it (re)connects - a change on its page while Home Assistant was away isn't undone - and a change made here (the
+    advanced form, push=True) is sent there."""
     client = entry.runtime_data.client
     o = dict(entry.options)
-    if not o.get("addon_settings_adopted"):
-        try:
-            got = await client.get_settings()
-        except AddonError:
-            return  # an older add-on (no settings yet) or not answering: tried again when it's back
-        # its old add-on options - or, if it was already set from here (a reinstall), those settings: taken as they are
-        o.update({k: got["settings"].get(k, v) for k, v in ADDON_SETTINGS.items()})
-        o["addon_settings_adopted"] = True
-        hass.config_entries.async_update_entry(entry, options=o)
     try:
-        await client.put_settings({k: o.get(k, v) for k, v in ADDON_SETTINGS.items()})
-    except AddonError as err:
-        _LOGGER.warning("EufyNest: the app didn't take the settings: %s", err)
-    _faces_issue(hass, entry)
+        got = await client.get_settings()
+    except AddonError:
+        return  # an older add-on or not answering: tried again when it's back
+    there = dict(got.get("settings") or {})
+    client.addon_settings = there
+    change: dict = {}
+    if not got.get("integration"):
+        # never had ours: ours, with the add-on's own old options where we have nothing yet
+        change = {k: o[k] if k in o else there.get(k, v) for k, v in SYNCED.items()}
+    elif push:
+        change = {k: o[k] for k in SYNCED if k in o and o[k] != there.get(k, SYNCED[k])}
+    if change:
+        try:
+            await client.put_settings(change)
+        except AddonError as err:
+            _LOGGER.warning("EufyNest: the app didn't take the settings: %s", err)
+            return
+    adopt(hass, entry)
+
+
+def adopt(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
+    """The add-on's settings (the one place) mirrored into this entry - only when they differ."""
+    there = entry.runtime_data.client.addon_settings
+    if not there:
+        return
+    o = dict(entry.options)
+    new = {**o, **_synced({**SYNCED, **there}), "addon_settings_adopted": True}
+    if new != o:
+        hass.config_entries.async_update_entry(entry, options=new)
+
+
+async def mirror(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
+    """What the add-on's page shows but this integration keeps: the phones, saved cars, teaching counts, the language."""
+    rt = entry.runtime_data
+    from homeassistant.helpers import device_registry as dr
+
+    reg = dr.async_get(hass)
+    phones = []
+    for svc in sorted(s for s in (hass.services.async_services().get("notify") or {}) if s.startswith("mobile_app_")):
+        name = svc.removeprefix("mobile_app_").replace("_", " ").title()
+        for d in reg.devices.values():
+            if d.name and svc == f"mobile_app_{_slug(d.name_by_user or d.name)}":
+                name = d.name_by_user or d.name
+        phones.append({"service": svc, "name": name})
+    cars = [{"plate": p, **{k: c.get(k) for k in ("name", "make", "model", "colour", "year")}} for p, c in (rt.plates.saved if rt.plates else {}).items()]
+    try:
+        await rt.client.call("mirror", data={
+            "phones": phones, "cars": cars, "taught": dict(rt.teacher.counts if rt.teacher else {}),
+            "language": hass.config.language, "country": str(hass.config.country or "").upper() or None,
+            "frigate": "frigate" in hass.config.components, "host": host_of(hass)})
+    except AddonError:
+        pass
+
+
+def _slug(name: str) -> str:
+    from homeassistant.util import slugify
+
+    return slugify(name)
+
+
+async def ui_action(hass: HomeAssistant, entry: EufyNestConfigEntry, d: dict) -> None:
+    """A tap on the add-on's page that this integration carries out (it keeps those), answered back."""
+    rt, args, act = entry.runtime_data, d.get("args") or {}, d.get("action")
+    result: dict = {}
+    ok, err = True, None
+    try:
+        if act == "teach":
+            ok = await rt.teacher.teach(str(args.get("visit")), str(args.get("name")))
+            err = None if ok else "not taught"
+        elif act == "rename_plate":
+            ok = rt.plates.rename(str(args.get("plate")), str(args.get("name"))[:60])
+        elif act == "forget_plate":
+            ok = rt.plates.forget(str(args.get("plate")))
+        elif act == "lookup_plate":
+            ok = await rt.plates.lookup(str(args.get("plate"))) is not None
+        elif act == "forget_person":
+            rt.teacher.forget_person(str(args.get("name")))
+        elif act == "rename_person":
+            c = rt.teacher.counts.pop(str(args.get("from")), None)
+            if c is not None:
+                rt.teacher.counts[str(args.get("to"))] = c
+                rt.teacher.store.async_delay_save(lambda: {"counts": rt.teacher.counts}, 1)
+        elif act == "always_live":
+            from homeassistant.helpers import entity_registry as er
+
+            eid = er.async_get(hass).async_get_entity_id("switch", DOMAIN, f"{args.get('sn')}_always_live")
+            if not eid:
+                raise ValueError("no such camera")
+            await hass.services.async_call("switch", "turn_on" if args.get("on") else "turn_off", {"entity_id": eid}, blocking=True)
+        else:
+            ok, err = False, "unknown action"
+    except Exception as e:  # noqa: BLE001 - the page is told, whatever it was
+        ok, err = False, str(e)
+    if not ok and err is None:
+        err = "failed"
+    try:
+        await rt.client.call("ui_result", ref=d.get("ref"), ok=ok, result=result, error=err)
+    except AddonError:
+        pass
+    await mirror(hass, entry)
 
 
 async def send_plates(entry: EufyNestConfigEntry) -> None:
@@ -294,7 +399,7 @@ async def send_faces(entry: EufyNestConfigEntry) -> None:
 
 
 async def _options_changed(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
-    await sync_settings(hass, entry)
+    await sync_settings(hass, entry, push=True)
     _faces_issue(hass, entry)
     await send_faces(entry)
     await send_plates(entry)

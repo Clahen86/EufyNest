@@ -19,3 +19,13 @@ ADDON_SETTINGS = {
     "clips": False, "detect": False, "clip_hours": 24, "clip_max_mb": 500, "visit_gap_seconds": 90,
     "keep_ready": False, "frigate": False, "live_max_seconds": 120, "check_minutes": 10,
 }
+
+# ALL settings, kept in the add-on (/data/settings.json) and mirrored here both ways: the add-on's page and this
+# integration's advanced form change the same values - never two places with two answers
+SYNCED = {
+    **ADDON_SETTINGS,
+    "notify": [], "notify_on": ["person", "ring"], "notify_skip_known": False,
+    "faces": False, "face_engines": "builtin", "builtin_threshold": 0.363, "compreface_url": "", "compreface_key": "", "face_threshold": 0.85,
+    "household": [], "household_persons": [], "presence": False, "camera_roles": {},
+    "plates": False, "motorapi_key": "", "vegvesen_key": "", "dvla_key": "", "frigate_findings": False,
+}

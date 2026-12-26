@@ -38,6 +38,15 @@ class FaceBank {
     return had;
   }
 
+  rename(from, to) {
+    const n = String(to || "").trim().slice(0, 60);
+    if (!n || !this.people[from]) return false;
+    this.people[n] = [...(this.people[n] || []), ...this.people[from]].slice(-PER_PERSON);
+    delete this.people[from];
+    this._save();
+    return true;
+  }
+
   names() { return Object.fromEntries(Object.entries(this.people).map(([n, p]) => [n, p.length])); }
 }
 

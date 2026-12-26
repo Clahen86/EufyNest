@@ -150,6 +150,7 @@ async def test_options_check_the_plate_key(hass, addon, aioclient_mock):
     entry = await setup(hass)
     aioclient_mock.get("https://v1.motorapi.dk/vehicles/ZZ99999", status=401)
     r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"advanced": True})
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"plates": True, "motorapi_key": "wrong"})
     assert r["errors"] == {"base": "plate_key_failed"}
     aioclient_mock.clear_requests()

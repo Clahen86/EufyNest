@@ -1,0 +1,244 @@
+"use strict";
+/**
+ * The add-on's own page, opened from Home Assistant's sidebar (Supervisor ingress). It answers only Supervisor's ingress
+ * proxy (172.30.32.2) - Home Assistant has already checked who is logged in. Everything on it is read and changed here:
+ * the settings (the same ones the integration uses - one place), cameras, visits, people, cars, status and the guides.
+ */
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const { suggest, guessRoles, missing } = require("./guide");
+const frigateSetup = require("./frigate_setup");
+const compreSetup = require("./compreface_setup");
+
+const INGRESS = new Set(["172.30.32.2", "::ffff:172.30.32.2"]);
+const UI_DIR = path.join(__dirname, "..", "ui");
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml", ".png": "image/png" };
+const SN = /^[A-Za-z0-9]{6,32}$/;
+const ID = /^[A-Za-z0-9-]{4,64}$/;
+
+function send(res, code, body, type = "application/json") {
+  res.writeHead(code, { "content-type": type, "cache-control": "no-store" });
+  res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+
+async function json(req) {
+  let b = "";
+  for await (const c of req) { b += c; if (b.length > 65536) break; }
+  return b ? JSON.parse(b) : {};
+}
+
+class Ui {
+  /**
+   * @param {object} ctx  bridge, rt (Runtime), settings, api (its mirror, uiAction, settingsChanged), status, version,
+   *                      fetchFn, frigate (FrigateSetup), allowAll (tests only), ffmpeg
+   */
+  constructor(ctx) {
+    this.c = ctx;
+    this.fetch = ctx.fetchFn || fetch;
+    this.server = http.createServer((req, res) => this._handle(req, res).catch((e) => send(res, 500, { error: String(e.message || e) })));
+  }
+
+  listen(port, host = "0.0.0.0") { return new Promise((ok) => this.server.listen(port, host, () => ok(this.server.address().port))); }
+
+  close() { return new Promise((ok) => this.server.close(() => ok())); }
+
+  cameras() {
+    const b = this.c.bridge, live = this.c.rt.live;
+    return [...b.devices.keys()].map((sn) => b.device(sn)).filter((d) => d && d.camera).map((d) => ({
+      sn: d.sn, name: d.name, model: d.model, battery: d.battery ?? null, charging: d.chargingStatus === 1, solar: d.powerSource === 1,
+      signal: d.wifiSignalLevel ?? null, power: d.power || "battery", doorbell: !!d.doorbell, online: d.state === undefined || d.state === 1,
+      low_offline: d.state === 3, snapshot_at: d.snapshot_at || null, always_live: live.always.has(d.sn),
+      live_max: d.power === "mains" && live.always.has(d.sn) ? null : live.maxSeconds,
+    }));
+  }
+
+  state() {
+    const { bridge, rt, settings, api, status } = this.c;
+    const s = settings.get(), caps = rt.capabilities(), m = api.mirror || {};
+    const cams = this.cameras();
+    const st = bridge.state ? bridge.state() : {};
+    const hide = (k) => (s[k] ? "••••" : "");
+    return {
+      version: this.c.version, lang: m.language || null, country: m.country || null,
+      settings: { ...s, compreface_key: hide("compreface_key"), motorapi_key: hide("motorapi_key"), vegvesen_key: hide("vegvesen_key"), dvla_key: hide("dvla_key") },
+      capabilities: caps, cameras: cams, visits: rt.visits.list(),
+      login: { connected: !!st.connected, auth: st.auth ? { type: st.auth.type, image: st.auth.image } : null },
+      health: rt.watchdog.all(), stations: (st.stations || []).map((x) => ({ sn: x.sn, name: x.name, model: x.model })),
+      people: { names: s.household, taught: m.taught || {}, prints: rt.faces.bank ? rt.faces.bank.names() : {} },
+      cars: m.cars || [], phones: m.phones || [], ha: !!m.at,
+      suggest: suggest(cams), roles: guessRoles(cams, s.camera_roles),
+      missing: missing(s, caps, { loggedIn: !!st.connected, needsCode: !!st.auth, country: m.country }),
+      status: status.get(), frigate_ha: !!m.frigate,
+    };
+  }
+
+  async _handle(req, res) {
+    const ip = req.socket.remoteAddress;
+    if (!this.c.allowAll && !INGRESS.has(ip)) { send(res, 403, { error: "only through Home Assistant" }); return; }
+    const url = new URL(req.url, "http://x");
+    const p = url.pathname;
+    if (!p.startsWith("/api/")) return this._static(p, res);
+    const { settings, api, rt } = this.c;
+    if (p === "/api/state" && req.method === "GET") { send(res, 200, this.state()); return; }
+    if (p === "/api/settings" && req.method === "PUT") {
+      try {
+        const { changed } = settings.set(await json(req), { from: "ui" });
+        api.settingsChanged();
+        send(res, 200, { changed, state: this.state() });
+      } catch (e) {
+        send(res, 400, { error: e.message, code: e.code || "invalid", blocked: e.blocked || null, keys: e.keys || null });
+      }
+      return;
+    }
+    if (p === "/api/action" && req.method === "POST") return this._action(await json(req), res);
+    let m = /^\/api\/snapshot\/([^/]+)\.jpg$/.exec(p);
+    if (m && SN.test(m[1])) return this._file(req, res, this.c.bridge.snapshotFile(m[1]), "image/jpeg");
+    m = /^\/api\/visit\/([^/]+)\.jpg$/.exec(p);
+    if (m && ID.test(m[1])) return this._file(req, res, rt.store.file(m[1], "jpg"), "image/jpeg");
+    m = /^\/api\/clip\/([^/]+)\.mp4$/.exec(p);
+    if (m && ID.test(m[1])) return this._file(req, res, rt.store.file(m[1]), "video/mp4");
+    m = /^\/api\/live\/([^/]+)\.mjpg$/.exec(p);
+    if (m && SN.test(m[1])) return this._live(m[1], req, res);
+    if (p === "/api/frigate" && req.method === "GET") return this._frigate(res);
+    if (p.startsWith("/api/frigate/") && req.method === "POST") return this._frigateDo(p.split("/").pop(), await json(req), res);
+    if (p === "/api/compreface" && req.method === "GET") { send(res, 200, await compreSetup.detect({ fetchFn: this.fetch })); return; }
+    if (p === "/api/compreface/connect" && req.method === "POST") return this._compreface(await json(req), res);
+    send(res, 404, { error: "not found" });
+  }
+
+  _static(p, res) {
+    const name = p === "/" || p === "" ? "index.html" : path.basename(p);
+    const file = path.join(UI_DIR, name);
+    if (!file.startsWith(UI_DIR) || !fs.existsSync(file)) { send(res, 404, "not found", "text/plain"); return; }
+    res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream", "cache-control": "no-cache" });
+    fs.createReadStream(file).pipe(res);
+  }
+
+  _file(req, res, f, type) {
+    let st;
+    try { st = f && fs.statSync(f); } catch (_e) { st = null; }
+    if (!st) { send(res, 404, { error: "gone" }); return; }
+    const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
+    let start = 0, end = st.size - 1;
+    if (r) {
+      start = r[1] ? Number(r[1]) : Math.max(0, st.size - Number(r[2]));
+      end = r[1] && r[2] ? Math.min(Number(r[2]), st.size - 1) : st.size - 1;
+      res.writeHead(206, { "content-type": type, "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${st.size}`, "accept-ranges": "bytes" });
+    } else {
+      res.writeHead(200, { "content-type": type, "content-length": st.size, "accept-ranges": "bytes", "cache-control": "private, max-age=600" });
+    }
+    fs.createReadStream(f, { start, end }).pipe(res);
+  }
+
+  /** Live in the page: the camera's stream as small pictures (MJPEG) while it's watched - the same rules as the card. */
+  async _live(sn, req, res) {
+    const live = this.c.rt.live;
+    live.allow(sn);  // (asked for on purpose)
+    const ff = spawn(this.c.ffmpeg || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "mpegts", "-i", "pipe:0", "-vf", "fps=6,scale=640:-2",
+      "-q:v", "6", "-f", "mpjpeg", "-boundary_tag", "frame", "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] });
+    const reader = { write: (b) => { try { ff.stdin.write(b); } catch (_e) { /* gone */ } }, end: () => { try { ff.stdin.end(); } catch (_e) { /* gone */ } },
+                     on: (ev, fn) => (ev === "close" ? res.on("close", fn) : null) };
+    ff.on("error", () => { try { res.destroy(); } catch (_e) { /* gone */ } });  // (no ffmpeg: the page says the camera didn't answer)
+    ff.stdin.on("error", () => {});
+    res.writeHead(200, { "content-type": "multipart/x-mixed-replace; boundary=frame", "cache-control": "no-store" });
+    ff.stdout.pipe(res);
+    res.on("close", () => { try { ff.kill("SIGTERM"); } catch (_e) { /* gone */ } });
+    try { await live.open(sn, reader); } catch (_e) { res.end(); }
+  }
+
+  async _action({ action, args = {} }, res) {
+    const { settings, api, rt } = this.c;
+    try {
+      let result = {};
+      if (action === "teach" || action === "rename_plate" || action === "forget_plate" || action === "lookup_plate") {
+        result = await api.uiAction(action, args);  // (the integration keeps those: counts, saved cars)
+      } else if (action === "add_person") {
+        const name = String(args.name || "").trim();
+        if (!name) throw Object.assign(new Error("no name"), { code: "no_name" });
+        settings.set({ household: [...settings.get().household, name] });
+        api.settingsChanged();
+      } else if (action === "rename_person") {
+        const s = settings.get(), to = String(args.to || "").trim();
+        if (!to) throw Object.assign(new Error("no name"), { code: "no_name" });
+        settings.set({ household: s.household.map((n) => (n === args.from ? to : n)) });
+        if (rt.faces.bank) rt.faces.bank.rename(args.from, to);
+        api.settingsChanged();
+        api.uiAction("rename_person", { from: args.from, to }).catch(() => {});
+      } else if (action === "forget_person") {
+        const s = settings.get();
+        settings.set({ household: s.household.filter((n) => n !== args.name) });
+        rt.faces.forget(args.name);
+        api.settingsChanged();
+        api.uiAction("forget_person", { name: args.name }).catch(() => {});
+      } else if (action === "always_live") {
+        if (!SN.test(String(args.sn || ""))) throw new Error("bad camera");
+        result = await api.uiAction("always_live", { sn: args.sn, on: !!args.on });
+      } else if (action === "code") {
+        await this.c.bridge.login({ code: args.code, captcha: args.captcha });
+      } else {
+        throw Object.assign(new Error("unknown action"), { code: "unknown" });
+      }
+      send(res, 200, { ok: true, result, state: this.state() });
+    } catch (e) {
+      send(res, 400, { ok: false, error: e.message, code: e.code || "failed" });
+    }
+  }
+
+  async _frigateInfo() {
+    const rtsp = this.c.rt.rtsp;
+    const host = (this.c.api.mirror || {}).host || "homeassistant.local";
+    if (!rtsp) return null;
+    const cams = this.cameras().map((c) => ({ ...c, path: rtsp.paths[c.sn], mode: c.power === "mains" && this.c.rt.live.shouldKeep(c.sn) ? "live" : "replay" }));
+    return { info: { enabled: true, user: rtsp.creds.read.user, pass: rtsp.creds.read.pass, port: rtsp.port, cameras: cams }, host };
+  }
+
+  async _frigate(res) {
+    const found = await frigateSetup.detect({ fetchFn: this.fetch, haIntegration: !!(this.c.api.mirror || {}).frigate });
+    const fi = await this._frigateInfo();
+    const YAML = require("yaml");
+    const yaml = fi ? YAML.stringify(frigateSetup.camerasConfig(fi.info, fi.host)) : null;
+    send(res, 200, { ...found, rtsp_on: !!fi, yaml, cameras: fi ? fi.info.cameras.map((c) => ({ name: c.name, path: c.path, mode: c.mode })) : [],
+                     backups: this.c.frigate ? this.c.frigate.backups() : [] });
+  }
+
+  async _frigateDo(what, body, res) {
+    try {
+      const found = await frigateSetup.detect({ fetchFn: this.fetch });
+      if (!found.api) throw Object.assign(new Error("Frigate's config can't be saved from here"), { code: "no_api" });
+      const fi = await this._frigateInfo();
+      if (!fi && what !== "undo") throw Object.assign(new Error("turn on RTSP for Frigate first"), { code: "rtsp_off" });
+      const add = fi ? frigateSetup.camerasConfig(fi.info, fi.host) : null;
+      if (what === "preview") { const pv = await this.c.frigate.preview(found.base, add); send(res, 200, { diff: pv.diff }); return; }
+      if (what === "apply") {
+        if (!body.confirm) throw Object.assign(new Error("not confirmed"), { code: "confirm" });
+        send(res, 200, await this.c.frigate.apply(found.base, add));
+        return;
+      }
+      if (what === "undo") { send(res, 200, await this.c.frigate.undo(found.base, body.backup)); return; }
+      send(res, 404, { error: "not found" });
+    } catch (e) {
+      send(res, 400, { error: e.message, code: e.code || "failed" });
+    }
+  }
+
+  async _compreface(body, res) {
+    try {
+      let key = String(body.key || "").trim(), url = String(body.url || "").trim().replace(/\/+$/, "");
+      if (!key) ({ key, url } = await compreSetup.connect(url, body.email, body.password, { fetchFn: this.fetch }));  // (the login isn't kept)
+      // the key works: a test call
+      const r = await this.fetch(`${url}/api/v1/recognition/subjects`, { headers: { "x-api-key": key }, signal: AbortSignal.timeout(8000) });
+      if (r.status !== 200) throw Object.assign(new Error("CompreFace didn't take that key"), { code: "key" });
+      const s = this.c.settings.get();
+      this.c.settings.set({ compreface_url: url, compreface_key: key, face_engines: s.face_engines === "builtin" ? "both" : s.face_engines });
+      this.c.api.settingsChanged();
+      send(res, 200, { ok: true, state: this.state() });
+    } catch (e) {
+      send(res, 400, { ok: false, error: e.message, code: e.code || "failed" });
+    }
+  }
+}
+
+module.exports = { Ui, INGRESS };

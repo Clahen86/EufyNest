@@ -1,29 +1,92 @@
 "use strict";
 /**
- * The add-on's feature settings - set from Home Assistant's EufyNest integration (all settings in one place), kept in
- * /data/settings.json. Until the integration has sent them, the add-on's own old options count (and the integration takes
- * them over the first time, so nothing changes for an existing install).
+ * ALL of EufyNest's settings, in one place: /data/settings.json in the add-on. The add-on's own page writes them, and so
+ * does the integration (its advanced form) - both through here, and both are told every change, so no setting ever has two
+ * values. Until anything is saved, the add-on's own old options count (an existing install keeps its settings).
+ *
+ * Dependencies are automatic: faces, plates and home/away need detection, detection needs the clips - turning one on turns
+ * what it needs on, and what is needed can't be turned off (the reason is given instead).
  */
 const fs = require("node:fs");
 const path = require("node:path");
 
-// key: [default, check] - the same names the add-on's options used
+const isBool = (v) => typeof v === "boolean";
+const isInt = (lo, hi) => (v) => Number.isInteger(v) && v >= lo && v <= hi;
+const isNum = (lo, hi) => (v) => typeof v === "number" && v >= lo && v <= hi;
+const isStr = (max) => (v) => typeof v === "string" && v.length <= max;
+const isList = (item, max = 30) => (v) => Array.isArray(v) && v.length <= max && v.every(item);
+const isOneOf = (...xs) => (v) => xs.includes(v);
+
+// key: [default, check]
 const SPEC = {
-  clips: [false, (v) => typeof v === "boolean"],
-  clip_hours: [24, (v) => Number.isInteger(v) && v >= 0 && v <= 168],
-  clip_max_mb: [500, (v) => Number.isInteger(v) && v >= 50 && v <= 5000],
-  visit_gap_seconds: [90, (v) => Number.isInteger(v) && v >= 30 && v <= 600],
-  detect: [false, (v) => typeof v === "boolean"],
-  keep_ready: [false, (v) => typeof v === "boolean"],
-  frigate: [false, (v) => typeof v === "boolean"],
-  live_max_seconds: [120, (v) => Number.isInteger(v) && v >= 20 && v <= 300],
-  check_minutes: [10, (v) => Number.isInteger(v) && v >= 5 && v <= 60],
+  // the app
+  clips: [false, isBool],
+  clip_hours: [24, isInt(0, 168)],
+  clip_max_mb: [500, isInt(50, 5000)],
+  visit_gap_seconds: [90, isInt(30, 600)],
+  detect: [false, isBool],
+  keep_ready: [false, isBool],
+  frigate: [false, isBool],
+  live_max_seconds: [120, isInt(20, 300)],
+  check_minutes: [10, isInt(5, 60)],
+  // notifications
+  notify: [[], isList(isStr(80), 10)],
+  notify_on: [["person", "ring"], isList(isOneOf("person", "car", "animal", "ring", "any"), 5)],
+  notify_skip_known: [false, isBool],
+  // faces
+  faces: [false, isBool],
+  face_engines: ["builtin", isOneOf("builtin", "compreface", "both")],
+  builtin_threshold: [0.363, isNum(0.2, 0.9)],
+  compreface_url: ["", isStr(200)],
+  compreface_key: ["", isStr(200)],
+  face_threshold: [0.85, isNum(0.5, 0.99)],
+  household: [[], isList((n) => typeof n === "string" && n.trim().length > 0 && n.length <= 40, 20)],
+  household_persons: [[], isList(isStr(80), 20)],
+  // home / away
+  presence: [false, isBool],
+  camera_roles: [{}, (v) => v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every(isOneOf("none", "door", "outside_in", "outside_out"))],
+  // plates
+  plates: [false, isBool],
+  motorapi_key: ["", isStr(200)],
+  vegvesen_key: ["", isStr(200)],
+  dvla_key: ["", isStr(200)],
+  // Frigate
+  frigate_findings: [false, isBool],
+  // the first-run guide
+  guide_done: [false, isBool],
+};
+const ADDON_KEYS = ["clips", "clip_hours", "clip_max_mb", "visit_gap_seconds", "detect", "keep_ready", "frigate", "live_max_seconds", "check_minutes"];
+
+// what each feature needs, and why (shown when someone tries to turn the needed one off)
+const NEEDS = {
+  faces: ["detect", "clips"],
+  plates: ["detect", "clips"],
+  presence: ["faces", "detect", "clips"],
+  detect: ["clips"],
 };
 
 function fromOptions(o) {
   const out = {};
-  for (const [k, [def, ok]] of Object.entries(SPEC)) out[k] = o && o[k] !== undefined && ok(o[k]) ? o[k] : def;
+  for (const [k, [def, ok]] of Object.entries(SPEC)) out[k] = o && o[k] !== undefined && ok(o[k]) ? o[k] : structuredClone(def);
   return out;
+}
+
+/** Turning something on turns on what it needs. -> the settings with those added. */
+function withNeeds(s) {
+  const out = { ...s };
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [k, needs] of Object.entries(NEEDS)) {
+      if (!out[k]) continue;
+      for (const n of needs) if (!out[n]) { out[n] = true; changed = true; }
+    }
+  }
+  return out;
+}
+
+/** What needs `key` (on) in these settings - why it can't be turned off. */
+function neededBy(s, key) {
+  return Object.entries(NEEDS).filter(([k, needs]) => s[k] && needs.includes(key)).map(([k]) => k);
 }
 
 class Settings {
@@ -34,27 +97,47 @@ class Settings {
     try { this.saved = JSON.parse(fs.readFileSync(this.file, "utf8")); } catch (_e) { this.saved = null; }
   }
 
-  /** What counts now: the integration's settings when it has sent them, else the old add-on options. */
-  get() { return { ...this.options, ...(this.saved || {}) }; }
+  get() {
+    const s = withNeeds({ ...this.options, ...(this.saved || {}) });
+    delete s._integration;
+    return s;
+  }
 
   hasSaved() { return !!this.saved; }
 
-  /** From the integration: checked, kept, and the changes returned (only known keys with valid values are taken). */
-  set(incoming) {
+  /** The integration's settings were taken over (first sync) - before that, the integration may bring its own. */
+  hasIntegration() { return !!(this.saved && this.saved._integration); }
+
+  /**
+   * Changes - checked, dependencies applied, kept. Turning off something another setting needs is refused with
+   * {blocked: {key: [needed by ...]}} instead of silently breaking it. -> {changed, settings}
+   */
+  set(incoming, { from = "ui" } = {}) {
     const now = this.get(), next = { ...now }, bad = [];
     for (const [k, v] of Object.entries(incoming || {})) {
       if (!SPEC[k]) continue;
-      if (!SPEC[k][1](v)) { bad.push(k); continue; }
-      next[k] = v;
+      const val = k === "household" && Array.isArray(v) ? [...new Set(v.map((n) => String(n).trim()).filter(Boolean))] : v;
+      if (!SPEC[k][1](val)) { bad.push(k); continue; }
+      next[k] = val;
     }
-    if (bad.length) throw new Error(`invalid: ${bad.join(", ")}`);
-    if (next.detect && !next.clips) next.clips = true;  // detection runs on the clips
-    this.saved = next;
+    if (bad.length) throw Object.assign(new Error(`invalid: ${bad.join(", ")}`), { code: "invalid", keys: bad });
+    // turning off what something still needs (and that something isn't being turned off too): refused, with why
+    const blocked = {};
+    for (const k of Object.keys(incoming || {})) {
+      if (SPEC[k] && now[k] === true && next[k] === false) {
+        const by = neededBy(next, k);
+        if (by.length) blocked[k] = by;
+      }
+    }
+    if (Object.keys(blocked).length) throw Object.assign(new Error("needed"), { code: "needed", blocked });
+    const final = withNeeds(next);
+    this.saved = { ...final, _integration: this.hasIntegration() || from === "integration" };
     const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(next), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify(this.saved), { mode: 0o600 });
     fs.renameSync(tmp, this.file);
-    return Object.fromEntries(Object.keys(SPEC).filter((k) => now[k] !== next[k]).map((k) => [k, next[k]]));
+    const changed = Object.fromEntries(Object.keys(SPEC).filter((k) => JSON.stringify(now[k]) !== JSON.stringify(final[k])).map((k) => [k, final[k]]));
+    return { changed, settings: final };
   }
 }
 
-module.exports = { Settings, SPEC, fromOptions };
+module.exports = { Settings, SPEC, NEEDS, ADDON_KEYS, fromOptions, withNeeds, neededBy };

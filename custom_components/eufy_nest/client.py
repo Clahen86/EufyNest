@@ -34,6 +34,8 @@ class AddonClient:
         self.visits: dict[str, dict[str, Any]] = {}  # id -> visit, the add-on's last ones
         self.features: dict[str, bool] = {}
         self.always_live: dict[str, bool] = {}  # sn -> Home Assistant's "always live" switch
+        self.slug: str | None = None
+        self.addon_settings: dict[str, Any] | None = None  # the add-on's settings as it last said them (the one place)
         self.detect: dict[str, Any] | None = None  # the add-on's detection stats (None: detection off)
         self.face_cameras: dict[str, bool] = {}  # sn -> Home Assistant's "face recognition" switch
         self.plates = None  # plates.Plates: the saved cars (set by the integration)
@@ -85,6 +87,7 @@ class AddonClient:
         self.detect = st.get("detect")
         self.clip_methods = dict(st.get("clip_methods") or {})
         self.capabilities = dict(st.get("capabilities") or {})
+        self.slug = st.get("slug")  # the add-on's own page: /hassio/ingress/<slug>
 
     async def call(self, cmd: str, **args: Any) -> dict[str, Any]:
         if not self._ws or self._ws.closed:
@@ -154,6 +157,8 @@ class AddonClient:
                     self.visits.pop(old, None)
         elif ev == "settings" and d.get("capabilities") is not None:
             self.capabilities = dict(d["capabilities"])
+            if isinstance(d.get("settings"), dict):
+                self.addon_settings = dict(d["settings"])
         elif ev == "clip" and d.get("clip_methods"):
             self.clip_methods = dict(d["clip_methods"])
         elif ev == "detected" and d.get("stats"):
@@ -196,6 +201,8 @@ class AddonClient:
         except (aiohttp.ClientError, TimeoutError) as err:
             raise AddonError(str(err)) from err
         self.capabilities = dict(body.get("capabilities") or self.capabilities)
+        if isinstance(body.get("settings"), dict):
+            self.addon_settings = dict(body["settings"])
         return body
 
     def live_url(self, sn: str) -> str:

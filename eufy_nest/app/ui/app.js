@@ -1,0 +1,640 @@
+/* EufyNest - the add-on's own page. Plain JS, no build, no CDN. Danish and English (Home Assistant's language). */
+"use strict";
+
+const T = {
+  da: {
+    tabs: { cams: "Kameraer", visits: "Besøg", people: "Personer", cars: "Biler", settings: "Indstillinger", status: "Status" },
+    battery: "Batteri", solar: "Sol", mains: "Fast strøm", charging: "lader", offline: "Offline", lowOff: "Offline – lavt batteri",
+    signal: ["Intet signal", "Svagt signal", "Godt signal", "Stærkt signal", "Fuldt signal"],
+    live: "Live", close: "Luk", liveLeft: "Stopper om {s} sek. for at spare batteriet", liveMains: "Fast strøm – ingen tidsgrænse", liveStart: "Henter live …", liveFailed: "Kameraet svarede ikke. Prøv igen om lidt.",
+    noCams: "Ingen kameraer endnu. Er appen logget ind hos Eufy?",
+    all: "Alle", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
+    person: "Person", car: "Bil", animal: "Dyr", rang: "ringede på", motion: "Bevægelse", unknown: "Ukendt person", maybe: "måske",
+    itsWho: "Hvem er det?", itsX: "Det er {n}", taught: "Lært: {n}", noClip: "Klippet er ikke hentet",
+    today: "I dag", yesterday: "I går",
+    household: "Husstanden", addName: "Tilføj et navn", add: "Tilføj", rename: "Omdøb", remove: "Slet", save: "Gem", cancel: "Annullér",
+    learnt: "{n} billeder lært ({d} om dagen, {nt} om natten)", nudgeFirst: "Tryk \"Det er …\" på et besøg for at lære det første billede", nudgeNight: "Lær 1 billede om natten – kameraerne ser sort-hvidt der",
+    nudgeMore: "Lær et par billeder mere, så genkender den bedre", noPeople: "Skriv husstandens navne, så kan beskederne spørge \"Hvem er det?\"",
+    howTeach: "Du lærer ansigter ved at trykke på et navn på et besøg med en ukendt person – her eller i beskeden på telefonen.",
+    confirmRemove: "Slette {n}? Det, der er lært om personen, glemmes.",
+    noCars: "Ingen gemte biler. Når en ny bil ses, spørger beskeden, om du vil gemme den.", lookup: "Slå op igen", carsOff: "Nummerplader er slået fra.",
+    s: {
+      notify: "Beskeder", phones: "Send til", noPhones: "Ingen telefoner med Home Assistant-appen fundet.",
+      kinds: "Giv besked ved", kind: { person: "En person", car: "En bil", animal: "Et dyr", ring: "Nogen ringer på" },
+      skipKnown: "Ingen besked, når det kun er nogen, der bor her",
+      recog: "Hvad skal appen gøre", clips: ["Hent klip efter bevægelse", "Optagelsen hentes fra HomeBase'en – kameraet vækkes ikke."],
+      detect: ["Genkend personer, biler og dyr", "Færre falske beskeder: blade og skygger sorteres fra."],
+      faces: ["Genkend ansigter", "\"Mor ved Fordør\" i stedet for \"Person\". Kun ansigter, du selv lærer den."],
+      plates: ["Læs nummerplader", "Spørger én gang, om en ny bil skal gemmes – kun gemte biler huskes."],
+      presence: ["Hvem er hjemme", "Ud fra hvilken vej folk går forbi kameraerne."],
+      neededBy: "Bruges af: {x}", turnsOn: "Slår også {x} til",
+      cams: "Kameraer", alwaysLive: "Altid live", alwaysLiveTxt: "Kun for kameraer på fast strøm – et batteri ville tømmes.",
+      role: "Ser", roles: { door: "Døren", outside_in: "Udenfor (kommer hjem mod kameraet)", outside_out: "Udenfor (går ud mod kameraet)", none: "Bruges ikke" },
+      keep: "Gem klip i", hours: "{n} timer", maxMb: "Højst", adv: "Avanceret", frigate: "Frigate", compreface: "CompreFace",
+      guide: "Kør guiden igen", rtsp: ["Del kameraerne med Frigate", "Kameraer på fast strøm live, batterikameraer som klip efter hvert besøg."],
+    },
+    names: { clips: "Hent klip", detect: "Genkend personer, biler og dyr", faces: "Genkend ansigter", plates: "Læs nummerplader", presence: "Hvem er hjemme" },
+    st: {
+      conn: "Forbindelse", connOk: "Forbundet til Eufy", connBad: "Ikke forbundet til Eufy", stationOk: "{n}: svarer", stationBad: "{n}: svarer ikke – prøver igen",
+      use: "Appens forbrug", cpu: "Processor", ram: "Hukommelse", disk: "Plads tilbage", clips: "Klip",
+      problems: "Seneste problemer", noProblems: "Ingen problemer.", missing: "Mangler",
+      p: { station_down: "HomeBase'en svarede ikke i en halv time", station_recovering: "Forbindelsen til HomeBase'en blev genoprettet", code: "Eufy bad om en kode",
+           captcha: "Eufy bad om en billedkode", clip_failed: "Et klip kunne ikke hentes", clip_missing: "Der lå intet klip på HomeBase'en" },
+      m: { login: "Appen er ikke logget ind hos Eufy – udfyld login under appens Konfiguration.", code: "Eufy venter på en kode – skriv den herunder.",
+           no_phone: "Vælg en telefon under Indstillinger, ellers kommer der ingen beskeder.", no_names: "Skriv husstandens navne under Personer for at kunne lære ansigter.",
+           faces_need_detect: "Slå \"Genkend personer, biler og dyr\" til for at genkende ansigter.", compreface_missing: "CompreFace er valgt, men ikke forbundet – se Indstillinger → Avanceret.",
+           plate_key: "Indtast en nøgle til bilopslag for at se mærke og model." },
+      version: "Version",
+    },
+    code: "Kode fra Eufy", sendCode: "Send", codeHelp: "Eufy har sendt en kode til kontoens e-mail.",
+    g: {
+      title: "Kom i gang", next: "Næste", back: "Tilbage", skip: "Spring over", done: "Færdig",
+      login: "Forbindelse til Eufy", loginOk: "Appen er logget ind hos Eufy, og {n} kameraer er fundet.", loginWait: "Appen er ikke logget ind endnu. Udfyld Eufy-login under appens Konfiguration i Home Assistant, og kom tilbage.",
+      phones: "Hvor skal beskederne komme?", names: "Hvem bor her?", namesTxt: "Navnene bruges, når en besked spørger \"Hvem er det?\". Du kan altid ændre dem.",
+      features: "Hvad vil du have?", featuresTxt: "Forslag ud fra dine kameraer – du kan ændre det når som helst.",
+      summary: "Klar!", summaryTxt: "Sådan er det sat op:", sumPhones: "Beskeder til: {x}", sumNone: "Ingen beskeder", sumNames: "Husstanden: {x}",
+    },
+    f: {
+      intro: "Frigate er et separat program, der optager og genkender. EufyNest kan dele kameraerne med det.",
+      missing: "Frigate er ikke fundet. Du behøver det ikke – EufyNest genkender selv personer, biler, dyr og ansigter.",
+      install: "Installér Frigate", found: "Frigate er fundet.", foundNoApi: "Frigate er fundet, men dens indstillinger kan ikke ændres herfra. Kopiér teksten og sæt den ind i Frigates config.yml (Frigate → Indstillinger → Konfiguration).",
+      rtspOff: "Slå \"Del kameraerne med Frigate\" til først.", perCam: "Sådan deles kameraerne:", modeLive: "Live hele tiden, optages i Frigate",
+      modeReplay: "Klippet afspilles efter hvert besøg (20–40 sek. forsinket) – batteriet skånes", auto: "Tilføj til Frigate automatisk",
+      preview: "Det her ændres i Frigates indstillinger:", confirm: "Ja, tilføj og genstart Frigate", copied: "Kopieret", copy: "Kopiér",
+      added: "Tilføjet. Frigate genstarter. Den gamle opsætning er gemt.", undo: "Fortryd", undone: "Den gamle opsætning er sat tilbage.",
+    },
+    c: {
+      honest: "EufyNests egen ansigtsgenkendelse er som regel nok. CompreFace er et separat program, der kræver 2–4 GB hukommelse.",
+      missing: "CompreFace er ikke fundet.", install: "Hjælp til at installere", found: "CompreFace er fundet på {u}.",
+      connect: "Forbind", email: "CompreFace-e-mail", password: "CompreFace-adgangskode", once: "Bruges kun nu – gemmes ikke.",
+      orKey: "Eller indsæt en nøgle til genkendelse", key: "Nøgle", connected: "CompreFace er forbundet.",
+      copyTaught: "Personer, du allerede har lært, kan ikke flyttes: EufyNest gemmer kun aftryk, ikke billeder. Det, du lærer fra nu af, læres begge steder.",
+    },
+    err: { no_ha: "Home Assistant er ikke forbundet til appen lige nu.", needed: "Kan ikke slås fra, fordi det bruges af: {x}", failed: "Det lykkedes ikke: {x}" },
+    ago: { s: "lige nu", m: "{n} min. siden", h: "{n} t. siden", d: "{n} d. siden" },
+  },
+  en: {
+    tabs: { cams: "Cameras", visits: "Visits", people: "People", cars: "Cars", settings: "Settings", status: "Status" },
+    battery: "Battery", solar: "Solar", mains: "Mains", charging: "charging", offline: "Offline", lowOff: "Offline – low battery",
+    signal: ["No signal", "Weak signal", "Good signal", "Strong signal", "Full signal"],
+    live: "Live", close: "Close", liveLeft: "Stops in {s} s to save the battery", liveMains: "Mains – no time limit", liveStart: "Getting live …", liveFailed: "The camera didn't answer. Try again in a moment.",
+    noCams: "No cameras yet. Is the app logged in to Eufy?",
+    all: "All", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
+    person: "Person", car: "Car", animal: "Animal", rang: "rang the bell", motion: "Motion", unknown: "Unknown person", maybe: "maybe",
+    itsWho: "Who is it?", itsX: "It's {n}", taught: "Learnt: {n}", noClip: "The clip wasn't fetched",
+    today: "Today", yesterday: "Yesterday",
+    household: "Household", addName: "Add a name", add: "Add", rename: "Rename", remove: "Delete", save: "Save", cancel: "Cancel",
+    learnt: "{n} pictures learnt ({d} by day, {nt} at night)", nudgeFirst: "Tap \"It's …\" on a visit to teach the first picture", nudgeNight: "Teach 1 picture at night – the cameras see in black and white then",
+    nudgeMore: "Teach a few more pictures for better recognition", noPeople: "Type your household's names, so notifications can ask \"Who is it?\"",
+    howTeach: "You teach faces by tapping a name on a visit with an unknown person – here or in the notification on your phone.",
+    confirmRemove: "Delete {n}? What was learnt about them is forgotten.",
+    noCars: "No saved cars. When a new car is seen, the notification asks whether to save it.", lookup: "Look up again", carsOff: "Number plates are off.",
+    s: {
+      notify: "Notifications", phones: "Send to", noPhones: "No phones with the Home Assistant app found.",
+      kinds: "Notify me about", kind: { person: "A person", car: "A car", animal: "An animal", ring: "Someone rings" },
+      skipKnown: "No notification when it's only someone who lives here",
+      recog: "What the app does", clips: ["Fetch clips after motion", "The recording is fetched from the HomeBase – the camera isn't woken."],
+      detect: ["Recognise people, cars and animals", "Fewer false notifications: leaves and shadows are left out."],
+      faces: ["Recognise faces", "\"Mum at the front door\" instead of \"Person\". Only faces you teach it."],
+      plates: ["Read number plates", "Asks once whether to save a new car – only saved cars are kept."],
+      presence: ["Who is home", "From which way people pass the cameras."],
+      neededBy: "Used by: {x}", turnsOn: "Also turns on {x}",
+      cams: "Cameras", alwaysLive: "Always live", alwaysLiveTxt: "Only for mains cameras – a battery would be emptied.",
+      role: "Watches", roles: { door: "The door", outside_in: "Outside (coming home towards it)", outside_out: "Outside (going out towards it)", none: "Not used" },
+      keep: "Keep clips for", hours: "{n} hours", maxMb: "At most", adv: "Advanced", frigate: "Frigate", compreface: "CompreFace",
+      guide: "Run the guide again", rtsp: ["Share the cameras with Frigate", "Mains cameras live, battery cameras as a clip after each visit."],
+    },
+    names: { clips: "Fetch clips", detect: "Recognise people, cars and animals", faces: "Recognise faces", plates: "Read number plates", presence: "Who is home" },
+    st: {
+      conn: "Connection", connOk: "Connected to Eufy", connBad: "Not connected to Eufy", stationOk: "{n}: answering", stationBad: "{n}: not answering – trying again",
+      use: "The app's use", cpu: "Processor", ram: "Memory", disk: "Space left", clips: "Clips",
+      problems: "Recent problems", noProblems: "No problems.", missing: "Missing",
+      p: { station_down: "The HomeBase didn't answer for half an hour", station_recovering: "The connection to the HomeBase was restored", code: "Eufy asked for a code",
+           captcha: "Eufy asked for a picture code", clip_failed: "A clip couldn't be fetched", clip_missing: "There was no clip on the HomeBase" },
+      m: { login: "The app isn't logged in to Eufy – fill in the login under the app's Configuration.", code: "Eufy is waiting for a code – type it below.",
+           no_phone: "Pick a phone under Settings, or no notifications come.", no_names: "Type your household's names under People to teach faces.",
+           faces_need_detect: "Turn on \"Recognise people, cars and animals\" to recognise faces.", compreface_missing: "CompreFace is chosen but not connected – see Settings → Advanced.",
+           plate_key: "Enter a car lookup key to see make and model." },
+      version: "Version",
+    },
+    code: "Code from Eufy", sendCode: "Send", codeHelp: "Eufy has sent a code to the account's e-mail.",
+    g: {
+      title: "Get started", next: "Next", back: "Back", skip: "Skip", done: "Done",
+      login: "Connection to Eufy", loginOk: "The app is logged in to Eufy, and {n} cameras were found.", loginWait: "The app isn't logged in yet. Fill in the Eufy login under the app's Configuration in Home Assistant, and come back.",
+      phones: "Where should notifications go?", names: "Who lives here?", namesTxt: "The names are used when a notification asks \"Who is it?\". You can always change them.",
+      features: "What would you like?", featuresTxt: "Suggestions for your cameras – change them any time.",
+      summary: "Ready!", summaryTxt: "This is how it's set up:", sumPhones: "Notifications to: {x}", sumNone: "No notifications", sumNames: "Household: {x}",
+    },
+    f: {
+      intro: "Frigate is a separate program that records and recognises. EufyNest can share the cameras with it.",
+      missing: "Frigate isn't found. You don't need it – EufyNest recognises people, cars, animals and faces itself.",
+      install: "Install Frigate", found: "Frigate is found.", foundNoApi: "Frigate is found, but its settings can't be changed from here. Copy the text and paste it into Frigate's config.yml (Frigate → Settings → Configuration).",
+      rtspOff: "Turn on \"Share the cameras with Frigate\" first.", perCam: "How the cameras are shared:", modeLive: "Live all the time, recorded in Frigate",
+      modeReplay: "The clip is played after each visit (20–40 s late) – the battery is spared", auto: "Add to Frigate automatically",
+      preview: "This changes in Frigate's settings:", confirm: "Yes, add it and restart Frigate", copied: "Copied", copy: "Copy",
+      added: "Added. Frigate is restarting. The old setup is kept.", undo: "Undo", undone: "The old setup is back.",
+    },
+    c: {
+      honest: "EufyNest's own face recognition is usually enough. CompreFace is a separate program that needs 2–4 GB of memory.",
+      missing: "CompreFace isn't found.", install: "Help installing it", found: "CompreFace is found at {u}.",
+      connect: "Connect", email: "CompreFace e-mail", password: "CompreFace password", once: "Used only now – not kept.",
+      orKey: "Or paste a recognition key", key: "Key", connected: "CompreFace is connected.",
+      copyTaught: "People you already taught can't be moved: EufyNest keeps only prints, not pictures. What you teach from now on is learnt in both.",
+    },
+    err: { no_ha: "Home Assistant isn't connected to the app right now.", needed: "Can't be turned off: it's used by {x}", failed: "That didn't work: {x}" },
+    ago: { s: "just now", m: "{n} min ago", h: "{n} h ago", d: "{n} d ago" },
+  },
+};
+
+const ICONS = {
+  cams: '<path d="M4 7h11a2 2 0 0 1 2 2v1.5l3.5-2.5v8l-3.5-2.5V15a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/>',
+  visits: '<path d="M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9zm0 4v5l3.5 2"/>',
+  people: '<path d="M9 11a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm7 1a3 3 0 1 0-3-3M2 20c0-3.3 3.1-6 7-6s7 2.7 7 6M16 14c3 .3 6 2.4 6 6"/>',
+  cars: '<path d="M5 16h14l-1.5-6.5A2 2 0 0 0 15.6 8H8.4a2 2 0 0 0-1.9 1.5zM4 16v3m16-3v3M7.5 16.5h0m9 0h0"/>',
+  settings: '<path d="M12 9a3 3 0 1 0 3 3 3 3 0 0 0-3-3zm8 3-2-.6-.6-1.5 1-1.8-1.5-1.5-1.8 1-1.5-.6L13 4h-2l-.6 2-1.5.6-1.8-1L5.6 7.1l1 1.8-.6 1.5L4 11v2l2 .6.6 1.5-1 1.8 1.5 1.5 1.8-1 1.5.6.6 2h2l.6-2 1.5-.6 1.8 1 1.5-1.5-1-1.8.6-1.5 2-.6z"/>',
+  status: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+};
+
+let S = null;          // the add-on's state
+let tab = "cams";
+let filter = "all";
+let lang = "en";
+let t = T.en;
+let guideStep = 0;
+let guideOpen = false;
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const OK = '<svg class="ic ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const NO = '<svg class="ic no" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>';
+const WAIT = '<svg class="ic wait" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="4 4"/></svg>';
+const ARROW = '<svg class="ic arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const fmt = (s, o) => String(s).replace(/\{(\w+)\}/g, (_m, k) => esc(o[k]));
+
+/* Home Assistant's own language and dark mode (the page is opened inside Home Assistant, same origin) */
+function haLook() {
+  let hass = null;
+  try { hass = window.parent && window.parent.document.querySelector("home-assistant").hass; } catch (_e) { hass = null; }
+  const l = (hass && hass.language) || (S && S.lang) || navigator.language || "en";
+  lang = /^da|^nb|^no/.test(l) ? "da" : "en";
+  if (new URLSearchParams(location.search).get("lang")) lang = new URLSearchParams(location.search).get("lang") === "da" ? "da" : "en";
+  t = T[lang];
+  document.documentElement.lang = lang;
+  let dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  if (hass && hass.themes && typeof hass.themes.darkMode === "boolean") dark = hass.themes.darkMode;
+  const q = new URLSearchParams(location.search).get("theme");
+  if (q) dark = q === "dark";
+  document.documentElement.classList.toggle("dark", dark);
+}
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { "content-type": "application/json", ...(opts.headers || {}) } });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(body.error || r.status), body);
+  return body;
+}
+
+function toast(msg) {
+  const el = $("#toast");
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { el.hidden = true; }, 3200);
+}
+
+function errText(e) {
+  if (e.code === "needed" && e.blocked) return fmt(t.err.needed, { x: Object.values(e.blocked).flat().map((k) => t.names[k] || k).join(", ") });
+  if (e.code === "no_ha") return t.err.no_ha;
+  return fmt(t.err.failed, { x: e.message || e });
+}
+
+async function load() {
+  try { S = await api("api/state"); } catch (_e) { return; }
+  haLook();
+  if (!S.settings.guide_done && !guideOpen && !load.shownGuide) { load.shownGuide = true; openGuide(); }
+  render();
+}
+
+async function setSettings(changes) {
+  try {
+    const r = await api("api/settings", { method: "PUT", body: JSON.stringify(changes) });
+    S = r.state;
+    render();
+    return true;
+  } catch (e) {
+    toast(errText(e));
+    render();
+    return false;
+  }
+}
+
+async function act(action, args) {
+  try {
+    const r = await api("api/action", { method: "POST", body: JSON.stringify({ action, args }) });
+    S = r.state;
+    render();
+    return r;
+  } catch (e) {
+    toast(errText(e));
+    return null;
+  }
+}
+
+function ago(ms) {
+  if (!ms) return "";
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return t.ago.s;
+  if (s < 3600) return fmt(t.ago.m, { n: Math.round(s / 60) });
+  if (s < 86400) return fmt(t.ago.h, { n: Math.round(s / 3600) });
+  return fmt(t.ago.d, { n: Math.round(s / 86400) });
+}
+
+function clock(ms) {
+  const d = new Date(ms), today = new Date();
+  const day = d.toDateString() === today.toDateString() ? t.today
+    : d.toDateString() === new Date(Date.now() - 864e5).toDateString() ? t.yesterday : d.toLocaleDateString(lang === "da" ? "da-DK" : "en-GB", { day: "numeric", month: "short" });
+  return `${day} ${d.toLocaleTimeString(lang === "da" ? "da-DK" : "en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+/* ---------- pages ---------- */
+
+function camChips(c) {
+  const out = [];
+  if (c.power === "mains") out.push(`<span class="chip">⚡ ${t.mains}</span>`);
+  else if (c.battery != null) out.push(`<span class="chip ${c.battery <= 20 ? "low" : ""}">${c.solar ? `☀ ${t.solar}` : t.battery} ${c.battery}%${c.charging ? ` · ${t.charging}` : ""}</span>`);
+  if (c.signal != null && c.signal <= 1) out.push(`<span class="chip">${t.signal[c.signal]}</span>`);
+  return out.join("");
+}
+
+function pageCams() {
+  if (!S.cameras.length) return `<div class="empty">${t.noCams}</div>`;
+  return `<div class="grid">${S.cameras.map((c) => `
+    <button class="cam ${c.online ? "" : "off"}" data-live="${esc(c.sn)}" aria-label="${esc(c.name)} – ${t.live}">
+      <img alt="" loading="lazy" src="api/snapshot/${esc(c.sn)}.jpg?t=${c.snapshot_at || 0}" onerror="this.style.visibility='hidden'">
+      <div class="chips">${camChips(c)}</div>
+      ${c.online ? "" : `<div class="offtxt">${c.low_offline ? t.lowOff : t.offline}</div>`}
+      <div class="name">${esc(c.name)}<div class="small" style="color:#ddd;font-weight:500">${c.snapshot_at ? ago(c.snapshot_at) : ""}</div></div>
+    </button>`).join("")}</div>`;
+}
+
+function visitWho(v) {
+  const people = v.people;
+  const labels = new Set(v.labels || []);
+  if ((v.kinds || []).includes("person")) labels.add("person");
+  const tags = [];
+  if (people && people.length) {
+    for (const p of people) tags.push(p.name ? `<span class="tag ${p.maybe ? "warn" : ""}">${p.maybe ? `${t.maybe} ` : ""}${esc(p.name)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
+  } else if (labels.has("person")) tags.push(`<span class="tag">${t.person}</span>`);
+  for (const c of v.cars || []) tags.push(`<span class="tag">${c.name ? esc(c.name) : t.car}</span>`);
+  if (labels.has("car") && !(v.cars || []).length) tags.push(`<span class="tag">${t.car}</span>`);
+  if (labels.has("animal")) tags.push(`<span class="tag">${t.animal}</span>`);
+  if (v.rang) tags.push(`<span class="tag">🔔 ${t.rang}</span>`);
+  if (!tags.length) tags.push(`<span class="tag">${t.motion}</span>`);
+  return tags.join("");
+}
+
+function visitMatches(v) {
+  const labels = new Set(v.labels || []);
+  if ((v.kinds || []).includes("person")) labels.add("person");
+  if (filter === "people") return labels.has("person");
+  if (filter === "cars") return labels.has("car") || (v.cars || []).length;
+  if (filter === "animals") return labels.has("animal");
+  if (filter === "rang") return v.rang;
+  return true;
+}
+
+function pageVisits() {
+  const f = [["all", t.all], ["people", t.fPeople], ["cars", t.fCars], ["animals", t.fAnimals], ["rang", t.fRang]];
+  const list = S.visits.filter(visitMatches);
+  const names = S.settings.household || [];
+  return `<div class="filters">${f.map(([k, l]) => `<button class="${filter === k ? "on" : ""}" data-filter="${k}">${l}</button>`).join("")}</div>
+    ${list.length ? list.map((v) => {
+      const unknown = (v.people || []).some((p) => !p.name || p.maybe);
+      const teach = unknown && names.length && S.capabilities.face_builtin ? `<div class="muted small" style="margin-top:8px">${t.itsWho}</div><div class="actions">${names.map((n) => `<button data-teach="${esc(v.id)}" data-name="${esc(n)}">${fmt(t.itsX, { n })}</button>`).join("")}</div>` : "";
+      return `<div class="card visit">
+        ${v.picture_ready ? `<img class="pic" alt="" loading="lazy" src="api/visit/${esc(v.id)}.jpg">` : ""}
+        <div class="row" style="margin-top:${v.picture_ready ? 10 : 0}px"><div class="grow"><div class="when">${clock(v.start)}</div>
+        <div class="path muted">${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div></div></div>
+        <div>${visitWho(v)}</div>
+        ${(v.clips || []).map((c) => `<video controls playsinline preload="none" src="api/clip/${esc(c.id)}.mp4"></video>`).join("")}
+        ${teach}
+      </div>`;
+    }).join("") : `<div class="empty">${t.noVisits}</div>`}`;
+}
+
+function pagePeople() {
+  const names = S.settings.household || [];
+  const taught = S.people.taught || {};
+  return `<h2>${t.household}</h2>
+    ${names.length ? names.map((n) => {
+      const c = taught[n] || { total: (S.people.prints || {})[n] || 0, night: 0 };
+      const day = Math.max(0, (c.total || 0) - (c.night || 0));
+      const nudge = !c.total ? t.nudgeFirst : !c.night ? t.nudgeNight : (c.total || 0) < 5 ? t.nudgeMore : "";
+      return `<div class="card"><div class="row"><div class="grow"><b>${esc(n)}</b><div class="muted small">${fmt(t.learnt, { n: c.total || 0, d: day, nt: c.night || 0 })}</div>
+        ${nudge ? `<div class="small" style="color:var(--warn);margin-top:4px">${nudge}</div>` : ""}</div></div>
+        <div class="actions"><button data-rename="${esc(n)}">${t.rename}</button><button class="danger" data-forget="${esc(n)}">${t.remove}</button></div></div>`;
+    }).join("") : `<div class="card muted">${t.noPeople}</div>`}
+    <div class="card"><div class="row"><input id="newname" type="text" placeholder="${t.addName}" autocomplete="off" maxlength="40"><button class="primary" id="addname">${t.add}</button></div></div>
+    <p class="muted small" style="margin:6px 4px">${t.howTeach}</p>`;
+}
+
+function pageCars() {
+  if (!S.settings.plates && !S.cars.length) return `<div class="empty">${t.carsOff}</div>`;
+  if (!S.cars.length) return `<div class="empty">${t.noCars}</div>`;
+  return S.cars.map((c) => `<div class="card"><b>${esc(c.name)}</b>
+    <div class="muted small">${esc([c.colour, c.make, c.model].filter(Boolean).join(" "))}${c.year ? ` · ${esc(c.year)}` : ""} · ${esc(c.plate)}</div>
+    <div class="actions"><button data-carrename="${esc(c.plate)}" data-name="${esc(c.name)}">${t.rename}</button>
+    <button data-carlookup="${esc(c.plate)}">${t.lookup}</button><button class="danger" data-carforget="${esc(c.plate)}">${t.remove}</button></div></div>`).join("");
+}
+
+function toggle(key, label, txt) {
+  const s = S.settings;
+  const NEEDS = { faces: ["detect", "clips"], plates: ["detect", "clips"], presence: ["faces", "detect", "clips"], detect: ["clips"] };
+  const users = Object.entries(NEEDS).filter(([k, need]) => s[k] && need.includes(key)).map(([k]) => k);
+  // only the ones on top ("Genkend ansigter", not also the detection that faces bring along)
+  const by = users.filter((u) => !users.some((o) => o !== u && NEEDS[o].includes(u))).map((k) => t.names[k]);
+  const adds = !s[key] && NEEDS[key] ? NEEDS[key].filter((n) => !s[n]).map((n) => t.names[n]) : [];
+  return `<label class="switch"><div class="txt"><b>${label}</b><span class="muted small">${txt}</span>
+    ${s[key] && by.length ? `<div class="why">${fmt(t.s.neededBy, { x: by.join(", ") })}</div>` : ""}
+    ${adds.length ? `<div class="muted small" style="margin-top:4px">${fmt(t.s.turnsOn, { x: adds.join(", ") })}</div>` : ""}</div>
+    <span class="tg"><input type="checkbox" data-set="${key}" ${s[key] ? "checked" : ""} ${s[key] && by.length ? "disabled" : ""}><span></span></span></label>`;
+}
+
+function pageSettings() {
+  const s = S.settings;
+  const phones = S.phones || [];
+  const kinds = ["person", "car", "animal", "ring"];
+  const camRows = S.cameras.map((c) => `<div class="switch"><div class="txt"><b>${esc(c.name)}</b>
+      <span class="muted small">${c.power === "mains" ? `${t.mains} · ${t.s.alwaysLive}` : c.solar ? t.solar : t.battery}</span>
+      ${s.presence ? `<div style="margin-top:8px"><label class="muted small">${t.s.role}</label><select data-role="${esc(c.sn)}">${Object.entries(t.s.roles).map(([k, l]) => `<option value="${k}" ${(S.roles[c.sn] || "none") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}</div>
+      ${c.power === "mains" ? `<span class="tg" title="${t.s.alwaysLive}"><input type="checkbox" data-live-sw="${esc(c.sn)}" ${c.always_live ? "checked" : ""}><span></span></span>` : ""}</div>`).join("");
+  return `<h2>${t.s.notify}</h2><div class="card">
+      <div class="muted small" style="margin-bottom:6px">${t.s.phones}</div>
+      ${phones.length ? phones.map((p) => `<label class="switch"><div class="txt"><b>${esc(p.name)}</b></div><span class="tg"><input type="checkbox" data-phone="${esc(p.service)}" ${(s.notify || []).includes(p.service) ? "checked" : ""}><span></span></span></label>`).join("") : `<div class="muted">${t.s.noPhones}</div>`}
+      <div class="muted small" style="margin:12px 0 6px">${t.s.kinds}</div>
+      <div class="filters" style="flex-wrap:wrap">${kinds.map((k) => `<button class="${(s.notify_on || []).includes(k) ? "on" : ""}" data-kind="${k}">${t.s.kind[k]}</button>`).join("")}</div>
+      <label class="switch"><div class="txt"><b>${t.s.skipKnown}</b></div><span class="tg"><input type="checkbox" data-set="notify_skip_known" ${s.notify_skip_known ? "checked" : ""}><span></span></span></label>
+    </div>
+    <h2>${t.s.recog}</h2><div class="card">
+      ${toggle("clips", ...t.s.clips)}${toggle("detect", ...t.s.detect)}${toggle("faces", ...t.s.faces)}${toggle("plates", ...t.s.plates)}${toggle("presence", ...t.s.presence)}
+      <div class="switch mid"><div class="txt"><b>${t.s.keep}</b></div><select data-num="clip_hours" style="width:auto">${[6, 12, 24, 48, 72].map((h) => `<option value="${h}" ${s.clip_hours === h ? "selected" : ""}>${fmt(t.s.hours, { n: h })}</option>`).join("")}</select></div>
+      <div class="switch mid"><div class="txt"><b>${t.s.maxMb}</b></div><select data-num="clip_max_mb" style="width:auto">${[250, 500, 1000, 2000].map((m) => `<option value="${m}" ${s.clip_max_mb === m ? "selected" : ""}>${m >= 1000 ? `${m / 1000} GB` : `${m} MB`}</option>`).join("")}</select></div>
+    </div>
+    <h2>${t.s.cams}</h2><div class="card">${camRows || `<div class="muted">${t.noCams}</div>`}
+      ${S.cameras.some((c) => c.power === "mains") ? `<p class="muted small" style="margin-bottom:0">${t.s.alwaysLiveTxt}</p>` : ""}</div>
+    <h2>${t.s.adv}</h2><div class="card">
+      ${toggle("frigate", ...t.s.rtsp)}
+      <div class="actions"><button data-open="frigate">${t.s.frigate}</button><button data-open="compreface">${t.s.compreface}</button><button data-open="guide">${t.s.guide}</button></div>
+    </div>`;
+}
+
+function pct(a, b) { return b ? Math.min(100, Math.round((a / b) * 100)) : 0; }
+function gb(n) { return n >= 1e9 ? `${(n / 1e9).toLocaleString(lang === "da" ? "da-DK" : "en-GB", { maximumFractionDigits: 1 })} GB` : `${Math.round(n / 1e6)} MB`; }
+
+function pageStatus() {
+  const st = S.status || {}, miss = S.missing || [];
+  const stations = S.stations.map((x) => { const h = S.health[x.sn] || {}; return `<div class="kv"><span>${esc(x.name)}</span><span>${h.state === "ok" || !h.state ? OK : WAIT}</span></div>`; }).join("");
+  return `${miss.length ? `<h2>${t.st.missing}</h2><div class="card">${miss.map((m) => `<div class="miss" style="padding:6px 0">${t.st.m[m.key] || m.key}</div>`).join("")}
+      ${S.login.auth ? `<div style="margin-top:10px"><div class="muted small">${t.codeHelp}</div><div class="row" style="margin-top:6px"><input id="code" type="text" inputmode="numeric" placeholder="${t.code}"><button class="primary" id="sendcode">${t.sendCode}</button></div></div>` : ""}</div>` : ""}
+    <h2>${t.st.conn}</h2><div class="card"><div class="kv"><span>${S.login.connected ? t.st.connOk : t.st.connBad}</span><span>${S.login.connected ? OK : NO}</span></div>${stations}</div>
+    <h2>${t.st.use}</h2><div class="card">
+      <div class="kv"><span>${t.st.cpu}</span><span>${(st.cpu ?? 0).toLocaleString(lang === "da" ? "da-DK" : "en-GB")} %</span></div><div class="bar"><i style="width:${Math.min(100, st.cpu || 0)}%"></i></div>
+      <div class="kv"><span>${t.st.ram}</span><span>${gb(st.ram || 0)}</span></div><div class="bar"><i style="width:${pct(st.ram, st.ram_total)}%"></i></div>
+      ${st.disk ? `<div class="kv"><span>${t.st.disk}</span><span>${gb(st.disk.free)}</span></div><div class="bar"><i style="width:${100 - pct(st.disk.free, st.disk.total)}%"></i></div>` : ""}
+      <div class="kv"><span>${t.st.clips}</span><span>${gb(st.clips || 0)} / ${gb(st.clips_max || 0)}</span></div><div class="bar"><i style="width:${pct(st.clips, st.clips_max)}%"></i></div>
+    </div>
+    <h2>${t.st.problems}</h2><div class="card">${(st.problems || []).length ? st.problems.map((p) => `<div class="kv"><span>${t.st.p[p.key] || p.key}</span><span class="muted small">${ago(p.at)}</span></div>`).join("") : `<div class="muted">${t.st.noProblems}</div>`}</div>
+    <p class="muted small" style="text-align:center">${t.st.version} ${esc(S.version)}</p>`;
+}
+
+const PAGES = { cams: pageCams, visits: pageVisits, people: pagePeople, cars: pageCars, settings: pageSettings, status: pageStatus };
+
+function render() {
+  if (!S) return;
+  $("#title").textContent = t.tabs[tab];
+  const conn = $("#conn");
+  conn.className = `dot ${S.login.connected ? ((S.missing || []).length ? "warn" : "ok") : "bad"}`;
+  $("#tabs").innerHTML = Object.keys(PAGES).map((k) => `<button class="${k === tab ? "active" : ""}" data-tab="${k}" aria-label="${t.tabs[k]}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>${t.tabs[k]}</button>`).join("");
+  const keepVideo = [...document.querySelectorAll("video")].some((v) => !v.paused);
+  if (keepVideo && tab === "visits") return;  // (don't cut off a clip being watched)
+  $("#page").innerHTML = PAGES[tab]();
+  if (guideOpen) renderGuide();
+}
+
+/* ---------- live ---------- */
+
+function openLive(sn) {
+  const c = S.cameras.find((x) => x.sn === sn);
+  if (!c || !c.online) return;
+  const max = c.live_max;
+  let left = max;
+  const sheet = $("#sheet");
+  sheet.innerHTML = `<div class="panel"><h3>${esc(c.name)}</h3><div class="livebox" style="background-image:url('api/snapshot/${esc(sn)}.jpg?t=${c.snapshot_at || 0}')">
+    <img id="liveimg" alt="" src="api/live/${esc(sn)}.mjpg?t=${Date.now()}" onload="this.parentNode.classList.add('on')" onerror="this.parentNode.classList.add('failed')">
+    <span class="livemsg wait">${t.liveStart}</span><span class="livemsg fail">${t.liveFailed}</span>
+    <span class="chip count" id="livecount"><i class="rec"></i>${t.live}</span></div><p class="muted small" id="livetxt">${max ? fmt(t.liveLeft, { s: left }) : t.liveMains}</p>
+    <div class="actions"><button class="primary" data-close>${t.close}</button></div></div>`;
+  sheet.hidden = false;
+  clearInterval(openLive.timer);
+  if (max) {
+    openLive.timer = setInterval(() => {
+      left -= 1;
+      const el = $("#livetxt");
+      if (el) el.textContent = fmt(t.liveLeft, { s: left }).replace(/&amp;/g, "&");
+      if (left <= 0) closeSheet();
+    }, 1000);
+  }
+}
+
+function closeSheet() {
+  clearInterval(openLive.timer);
+  const img = $("#liveimg");
+  if (img) img.src = "";  // (the stream stops at once - the camera goes back to sleep)
+  $("#sheet").hidden = true;
+  $("#sheet").innerHTML = "";
+  guideOpen = false;
+}
+
+document.addEventListener("visibilitychange", () => { if (document.hidden && $("#liveimg")) closeSheet(); });
+
+/* ---------- guide ---------- */
+
+let draft = null;
+function openGuide() {
+  guideOpen = true;
+  guideStep = 0;
+  const sug = S.suggest || {};
+  draft = { notify: [...(S.settings.notify || [])], household: [...(S.settings.household || [])],
+            clips: S.settings.guide_done ? S.settings.clips : sug.clips, detect: S.settings.guide_done ? S.settings.detect : sug.detect,
+            faces: S.settings.faces, plates: S.settings.plates, presence: S.settings.presence };
+  renderGuide();
+}
+
+function renderGuide() {
+  const g = t.g, sheet = $("#sheet");
+  const steps = 5;
+  let body = "";
+  if (guideStep === 0) {
+    body = `<h3>${g.login}</h3>${S.login.connected ? `<p>${fmt(g.loginOk, { n: S.cameras.length })}</p>` : `<p>${g.loginWait}</p>`}
+      ${S.login.auth ? `<p class="muted small">${t.codeHelp}</p><div class="row"><input id="gcode" type="text" inputmode="numeric" placeholder="${t.code}"><button class="primary" id="gsend">${t.sendCode}</button></div>` : ""}`;
+  } else if (guideStep === 1) {
+    body = `<h3>${g.phones}</h3>${(S.phones || []).length ? S.phones.map((p) => `<label class="switch"><div class="txt"><b>${esc(p.name)}</b></div><span class="tg"><input type="checkbox" data-gphone="${esc(p.service)}" ${draft.notify.includes(p.service) ? "checked" : ""}><span></span></span></label>`).join("") : `<p class="muted">${t.s.noPhones}</p>`}`;
+  } else if (guideStep === 2) {
+    body = `<h3>${g.names}</h3><p class="muted small">${g.namesTxt}</p>${draft.household.map((n, i) => `<div class="row" style="margin-bottom:6px"><span class="grow">${esc(n)}</span><button class="danger" data-gdel="${i}">${t.remove}</button></div>`).join("")}
+      <div class="row"><input id="gname" type="text" placeholder="${t.addName}" maxlength="40"><button class="primary" id="gadd">${t.add}</button></div>`;
+  } else if (guideStep === 3) {
+    const rows = [["clips", t.s.clips], ["detect", t.s.detect], ["faces", t.s.faces], ["plates", t.s.plates], ["presence", t.s.presence]];
+    body = `<h3>${g.features}</h3><p class="muted small">${g.featuresTxt}</p>${rows.map(([k, [l, x]]) => `<label class="switch"><div class="txt"><b>${l}</b><span class="muted small">${x}</span></div><span class="tg"><input type="checkbox" data-gf="${k}" ${draft[k] ? "checked" : ""}><span></span></span></label>`).join("")}`;
+  } else {
+    const phones = (S.phones || []).filter((p) => draft.notify.includes(p.service)).map((p) => p.name);
+    const on = ["clips", "detect", "faces", "plates", "presence"].filter((k) => draft[k]).map((k) => t.names[k]);
+    body = `<h3>${g.summary}</h3><p>${g.summaryTxt}</p><div class="card"><div class="kv"><span>${phones.length ? fmt(g.sumPhones, { x: phones.join(", ") }) : g.sumNone}</span></div>
+      ${draft.household.length ? `<div class="kv"><span>${fmt(g.sumNames, { x: draft.household.join(", ") })}</span></div>` : ""}
+      ${on.map((x) => `<div class="kv"><span>${esc(x)}</span><span>${OK}</span></div>`).join("")}</div>`;
+  }
+  sheet.innerHTML = `<div class="panel"><div class="steps">${Array.from({ length: steps }, (_v, i) => `<i class="${i <= guideStep ? "done" : ""}"></i>`).join("")}</div>${body}
+    <div class="actions" style="justify-content:space-between">${guideStep ? `<button data-gback>${g.back}</button>` : `<button data-gskip>${g.skip}</button>`}
+    <button class="primary" data-gnext>${guideStep === steps - 1 ? g.done : g.next}</button></div></div>`;
+  sheet.hidden = false;
+}
+
+async function guideNext() {
+  if (guideStep < 4) { guideStep += 1; renderGuide(); return; }
+  const ok = await setSettings({ notify: draft.notify, household: draft.household, clips: !!(draft.clips || draft.detect || draft.faces || draft.plates || draft.presence),
+                                 detect: !!(draft.detect || draft.faces || draft.plates || draft.presence), faces: !!(draft.faces || draft.presence),
+                                 plates: !!draft.plates, presence: !!draft.presence, camera_roles: S.roles, guide_done: true });
+  if (ok) closeSheet();
+}
+
+/* ---------- Frigate and CompreFace ---------- */
+
+const MY = "https://my.home-assistant.io/redirect";
+async function openFrigate() {
+  const f = t.f, sheet = $("#sheet");
+  sheet.innerHTML = `<div class="panel"><h3>Frigate</h3><p class="muted">…</p></div>`;
+  sheet.hidden = false;
+  let fr;
+  try { fr = await api("api/frigate"); } catch (e) { toast(errText(e)); closeSheet(); return; }
+  let body = `<p>${f.intro}</p>`;
+  if (!fr.found) {
+    body += `<p class="muted">${f.missing}</p><div class="actions"><a class="btn" target="_blank" rel="noopener" href="${MY}/supervisor_store/">${f.install}</a></div>`;
+  } else if (!fr.rtsp_on) {
+    body += `<p>${f.found}</p><p class="muted">${f.rtspOff}</p>`;
+  } else {
+    body += `<p>${fr.api ? f.found : f.foundNoApi}</p><div class="muted small" style="margin:8px 0 4px">${f.perCam}</div>
+      ${fr.cameras.map((c) => `<div class="kv"><span>${esc(c.name)}</span><span class="muted small" style="text-align:right">${c.mode === "live" ? f.modeLive : f.modeReplay}</span></div>`).join("")}
+      <pre id="fyaml">${esc(fr.yaml)}</pre><div class="actions"><button id="fcopy">${f.copy}</button>${fr.api ? `<button class="primary" id="fauto">${f.auto}</button>` : ""}
+      ${fr.backups.length ? `<button data-fundo="${esc(fr.backups[0])}">${f.undo}</button>` : ""}</div><div id="fprev"></div>`;
+  }
+  sheet.innerHTML = `<div class="panel"><h3>Frigate</h3>${body}<div class="actions"><button data-close>${t.close}</button></div></div>`;
+}
+
+async function frigatePreview() {
+  try {
+    const r = await api("api/frigate/preview", { method: "POST", body: "{}" });
+    $("#fprev").innerHTML = `<p><b>${t.f.preview}</b></p><pre class="diff">${r.diff.map((d) => `<span class="${d.op === "+" ? "add" : "del"}">${d.op} ${esc(d.line)}</span>`).join("\n")}</pre>
+      <div class="actions"><button class="primary" id="fconfirm">${t.f.confirm}</button></div>`;
+  } catch (e) { toast(errText(e)); }
+}
+
+async function openCompre() {
+  const c = t.c, sheet = $("#sheet");
+  sheet.innerHTML = `<div class="panel"><h3>CompreFace</h3><p class="muted">…</p></div>`;
+  sheet.hidden = false;
+  let d = { found: false };
+  try { d = await api("api/compreface"); } catch (_e) { /* not there */ }
+  const connected = S.settings.compreface_key && S.settings.compreface_url;
+  let body = `<p>${c.honest}</p>`;
+  if (connected) body += `<p><b>${c.connected}</b></p><p class="muted small">${c.copyTaught}</p>`;
+  else if (!d.found) body += `<p class="muted">${c.missing}</p><div class="actions"><a class="btn" target="_blank" rel="noopener" href="${MY}/supervisor_store/">${c.install}</a></div>`;
+  if (!connected && d.found) {
+    body += `<p>${fmt(c.found, { u: d.url })}</p><input id="cemail" type="email" placeholder="${c.email}" autocomplete="off"><div style="height:8px"></div>
+      <input id="cpass" type="password" placeholder="${c.password}" autocomplete="off"><p class="muted small">${c.once}</p>
+      <div class="actions"><button class="primary" id="cconnect" data-url="${esc(d.url)}">${c.connect}</button></div>
+      <p class="muted small" style="margin-top:14px">${c.orKey}</p><div class="row"><input id="ckey" type="text" placeholder="${c.key}"><button id="ckeysave" data-url="${esc(d.url)}">${t.save}</button></div>
+      <p class="muted small">${c.copyTaught}</p>`;
+  }
+  sheet.innerHTML = `<div class="panel"><h3>CompreFace</h3>${body}<div class="actions"><button data-close>${t.close}</button></div></div>`;
+}
+
+/* ---------- events ---------- */
+
+document.addEventListener("click", async (ev) => {
+  const el = ev.target.closest("button, a");
+  if (!el) {
+    if (ev.target.id === "sheet") closeSheet();
+    return;
+  }
+  const d = el.dataset;
+  if (d.tab) { tab = d.tab; render(); window.scrollTo(0, 0); return; }
+  if (d.filter) { filter = d.filter; render(); return; }
+  if (d.live) { openLive(d.live); return; }
+  if ("close" in d) { closeSheet(); return; }
+  if (d.teach) {
+    const r = await act("teach", { visit: d.teach, name: d.name });
+    if (r) toast(fmt(t.taught, { n: d.name }).replace(/&amp;/g, "&"));
+    return;
+  }
+  if (el.id === "addname") { const v = $("#newname").value.trim(); if (v) await act("add_person", { name: v }); return; }
+  if (d.rename) { const to = prompt(t.rename, d.rename); if (to && to.trim() && to.trim() !== d.rename) await act("rename_person", { from: d.rename, to: to.trim() }); return; }
+  if (d.forget) { if (confirm(fmt(t.confirmRemove, { n: d.forget }).replace(/&[a-z#0-9]+;/g, ""))) await act("forget_person", { name: d.forget }); return; }
+  if (d.carrename) { const to = prompt(t.rename, d.name); if (to && to.trim()) await act("rename_plate", { plate: d.carrename, name: to.trim() }); return; }
+  if (d.carlookup) { await act("lookup_plate", { plate: d.carlookup }); return; }
+  if (d.carforget) { if (confirm(fmt(t.confirmRemove, { n: d.carforget }).replace(/&[a-z#0-9]+;/g, ""))) await act("forget_plate", { plate: d.carforget }); return; }
+  if (d.kind) {
+    const on = new Set(S.settings.notify_on || []);
+    on.has(d.kind) ? on.delete(d.kind) : on.add(d.kind);
+    await setSettings({ notify_on: [...on] });
+    return;
+  }
+  if (d.open === "frigate") return openFrigate();
+  if (d.open === "compreface") return openCompre();
+  if (d.open === "guide") return openGuide();
+  if (el.id === "sendcode" || el.id === "gsend") { const v = $(el.id === "sendcode" ? "#code" : "#gcode").value.trim(); if (v) await act("code", { code: v }); return; }
+  if ("gnext" in d) return guideNext();
+  if ("gback" in d) { guideStep -= 1; renderGuide(); return; }
+  if ("gskip" in d) { await setSettings({ guide_done: true }); closeSheet(); return; }
+  if (el.id === "gadd") { const v = $("#gname").value.trim(); if (v && !draft.household.includes(v)) draft.household.push(v); renderGuide(); return; }
+  if (d.gdel) { draft.household.splice(Number(d.gdel), 1); renderGuide(); return; }
+  if (el.id === "fcopy") { try { await navigator.clipboard.writeText($("#fyaml").textContent); toast(t.f.copied); } catch (_e) { /* select it instead */ } return; }
+  if (el.id === "fauto") return frigatePreview();
+  if (el.id === "fconfirm") {
+    try { await api("api/frigate/apply", { method: "POST", body: JSON.stringify({ confirm: true }) }); toast(t.f.added); openFrigate(); } catch (e) { toast(errText(e)); }
+    return;
+  }
+  if (d.fundo) { try { await api("api/frigate/undo", { method: "POST", body: JSON.stringify({ backup: d.fundo }) }); toast(t.f.undone); } catch (e) { toast(errText(e)); } return; }
+  if (el.id === "cconnect" || el.id === "ckeysave") {
+    const body = el.id === "cconnect" ? { url: d.url, email: $("#cemail").value, password: $("#cpass").value } : { url: d.url, key: $("#ckey").value };
+    try { const r = await api("api/compreface/connect", { method: "POST", body: JSON.stringify(body) }); S = r.state; toast(t.c.connected); openCompre(); } catch (e) { toast(errText(e)); }
+  }
+});
+
+document.addEventListener("change", async (ev) => {
+  const el = ev.target, d = el.dataset;
+  if (d.set) { await setSettings({ [d.set]: el.checked }); return; }
+  if (d.num) { await setSettings({ [d.num]: Number(el.value) }); return; }
+  if (d.phone) {
+    const on = new Set(S.settings.notify || []);
+    el.checked ? on.add(d.phone) : on.delete(d.phone);
+    await setSettings({ notify: [...on] });
+    return;
+  }
+  if (d.role) { await setSettings({ camera_roles: { ...S.roles, [d.role]: el.value } }); return; }
+  if (d.liveSw) { await act("always_live", { sn: d.liveSw, on: el.checked }); return; }
+  if (d.gphone) { el.checked ? draft.notify.push(d.gphone) : (draft.notify = draft.notify.filter((x) => x !== d.gphone)); return; }
+  if (d.gf) {
+    draft[d.gf] = el.checked;
+    if (el.checked && ["faces", "plates", "presence", "detect"].includes(d.gf)) { draft.clips = true; if (d.gf !== "detect") draft.detect = true; if (d.gf === "presence") draft.faces = true; }
+    renderGuide();
+  }
+});
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && ev.target.id === "newname") $("#addname").click();
+  if (ev.key === "Enter" && ev.target.id === "gname") $("#gadd").click();
+  if (ev.key === "Escape" && !$("#sheet").hidden) closeSheet();
+});
+
+haLook();
+load();
+setInterval(() => { if (!document.hidden && $("#sheet").hidden) load(); }, 6000);

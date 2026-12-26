@@ -135,9 +135,20 @@ class EufyNestFlow(ConfigFlow, domain=DOMAIN):
 
 
 class EufyNestOptions(OptionsFlow):
-    """Which phones get one notification per visit (none: no notifications - the default)."""
+    """Everything is set on EufyNest's own page (Home Assistant's sidebar) - this only points there. The old form is kept
+    behind "Avanceret" for those who want it: it changes the same settings (they live in the add-on), never others."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            if user_input.get("advanced"):
+                return await self.async_step_advanced()
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        slug = getattr(self.config_entry.runtime_data.client, "slug", None) if hasattr(self.config_entry, "runtime_data") else None
+        link = f"/hassio/ingress/{slug}" if slug else "/hassio/dashboard"
+        return self.async_show_form(step_id="init", data_schema=vol.Schema({vol.Optional("advanced", default=False): bool}),
+                                    description_placeholders={"link": link})
+
+    async def async_step_advanced(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         o = self.config_entry.options
         if user_input is not None:
@@ -229,7 +240,7 @@ class EufyNestOptions(OptionsFlow):
         keyname = LOOKUPS.get(str(self.hass.config.country or "").upper(), (None, None))[1]
         if keyname:
             schema = schema.extend({vol.Optional(keyname, description={"suggested_value": o.get(keyname) or ""}): str})
-        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
+        return self.async_show_form(step_id="advanced", data_schema=schema, errors=errors)
 
     def _cameras(self) -> dict[str, str]:
         """Each camera's field name in the form (its own name - with the end of its serial when two share a name) -> serial."""
