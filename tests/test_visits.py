@@ -13,8 +13,9 @@ from .conftest import BELL, CAM, STATION
 from .test_entities import find
 
 
-def visit(vid="20261226120000-1", cams=(CAM,), rang=False, clips=(), open_=True):
-    return {"id": vid, "start": 1798286400000, "end": 1798286430000, "open": open_, "rang": rang, "kinds": ["motion"] + (["ring"] if rang else []),
+def visit(vid="20261226120000-1", cams=(CAM,), rang=False, clips=(), open_=True, kinds=("motion", "person"), labels=(), none=False):
+    return {"id": vid, "start": 1798286400000, "end": 1798286430000, "open": open_, "rang": rang,
+            "kinds": list(kinds) + (["ring"] if rang else []), "labels": list(labels), "none": none,
             "picture": cams[-1], "picture_at": None, "cameras": [{"sn": sn, "name": {CAM: "Garden", BELL: "Door"}[sn]} for sn in cams],
             "clips": [{"id": c, "sn": CAM} for c in clips]}
 
@@ -68,7 +69,7 @@ async def test_one_notification_per_visit_updated_by_its_tag(hass, addon):
         await hass.async_block_till_done()
         assert len(calls) == 1
         first = calls[0].data
-        assert first["message"].startswith("Garden → Door")
+        assert first["message"].startswith("Person ved Garden → Door") or first["message"].startswith("Person at Garden → Door")
         assert first["data"]["tag"] == f"eufy_nest_{visit()['id']}"
         assert "authSig=" in first["data"]["image"] and first["data"]["image"].startswith("https://home.example/api/eufy_nest/visit/")
         a.push("visit", {"visit": visit(cams=(CAM, BELL), rang=True, clips=("v-0002-1",))})

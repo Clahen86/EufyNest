@@ -81,7 +81,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         raise ConfigEntryNotReady(f"The EufyNest add-on isn't answering: {err}") from err
 
     # one notification per visit - only to the phones picked in the options (none: off)
-    notifier = Notifier(hass, list(entry.options.get("notify") or []))
+    notifier = Notifier(hass, list(entry.options.get("notify") or []), entry.options.get("notify_on"))
 
     def changed(kind: str, data: dict) -> None:
         if kind == "health":
@@ -135,6 +135,8 @@ def _health_issue(hass: HomeAssistant, entry: EufyNestConfigEntry, client: Addon
 
 async def _options_changed(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
     entry.runtime_data.notifier.targets = [t.removeprefix("notify.") for t in entry.options.get("notify") or []]
+    if entry.options.get("notify_on"):
+        entry.runtime_data.notifier.on_kinds = list(entry.options["notify_on"])
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> bool:

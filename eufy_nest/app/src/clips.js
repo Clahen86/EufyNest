@@ -73,7 +73,8 @@ class ClipQueue extends EventEmitter {
    * @param {object} fetcher  find(sn, from, to) -> Promise<row|null>; save(sn, row, file) -> Promise<{bytes, seconds}>;
    *                          busy(sn) -> bool (a live stream on it: wait)
    */
-  constructor(fetcher, store, { retryMs = RETRY_MS, settleMs = SETTLE_MS, maxQueue = MAX_QUEUE, setTimer = setTimeout, now = Date.now } = {}) {
+  constructor(fetcher, store, { retryMs = RETRY_MS, settleMs = SETTLE_MS, maxQueue = MAX_QUEUE, setTimer = setTimeout, now = Date.now,
+                                afterSave = null } = {}) {
     super();
     this.fetcher = fetcher;
     this.store = store;
@@ -82,6 +83,7 @@ class ClipQueue extends EventEmitter {
     this.maxQueue = maxQueue;
     this.setTimer = setTimer;
     this.now = now;
+    this.afterSave = afterSave;  // (clip, file) -> Promise: the detection, in the same queue - one clip at a time
     this.jobs = [];
     this.running = false;
     this.stopped = false;
@@ -139,7 +141,11 @@ class ClipQueue extends EventEmitter {
     try {
       const got = await this.fetcher.save(job.sn, row, file);
       this.store.prune();
-      this.emit("clip", { id, sn: job.sn, visit: job.visit, start: job.start, end: job.end, bytes: got.bytes, seconds: got.seconds });
+      const clip = { id, sn: job.sn, visit: job.visit, start: job.start, end: job.end, bytes: got.bytes, seconds: got.seconds };
+      this.emit("clip", clip);
+      if (this.afterSave) {
+        try { await this.afterSave(clip, file); } catch (e) { this.emit("after_failed", clip, e); }
+      }
     } catch (e) {
       if (job.tries < this.retryMs.length) {
         job.due = this.now() + this.retryMs[job.tries];

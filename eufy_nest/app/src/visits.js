@@ -7,6 +7,9 @@
  * is told ("visit", open or closed), so Home Assistant can update one notification instead of sending new ones.
  */
 const { EventEmitter } = require("node:events");
+const { labelsOf, ORDER } = require("./labels");
+
+const BIG_ENOUGH = 0.02;  // a detected thing's box this share of the frame: its frame is a better picture than Eufy's (a person 20 m away on a real clip: 4 %)
 
 class Visits extends EventEmitter {
   constructor({ gapMs = 90e3, keep = 30, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, info = () => ({}) } = {}) {
@@ -32,7 +35,8 @@ class Visits extends EventEmitter {
       if (v) this._close();
       this.n += 1;
       v = { id: `${new Date(at).toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${this.n}`, start: at, end: at, last: at,
-            cameras: [], kinds: [], rang: false, picture: null, clips: [], open: true };
+            cameras: [], kinds: [], rang: false, picture: null, clips: [], open: true, best: {}, detected: 0, picture_frame: null,
+            detect_ms: 0 };
       this.open = v;
       this.recent.unshift(v);
       this.recent.length = Math.min(this.recent.length, this.keep);
@@ -64,6 +68,26 @@ class Visits extends EventEmitter {
     this.emit("visit", this.view(v));
   }
 
+  /**
+   * The detection on one of the visit's clips: its labels and best frame per label ({label: {score, area, frame, file}}).
+   * The largest box per label wins over the visit's clips; a big enough one's frame becomes the visit's picture.
+   */
+  detected(visitId, sn, result) {
+    const v = this.recent.find((x) => x.id === visitId);
+    if (!v) return null;
+    v.detected += 1;
+    v.detect_ms += result.ms || 0;
+    for (const [label, hit] of Object.entries(result.labels || {})) {
+      const was = v.best[label];
+      if (!was || hit.area > was.area) v.best[label] = { ...hit, sn };
+    }
+    const top = ORDER.find((l) => v.best[l] && v.best[l].area >= BIG_ENOUGH && v.best[l].file);
+    v.picture_frame = top ? v.best[top].file : v.picture_frame;
+    if (top) v.picture_at = this.now();
+    this.emit("visit", this.view(v));
+    return v;
+  }
+
   /** The picture changed (Eufy fetched the event's picture after the event): the best one may be another now. */
   picture(sn) {
     const v = this.open;
@@ -88,7 +112,14 @@ class Visits extends EventEmitter {
     return { id: v.id, start: v.start, end: v.end, open: v.open, rang: v.rang, kinds: [...v.kinds], picture: v.picture,
              picture_at: v.picture_at || null,
              cameras: v.cameras.map((sn) => ({ sn, name: (this.info(sn) || {}).name || sn })),
-             clips: v.clips.map((c) => ({ ...c })) };
+             clips: v.clips.map((c) => ({ ...c })),
+             // what was seen: our detection, plus Eufy's own person/pet/vehicle flags. "none" (ingen): the detection ran on
+             // every clip so far and found nothing, and Eufy said no person and nobody rang - likely a false alarm
+             labels: labelsOf(v.best || {}, v.kinds),
+             detected: v.detected || 0,
+             none: (v.detected || 0) > 0 && !labelsOf(v.best || {}, v.kinds).length && !v.rang,
+             best: Object.fromEntries(Object.entries(v.best || {}).map(([l, h]) => [l, { sn: h.sn, score: Math.round(h.score * 100) / 100 }])),
+             detect_ms: v.detect_ms || 0 };
   }
 
   list() { return this.recent.map((v) => this.view(v)); }

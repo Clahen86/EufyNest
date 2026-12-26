@@ -1,5 +1,11 @@
 # Changelog – EufyNest
 
+## 0.4.0 – not released
+- Recognises person, car and animal on the fetched clips (turn on "Recognise", needs "Fetch clips"): a few small frames per clip, by a small model in the add-on - lowest priority, one thread, skipped when the CPU is busy, at most 20 s per clip
+- The visit gets its labels and the best frame per label; a frame with the person (or car, animal) becomes the visit's picture. Nothing found and no person from Eufy: "ingen" - no notification
+- Notifications only for what you pick: person, car, animal, ring or anything (default person and ring), as "Person ved Fordør → Hoveddør, ringede på"
+- "Bil" and "Dyr" sensors per camera, and "Genkendelse tid" (the detection's own time per clip)
+
 ## 0.3.0 – not released
 - Cameras on mains power can be always live: an "Always live" switch per camera - on by itself for mains cameras, off for battery and solar; you can turn it either way, and it's kept across restarts
 - Always live: the camera is live in the grid by itself while it's on screen, with no time limit - and still stops when nobody watches. A mains camera with its own RTSP is streamed straight from the camera, so the HomeBase isn't loaded

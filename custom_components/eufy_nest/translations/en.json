@@ -52,6 +52,12 @@
       },
       "charging": {
         "name": "Charging"
+      },
+      "car": {
+        "name": "Car"
+      },
+      "animal": {
+        "name": "Animal"
       }
     },
     "sensor": {
@@ -80,6 +86,9 @@
       },
       "last_visit": {
         "name": "Last visit"
+      },
+      "detect_time": {
+        "name": "Detection time"
       }
     },
     "event": {
@@ -145,10 +154,22 @@
     "step": {
       "init": {
         "title": "Notifications",
-        "description": "One notification per visit, with the picture, the cameras in order and a link to the clip - updated when more happens, not sent again. Pick no phone for no notifications.",
+        "description": "One notification per visit, with the picture, the cameras in order and a link to the clip - updated when more happens, not sent again. Pick no phone for no notifications. Car and animal need the add-on's detection.",
         "data": {
-          "notify": "Phones"
+          "notify": "Phones",
+          "notify_on": "Notify on"
         }
+      }
+    }
+  },
+  "selector": {
+    "notify_on": {
+      "options": {
+        "person": "Person",
+        "car": "Car",
+        "animal": "Animal",
+        "ring": "Ring",
+        "any": "Anything (not false alarms)"
       }
     }
   }

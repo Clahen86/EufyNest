@@ -22,6 +22,9 @@ configuration:
   keep_ready:
     name: Hold streamen klar
     description: For kameraer på fast strøm med "Altid live" slået til - streamen holdes kørende for andre (senere Frigate) og startes igen af sig selv. Aldrig et batteri- eller solkamera. Slået fra som standard - så kører intet, når ingen kigger. Ikke prøvet på kameraer med fast strøm.
+  detect:
+    name: Genkend person, bil og dyr
+    description: På hvert hentet klip (kræver "Hent klip") ser en lille model i add-on'en på nogle få billeder - med laveste prioritet, én tråd, og den springes over, når CPU'en har travlt. Slået fra som standard.
   clip_hours:
     name: Gem klip (timer)
     description: Derefter slettes de. 0 - slettes lige efter, de er åbnet. Standard 24.

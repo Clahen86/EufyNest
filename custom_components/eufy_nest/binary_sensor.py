@@ -13,7 +13,8 @@ from homeassistant.helpers.event import async_call_later
 from .const import EVENT_HOLD_S
 from .entity import EufyNestEntity
 
-KINDS = {"motion": BinarySensorDeviceClass.MOTION, "person": BinarySensorDeviceClass.OCCUPANCY, "ring": None}
+KINDS = {"motion": BinarySensorDeviceClass.MOTION, "person": BinarySensorDeviceClass.OCCUPANCY, "ring": None,
+         "car": None, "animal": None}  # car/animal: EufyNest's own detection on the clip (on when it finds one)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback) -> None:
@@ -22,7 +23,8 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
     for sn, d in client.devices.items():
         if not d.get("camera"):
             continue
-        out += [EufyNestEvent(entry, sn, "motion"), EufyNestEvent(entry, sn, "person")]
+        out += [EufyNestEvent(entry, sn, "motion"), EufyNestEvent(entry, sn, "person"),
+                EufyNestEvent(entry, sn, "car"), EufyNestEvent(entry, sn, "animal")]
         if d.get("doorbell"):
             out.append(EufyNestEvent(entry, sn, "ring"))
         if d.get("battery_powered") and "chargingStatus" in d:
@@ -47,7 +49,11 @@ class EufyNestEvent(EufyNestEntity, BinarySensorEntity):
         return {"person": self.person} if self.kind == "person" and self.person else None
 
     def on_change(self, kind: str, data: dict[str, Any]) -> None:
-        if kind != "event" or data.get("kind") != self.kind:
+        if kind == "detected" and self.kind in ("car", "animal"):
+            if self.kind not in (data.get("labels") or []):
+                return
+            data = {"state": True}  # (found on the clip: on for a while, like an event)
+        elif kind != "event" or data.get("kind") != self.kind:
             return
         self._attr_is_on = bool(data.get("state"))
         if self.kind == "person":

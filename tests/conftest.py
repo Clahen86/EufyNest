@@ -48,6 +48,7 @@ class FakeAddon:
         self.live_max = 120
         self.files: dict[tuple[str, str], bytes] = {}
         self.always_live: dict[str, bool] = {}
+        self.detect = None
         self._listeners = []
         FakeAddon.instances.append(self)
 

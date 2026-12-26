@@ -28,7 +28,11 @@ the batteries.
   in the grid by itself while on screen, no time limit, straight from the camera's own RTSP when it has it. Battery and
   solar cameras are never streamed by themselves. *Not tested on mains cameras yet.*
 
-Coming later, each one you can turn on or leave off: person/car/animal detection, faces, and who is home. Left off,
+- **Its own detection of person, car and animal** (turn on when you want it, needs clips): a few small frames of each
+  clip, by a small model inside the add-on (SSD MobileNet v1 - MIT/Apache-2.0), at the lowest priority. Notifications only
+  for what you pick - by default a person or a ring - and none for a false alarm.
+
+Coming later, each one you can turn on or leave off: faces, and who is home. Left off,
 EufyNest is just your cameras in Home Assistant.
 
 ## Install

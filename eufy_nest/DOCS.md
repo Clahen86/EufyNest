@@ -17,6 +17,10 @@ Eufy cameras, doorbells and HomeBase in Home Assistant. Not made by or affiliate
 - **At most (MB)**: clips never take more than this; the oldest go first (default 500).
 - **One visit**: events from all cameras this many seconds apart are one visit, with one notification (default 90).
 
+- **Recognise person, car and animal** (off by default, needs *Fetch clips*): on each fetched clip a few small frames (1 a
+  second, at most 8) are looked at by a small model inside the add-on. It runs at the lowest priority with one thread, is
+  skipped when the CPU is busy, and stops after 20 seconds per clip. On a test machine a frame took about 130 ms, a clip
+  about 1.3 s (the first one also loads the model, ~10 s). Its time is shown in Home Assistant as *Detection time*.
 - **Keep the stream ready** (off by default): for cameras on mains with *Always live* on - their stream is kept running
   for others (Frigate later) and started again by itself. Never a battery or solar camera's.
 
@@ -34,3 +38,12 @@ picture code is typed in there, not here.
 
 The last picture of each camera, and - only with clips turned on - the clips and each visit's picture, for the hours you
 set and never more than the size cap.
+
+
+## The detection model and its licence
+
+- Model: **SSD MobileNet v1** (COCO), from the ONNX Model Zoo - [MIT](https://github.com/onnx/models); the original model is
+  TensorFlow's, Apache-2.0. Downloaded when the add-on image is built, from a pinned commit, checked by its SHA-256.
+- Runtime: **onnxruntime-web** (MIT), in WebAssembly - it runs on the add-on's Alpine image, where onnxruntime-node's
+  ready-made binaries don't.
+- No Ultralytics/YOLOv5/v8 (AGPL) is used.

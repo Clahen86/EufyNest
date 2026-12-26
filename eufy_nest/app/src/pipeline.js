@@ -9,11 +9,12 @@ const fs = require("node:fs");
 const MAX_EVENT_MS = 60e3;  // an event whose end Eufy never tells is taken as ended after this
 
 class Pipeline {
-  constructor({ bridge, visits, queue = null, store = null, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
+  constructor({ bridge, visits, queue = null, store = null, detector = null, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
     this.bridge = bridge;
     this.visits = visits;
     this.queue = queue;  // null: clips off (basic mode)
     this.store = store;
+    this.detector = detector;  // null: no detection (off by default)
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
     this.now = now;
@@ -22,6 +23,7 @@ class Pipeline {
     bridge.on("snapshot", (sn) => { this.visits.picture(sn); this._keepPicture(); });
     visits.on("visit", (v) => { if (v.open) this._keepPicture(v); });
     if (queue) queue.on("clip", (c) => { if (c.visit) visits.clip(c.visit, { id: c.id, sn: c.sn, seconds: c.seconds, bytes: c.bytes }); });
+    if (queue && detector) queue.afterSave = (clip, file) => this._detect(clip, file);
   }
 
   _event(e) {
@@ -46,10 +48,31 @@ class Pipeline {
     if (this.queue) this.queue.add({ sn, start: run.start, end: this.now(), visit: run.visit });
   }
 
+  /** After a clip is kept: what is on it. The best frame per label is kept as a picture (and goes with the clips). */
+  async _detect(clip, file) {
+    const res = await this.detector.detect(file);
+    for (const [label, hit] of Object.entries(res.labels || {})) {
+      const out = this.store && this.store.file(`${clip.id}-${label}`, "jpg");
+      if (out && await this.detector.saveFrame(file, hit.frame, out)) hit.file = `${clip.id}-${label}`;
+    }
+    const v = clip.visit ? this.visits.detected(clip.visit, clip.sn, res) : null;
+    if (v && v.picture_frame) this._copy(this.store.file(v.picture_frame, "jpg"), this.store.file(v.id, "jpg"));
+    this.bridge.emit("detected", { sn: clip.sn, visit: clip.visit, labels: Object.keys(res.labels || {}), ms: res.ms, skipped: res.skipped || null,
+                                   at: this.now() });
+    return res;
+  }
+
+  _copy(src, dst) {
+    if (!src || !dst) return;
+    try { fs.copyFileSync(src, `${dst}.tmp`); fs.renameSync(`${dst}.tmp`, dst); } catch (_e) { /* the next one */ }
+  }
+
   /** The visit's best picture, copied next to its clips (and gone with them). */
   _keepPicture(view) {
     const v = view || (this.visits.open ? this.visits.view(this.visits.open) : null);
     if (!v || !v.picture || !this.store) return;
+    const raw = this.visits.recent.find((x) => x.id === v.id);
+    if (raw && raw.picture_frame) return;  // a detected frame is the visit's picture: Eufy's later snapshot doesn't replace it
     const src = this.bridge.snapshotFile(v.picture);
     const dst = this.store.file(v.id, "jpg");
     if (!src || !dst) return;

@@ -11,6 +11,7 @@ const { Visits } = require("./visits");
 const { ClipQueue, ClipStore } = require("./clips");
 const { ClipFetcher } = require("./fetch");
 const { Pipeline } = require("./pipeline");
+const { Detector } = require("./detect");
 
 const DATA = process.env.DATA_DIR || "/data";
 const PORT = Number(process.env.PORT || 8765);
@@ -71,10 +72,13 @@ async function main() {
     queue.on("missing", (j) => console.log(`no clip on the HomeBase for a camera ending ${j.sn.slice(-4)}`));
     queue.on("failed", (j, e) => console.log(`clip ${j.sn.slice(-4)} failed: ${e && e.message}`));
   }
-  const pipeline = new Pipeline({ bridge, visits, queue, store });
+  // detection needs the clips: it runs on them, after the event (off by default)
+  const detector = o.detect && queue ? new Detector({ model: process.env.MODEL || "/app/model/ssd_mobilenet_v1_12.onnx" }) : null;
+  if (o.detect && !queue) console.log("Detection needs \"Fetch clips\" on - it runs on the clips");
+  const pipeline = new Pipeline({ bridge, visits, queue, store, detector });
   store.prune();
   setInterval(() => store.prune(), 3600e3).unref();
-  const api = new Api({ bridge, live, watchdog, token: tok, version: VERSION, liveMax: o.live_max_seconds || 120, visits, store, queue });
+  const api = new Api({ bridge, live, watchdog, token: tok, version: VERSION, liveMax: o.live_max_seconds || 120, visits, store, queue, detector });
   await api.listen(PORT);
   console.log(`EufyNest ${VERSION} on port ${PORT}`);
   await announce(tok);
@@ -85,7 +89,7 @@ async function main() {
     watchdog.start();
   }
   const bye = async () => {
-    live.stopAll(); watchdog.stop(); pipeline.stop(); visits.stop(); if (queue) queue.stop(); bridge.close(); await api.close(); process.exit(0);
+    live.stopAll(); watchdog.stop(); pipeline.stop(); if (detector) detector.stop(); visits.stop(); if (queue) queue.stop(); bridge.close(); await api.close(); process.exit(0);
   };
   process.on("SIGTERM", bye);
   process.on("SIGINT", bye);

@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.const import PERCENTAGE, SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.const import PERCENTAGE, SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCategory, UnitOfTime
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .entity import EufyNestEntity
@@ -26,6 +26,7 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
             out.append(EufyNestRssi(entry, sn))
     out += [EufyNestHealth(entry, sn) for sn in client.stations]
     out += [EufyNestLastVisit(entry, sn) for sn in client.stations]
+    out += [EufyNestDetectTime(entry, sn) for sn in client.stations]
     add(out)
 
 
@@ -140,3 +141,36 @@ class EufyNestLastVisit(EufyNestEntity, SensorEntity):
 
         v = self._last()
         return summary(self.hass, self.client, v) if v else None
+
+
+class EufyNestDetectTime(EufyNestEntity, SensorEntity):
+    """Genkendelse tid / Detection time: how long the last clip took - with its time per frame and how often it was skipped."""
+
+    _attr_translation_key = "detect_time"
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.MILLISECONDS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry, sn: str) -> None:
+        super().__init__(entry, sn, "detect_time", station=True)
+
+    @property
+    def available(self) -> bool:
+        return self.client.online and self.client.detect is not None  # (detection off: unavailable)
+
+    @callback
+    def _changed(self, kind: str, data: dict[str, Any]) -> None:
+        if kind == "detected":
+            self.async_write_ha_state()
+            return
+        super()._changed(kind, data)
+
+    @property
+    def native_value(self) -> int | None:
+        return (self.client.detect or {}).get("last_ms")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        d = self.client.detect or {}
+        return {k: d.get(k) for k in ("avg_ms", "per_frame_ms", "clips", "frames", "skipped", "last_skip")} if d else None

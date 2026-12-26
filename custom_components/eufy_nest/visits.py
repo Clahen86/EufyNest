@@ -25,9 +25,12 @@ LINK_LIFE = timedelta(hours=24)  # a link in a notification works this long (the
 DEBOUNCE_S = 3  # changes this close together are one update of the notification
 
 TEXT = {
-    "da": {"title": "Besøg", "rang": "ringede på", "clip": "Tryk for klippet", "kinds": {"person": "person", "motion": "bevægelse", "ring": "ringede", "pet": "dyr", "vehicle": "bil"}},
-    "en": {"title": "Visit", "rang": "rang the bell", "clip": "Tap for the clip", "kinds": {"person": "person", "motion": "motion", "ring": "rang", "pet": "pet", "vehicle": "vehicle"}},
+    "da": {"title": "Besøg", "rang": "ringede på", "clip": "Tryk for klippet", "at": "ved",
+           "labels": {"person": "Person", "car": "Bil", "animal": "Dyr", "motion": "Bevægelse"}},
+    "en": {"title": "Visit", "rang": "rang the bell", "clip": "Tap for the clip", "at": "at",
+           "labels": {"person": "Person", "car": "Car", "animal": "Animal", "motion": "Motion"}},
 }
+NOTIFY_ON = ["person", "ring"]  # the default: a notification for a person or a ring - not every bush in the wind
 
 
 def visit_path(kind: str, ident: str) -> str:
@@ -87,14 +90,41 @@ def summary(hass: HomeAssistant, client, visit: dict[str, Any]) -> dict[str, Any
         "kinds": visit.get("kinds") or [], "start": visit.get("start"), "end": visit.get("end"),
         "picture": visit_path("visit", visit["id"]) if visit.get("picture") else None,
         "clips": [visit_path("clip", c["id"]) for c in clips],
+        "labels": visit.get("labels") or [], "none": bool(visit.get("none")), "detected": visit.get("detected", 0),
+        "detect_ms": visit.get("detect_ms", 0),
     }
+
+
+def worth(visit: dict[str, Any], on: list[str]) -> bool:
+    """Is this visit one the user wants to hear about? person / car / animal / ring - or "any" (all but a false alarm)."""
+    if visit.get("none"):
+        return False  # nothing on any frame, no person from Eufy, no ring: "ingen"
+    labels = set(visit.get("labels") or [])
+    if "person" in (visit.get("kinds") or []):
+        labels.add("person")  # (Eufy's own person flag, when detection is off)
+    if "any" in on:
+        return True
+    return bool((visit.get("rang") and "ring" in on) or labels & set(on))
+
+
+def text(lang: str, visit: dict[str, Any]) -> str:
+    """'Person ved Fordør → Hoveddør, ringede på'."""
+    t = TEXT.get((lang or "en")[:2], TEXT["en"])
+    labels = set(visit.get("labels") or [])
+    if "person" in (visit.get("kinds") or []):
+        labels.add("person")
+    top = next((l for l in ("person", "car", "animal") if l in labels), None)  # the one that matters most
+    what = t["labels"][top] if top else t["labels"]["motion"]
+    cams = " → ".join(c.get("name") or c.get("sn") for c in visit.get("cameras") or [])
+    return f"{what} {t['at']} {cams}" + (f", {t['rang']}" if visit.get("rang") else "")
 
 
 class Notifier:
     """One notification per visit (tag = the visit): a new camera, the ring, the clip - the same one is updated."""
 
-    def __init__(self, hass: HomeAssistant, targets: list[str]) -> None:
+    def __init__(self, hass: HomeAssistant, targets: list[str], on: list[str] | None = None) -> None:
         self.hass, self.targets = hass, [t.removeprefix("notify.") for t in targets]
+        self.on_kinds = list(on) if on else list(NOTIFY_ON)
         self._pending: dict[str, Any] = {}
         self._sent: dict[str, tuple] = {}
 
@@ -107,8 +137,10 @@ class Notifier:
         if not self.on:
             return
         vid = visit["id"]
+        if not worth(visit, self.on_kinds):
+            return  # (not yet: detection may still find a person - then it comes)
         key = (tuple(c.get("sn") for c in visit.get("cameras") or []), visit.get("rang"), len(visit.get("clips") or []),
-               visit.get("picture"), visit.get("picture_at"))
+               visit.get("picture"), visit.get("picture_at"), tuple(visit.get("labels") or []))
         if self._sent.get(vid) == key:
             return  # nothing a person would see changed (only "closed")
         if vid in self._pending:
@@ -129,11 +161,7 @@ class Notifier:
                 self._sent.pop(old, None)
         t = TEXT.get((self.hass.config.language or "en")[:2], TEXT["en"])
         info = summary(self.hass, client, visit)
-        msg = " → ".join(info["cameras"])
-        if info["rang"]:
-            msg += f" · {t['rang']}"
-        elif "person" in info["kinds"]:
-            msg += f" · {t['kinds']['person']}"
+        msg = text(self.hass.config.language, visit)
         data: dict[str, Any] = {
             "tag": f"eufy_nest_{vid}", "group": "eufy_nest", "alert_once": not first,  # (Android: an update doesn't ring again)
             "apns_headers": {"apns-collapse-id": f"eufy_nest_{vid}"},                  # (iPhone: the same one replaced)

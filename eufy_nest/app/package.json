@@ -9,6 +9,7 @@
   "scripts": { "start": "node src/main.js", "test": "node --test test/*.test.js" },
   "dependencies": {
     "eufy-security-client": "4.1.0",
+    "onnxruntime-web": "1.31.1",
     "ws": "8.18.3"
   }
 }

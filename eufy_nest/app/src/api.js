@@ -29,7 +29,8 @@ function tokenOf(req) {
 const SN = /^[A-Za-z0-9]{6,32}$/;
 
 class Api {
-  constructor({ bridge, live, watchdog, token, version = "dev", liveMax = 120, visits = null, store = null, queue = null }) {
+  constructor({ bridge, live, watchdog, token, version = "dev", liveMax = 120, visits = null, store = null, queue = null, detector = null }) {
+    this.detector = detector;
     this.bridge = bridge;
     this.visits = visits;
     this.store = store;
@@ -55,6 +56,7 @@ class Api {
     bridge.on("removed", (sn) => push("removed", { sn }));
     bridge.on("event", (e) => push("event", e));
     bridge.on("snapshot", (sn, at) => push("snapshot", { sn, at }));
+    bridge.on("detected", (d) => push("detected", { ...d, stats: this.detector ? this.detector.stats : null }));
     bridge.on("auth", (a) => push("auth", { auth: a ? { type: a.type, image: a.image } : null }));
     bridge.on("connected", (c) => push("connected", { connected: c }));
     if (watchdog) watchdog.on("status", (sn, st) => push("health", { sn, health: st }));
@@ -148,7 +150,8 @@ class Api {
     switch (msg.cmd) {
       case "state":
         return { ...this.bridge.state(), health: this.watchdog ? this.watchdog.all() : {}, version: this.version, live_max: this.liveMax,
-                 visits: this.visits ? this.visits.list() : [], features: { clips: !!this.queue, keep_ready: !!this.live.keepReady } };
+                 visits: this.visits ? this.visits.list() : [], features: { clips: !!this.queue, keep_ready: !!this.live.keepReady, detect: !!this.detector },
+                 detect: this.detector ? this.detector.stats : null };
       case "health":
         return this.watchdog ? this.watchdog.all() : {};
       case "login":

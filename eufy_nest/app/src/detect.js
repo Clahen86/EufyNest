@@ -1,0 +1,124 @@
+"use strict";
+/**
+ * EufyNest's own detection: person, car, animal - on a fetched clip, after the event. Never on live video, never wakes a
+ * camera.
+ *
+ * Per clip: at most `maxFrames` frames (1 a second), scaled down (480x270), read by ffmpeg at the lowest priority; the
+ * model runs in its own process at nice 19 with one thread. Skipped when the CPU is already busy, stopped after
+ * `limitMs`. Its own time is kept, so it can be shown in Home Assistant.
+ */
+const { fork, spawn, execFile } = require("node:child_process");
+const os = require("node:os");
+const path = require("node:path");
+const { frameHits, best, THRESHOLDS } = require("./labels");
+
+const W = 480, H = 270;
+
+/** The CPU is busy: the 1-minute load over this share of its cores. */
+function cpuBusy(share = 0.8) {
+  const cores = Math.max(1, os.cpus().length);
+  return os.loadavg()[0] / cores > share;
+}
+
+class Detector {
+  /**
+   * @param {object} opts  model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy() -> bool, infer (tests: async (rgb, w, h) -> {classes, scores, boxes, num, ms})
+   */
+  constructor({ model = "/app/model/ssd_mobilenet_v1_12.onnx", ffmpeg = "ffmpeg", threads = 1, maxFrames = 8, limitMs = 20e3,
+                thresholds = THRESHOLDS, busy = cpuBusy, infer = null, frames = null } = {}) {
+    Object.assign(this, { model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy });
+    this._infer = infer;
+    this._frames = frames;  // (tests: async (file) -> [Buffer rgb])
+    this.child = null;
+    this.ids = 0;
+    this.wait = new Map();
+    this.stats = { clips: 0, frames: 0, last_ms: null, avg_ms: null, per_frame_ms: null, skipped: 0, last_skip: null };
+  }
+
+  async _start() {
+    if (this.child) return;
+    this.child = fork(path.join(__dirname, "detect-worker.js"), [], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+    try { os.setPriority(this.child.pid, 19); } catch (_e) { /* not allowed: it's still one thread */ }
+    this.child.on("message", (m) => { const w = this.wait.get(m.id); if (w) { this.wait.delete(m.id); w(m); } });
+    this.child.on("exit", () => { this.child = null; for (const w of this.wait.values()) w({ ok: false, error: "the model stopped" }); this.wait.clear(); });
+    const r = await this._ask({ cmd: "load", model: this.model, threads: this.threads }, 120e3);
+    if (!r.ok) { this.stop(); throw new Error(r.error || "the model didn't load"); }
+  }
+
+  _ask(msg, ms) {
+    return new Promise((ok) => {
+      const id = ++this.ids;
+      const t = setTimeout(() => { this.wait.delete(id); ok({ ok: false, error: "timeout" }); }, ms);
+      this.wait.set(id, (m) => { clearTimeout(t); ok(m); });
+      this.child.send({ ...msg, id });
+    });
+  }
+
+  async _infer1(rgb) {
+    if (this._infer) return this._infer(rgb, W, H);
+    await this._start();
+    const r = await this._ask({ cmd: "run", rgb: rgb.toString("base64"), w: W, h: H }, 15e3);
+    if (!r.ok) throw new Error(r.error);
+    return r;
+  }
+
+  /** The clip's frames, small: 1 a second, at most maxFrames, decoded by ffmpeg at the lowest priority. */
+  frames(file) {
+    if (this._frames) return this._frames(file);
+    return new Promise((ok, fail) => {
+      const p = execFile(this.ffmpeg, ["-v", "error", "-i", file, "-vf", `fps=1,scale=${W}:${H}`, "-frames:v", String(this.maxFrames),
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: W * H * 3 * (this.maxFrames + 1) }, (err, out) => {
+        if (err) { fail(err); return; }
+        const n = Math.floor(out.length / (W * H * 3));
+        ok(Array.from({ length: n }, (_v, i) => out.subarray(i * W * H * 3, (i + 1) * W * H * 3)));
+      });
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    });
+  }
+
+  /** One frame of the clip as a picture (the best one for a label) - full size, from the clip itself. */
+  saveFrame(file, second, out) {
+    return new Promise((ok) => {
+      const p = spawn(this.ffmpeg, ["-v", "error", "-y", "-ss", String(second), "-i", file, "-frames:v", "1", "-q:v", "3", out], { stdio: "ignore" });
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+      p.on("exit", (code) => ok(code === 0));
+      p.on("error", () => ok(false));
+    });
+  }
+
+  /**
+   * Detect on one clip. -> {labels: {person: {score, frame, area, box}}, frames, ms, skipped?: "busy"|"error", timeout?}
+   * Nothing found on any frame: labels {} (the visit may be "ingen" - nothing).
+   */
+  async detect(file) {
+    if (this.busy()) {
+      this.stats.skipped += 1;
+      this.stats.last_skip = "busy";
+      return { labels: {}, frames: 0, ms: 0, skipped: "busy" };
+    }
+    const t0 = Date.now();
+    let frames;
+    try { frames = await this.frames(file); } catch (_e) { return { labels: {}, frames: 0, ms: Date.now() - t0, skipped: "error" }; }
+    const hits = [];
+    let timeout = false, inferMs = 0;
+    for (const rgb of frames.slice(0, this.maxFrames)) {
+      if (Date.now() - t0 > this.limitMs) { timeout = true; break; }
+      let r;
+      try { r = await this._infer1(rgb); } catch (_e) { return { labels: {}, frames: hits.length, ms: Date.now() - t0, skipped: "error" }; }
+      inferMs += r.ms || 0;
+      hits.push(frameHits(r.classes, r.scores, r.boxes, r.num, this.thresholds));
+    }
+    const ms = Date.now() - t0;
+    const s = this.stats;
+    s.clips += 1;
+    s.frames += hits.length;
+    s.last_ms = ms;
+    s.avg_ms = Math.round(s.avg_ms == null ? ms : s.avg_ms * 0.8 + ms * 0.2);
+    s.per_frame_ms = hits.length ? Math.round(inferMs / hits.length) : s.per_frame_ms;
+    return { labels: best(hits), frames: hits.length, ms, timeout };
+  }
+
+  stop() { if (this.child) { try { this.child.kill(); } catch (_e) { /* gone */ } this.child = null; } }
+}
+
+module.exports = { Detector, cpuBusy, W, H };

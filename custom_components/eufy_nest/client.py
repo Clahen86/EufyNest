@@ -34,6 +34,7 @@ class AddonClient:
         self.visits: dict[str, dict[str, Any]] = {}  # id -> visit, the add-on's last ones
         self.features: dict[str, bool] = {}
         self.always_live: dict[str, bool] = {}  # sn -> Home Assistant's "always live" switch
+        self.detect: dict[str, Any] | None = None  # the add-on's detection stats (None: detection off)
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._ids = itertools.count(1)
         self._wait: dict[int, asyncio.Future] = {}
@@ -77,6 +78,7 @@ class AddonClient:
         self.live_max = int(st.get("live_max") or 120)
         self.visits = {v["id"]: v for v in st.get("visits") or []}
         self.features = dict(st.get("features") or {})
+        self.detect = st.get("detect")
 
     async def call(self, cmd: str, **args: Any) -> dict[str, Any]:
         if not self._ws or self._ws.closed:
@@ -144,6 +146,8 @@ class AddonClient:
             if len(self.visits) > 30:
                 for old in sorted(self.visits, key=lambda k: self.visits[k].get("start") or 0)[:-30]:
                     self.visits.pop(old, None)
+        elif ev == "detected" and d.get("stats"):
+            self.detect = d["stats"]
         elif ev == "snapshot" and d.get("sn") in self.devices:
             self.devices[d["sn"]]["snapshot_at"] = d.get("at")
         self._tell(ev, d)

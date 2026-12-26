@@ -130,9 +130,15 @@ class EufyNestOptions(OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(data={**self.config_entry.options, "notify": list(user_input.get("notify") or [])})
+            return self.async_create_entry(data={**self.config_entry.options, "notify": list(user_input.get("notify") or []),
+                                                 "notify_on": list(user_input.get("notify_on") or ["person", "ring"])})
         phones = sorted(s for s in (self.hass.services.async_services().get("notify") or {}) if s.startswith("mobile_app_"))
         now = [t for t in self.config_entry.options.get("notify") or [] if t in phones]
-        schema = vol.Schema({vol.Optional("notify", default=now): SelectSelector(SelectSelectorConfig(
-            options=phones, multiple=True, mode=SelectSelectorMode.LIST))})
+        schema = vol.Schema({
+            vol.Optional("notify", default=now): SelectSelector(SelectSelectorConfig(options=phones, multiple=True, mode=SelectSelectorMode.LIST)),
+            # what is worth a notification (car and animal need the add-on's detection; "any" is all but a false alarm)
+            vol.Optional("notify_on", default=self.config_entry.options.get("notify_on") or ["person", "ring"]): SelectSelector(
+                SelectSelectorConfig(options=["person", "car", "animal", "ring", "any"], multiple=True, mode=SelectSelectorMode.LIST,
+                                     translation_key="notify_on")),
+        })
         return self.async_show_form(step_id="init", data_schema=schema)

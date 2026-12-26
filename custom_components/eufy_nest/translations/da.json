@@ -52,6 +52,12 @@
       },
       "charging": {
         "name": "Lader"
+      },
+      "car": {
+        "name": "Bil"
+      },
+      "animal": {
+        "name": "Dyr"
       }
     },
     "sensor": {
@@ -80,6 +86,9 @@
       },
       "last_visit": {
         "name": "Seneste besøg"
+      },
+      "detect_time": {
+        "name": "Genkendelse tid"
       }
     },
     "event": {
@@ -145,10 +154,22 @@
     "step": {
       "init": {
         "title": "Beskeder",
-        "description": "Én besked pr. besøg med billedet, kameraerne i rækkefølge og et link til klippet - den opdateres, når der sker mere, i stedet for at komme igen. Vælg ingen telefon for ingen beskeder.",
+        "description": "Én besked pr. besøg med billedet, kameraerne i rækkefølge og et link til klippet - den opdateres, når der sker mere, i stedet for at komme igen. Vælg ingen telefon for ingen beskeder. Bil og dyr kræver add-on'ens genkendelse.",
         "data": {
-          "notify": "Telefoner"
+          "notify": "Telefoner",
+          "notify_on": "Besked ved"
         }
+      }
+    }
+  },
+  "selector": {
+    "notify_on": {
+      "options": {
+        "person": "Person",
+        "car": "Bil",
+        "animal": "Dyr",
+        "ring": "Ringer",
+        "any": "Alt (ikke falske alarmer)"
       }
     }
   }
