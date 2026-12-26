@@ -1,0 +1,110 @@
+"""Visits: the event entity, the last-visit sensor, one notification per visit updated by its tag, files behind login."""
+
+from datetime import timedelta
+from unittest.mock import patch
+
+from homeassistant.core import ServiceCall
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed, async_mock_service
+
+from custom_components.eufy_nest.const import DOMAIN
+
+from .conftest import BELL, CAM, STATION
+from .test_entities import find
+
+
+def visit(vid="20261226120000-1", cams=(CAM,), rang=False, clips=(), open_=True):
+    return {"id": vid, "start": 1798286400000, "end": 1798286430000, "open": open_, "rang": rang, "kinds": ["motion"] + (["ring"] if rang else []),
+            "picture": cams[-1], "picture_at": None, "cameras": [{"sn": sn, "name": {CAM: "Garden", BELL: "Door"}[sn]} for sn in cams],
+            "clips": [{"id": c, "sn": CAM} for c in clips]}
+
+
+async def setup(hass, notify=None):
+    entry = MockConfigEntry(domain=DOMAIN, data={"host": "127.0.0.1", "port": 8765, "token": "k" * 48}, unique_id=DOMAIN,
+                            options={"notify": notify} if notify else {})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def test_visit_event_entity_steps(hass, addon):
+    await setup(hass)
+    eid = find(hass, "event", f"{STATION}_visit")
+    a = addon.instances[-1]
+    fired = []
+    hass.bus.async_listen("state_changed", lambda e: e.data["entity_id"] == eid
+                        and (t := e.data["new_state"].attributes.get("event_type")) and fired.append(t))
+    a.push("visit", {"visit": visit()})
+    a.push("visit", {"visit": visit(cams=(CAM, BELL), rang=True)})
+    a.push("visit", {"visit": visit(cams=(CAM, BELL), rang=True, clips=("v-0002-1",))})
+    a.push("visit", {"visit": visit(cams=(CAM, BELL), rang=True, clips=("v-0002-1",), open_=False)})
+    await hass.async_block_till_done()
+    assert fired == ["started", "rang", "clip", "ended"]
+    st = hass.states.get(eid)
+    assert st.attributes["cameras"] == ["Garden", "Door"] and st.attributes["rang"] is True
+    assert st.attributes["clips"] == ["/api/eufy_nest/clip/v-0002-1.mp4"]
+    last = hass.states.get(find(hass, "sensor", f"{STATION}_last_visit"))
+    assert last.state.startswith("2026-12-26") and last.attributes["cameras"] == ["Garden", "Door"]
+
+
+async def test_no_notifications_unless_a_phone_is_picked(hass, addon):
+    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+    await setup(hass)
+    addon.instances[-1].push("visit", {"visit": visit()})
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+    await hass.async_block_till_done()
+    assert calls == []
+
+
+async def test_one_notification_per_visit_updated_by_its_tag(hass, addon):
+    calls: list[ServiceCall] = async_mock_service(hass, "notify", "mobile_app_phone")
+    with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
+        await setup(hass, notify=["mobile_app_phone"])
+        a = addon.instances[-1]
+        a.push("visit", {"visit": visit()})
+        a.push("visit", {"visit": visit(cams=(CAM, BELL))})  # within the debounce: one message
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+        await hass.async_block_till_done()
+        assert len(calls) == 1
+        first = calls[0].data
+        assert first["message"].startswith("Garden → Door")
+        assert first["data"]["tag"] == f"eufy_nest_{visit()['id']}"
+        assert "authSig=" in first["data"]["image"] and first["data"]["image"].startswith("https://home.example/api/eufy_nest/visit/")
+        a.push("visit", {"visit": visit(cams=(CAM, BELL), rang=True, clips=("v-0002-1",))})
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+        await hass.async_block_till_done()
+        assert len(calls) == 2
+        upd = calls[1].data
+        assert upd["data"]["tag"] == first["data"]["tag"], "the same notification, updated"
+        assert upd["data"]["alert_once"] is True
+        assert "/api/eufy_nest/clip/v-0002-1.mp4" in upd["data"]["clickAction"] and "authSig=" in upd["data"]["clickAction"]
+        a.push("visit", {"visit": visit(cams=(CAM, BELL), rang=True, clips=("v-0002-1",), open_=False)})
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
+        await hass.async_block_till_done()
+        assert len(calls) == 2, "only closed: nothing new to see, no new message"
+
+
+async def test_files_only_with_login_or_signed(hass, addon, hass_client, hass_client_no_auth):
+    await setup(hass)
+    addon.instances[-1].files[("clip", "v-0002-1")] = b"mp4data"
+    anon = await hass_client_no_auth()
+    assert (await anon.get("/api/eufy_nest/clip/v-0002-1.mp4")).status == 401
+    from homeassistant.components.http.auth import async_sign_path
+
+    signed = async_sign_path(hass, "/api/eufy_nest/clip/v-0002-1.mp4", timedelta(minutes=5))
+    r = await anon.get(signed)
+    assert r.status == 200 and await r.read() == b"mp4data"
+    user = await hass_client()
+    assert (await user.get("/api/eufy_nest/clip/..%2Fsecret.mp4")).status in (400, 404)
+    assert (await user.get("/api/eufy_nest/visit/nope-1.jpg")).status == 404
+
+
+async def test_options_pick_phones(hass, addon):
+    async_mock_service(hass, "notify", "mobile_app_phone")
+    entry = await setup(hass)
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"notify": ["mobile_app_phone"]})
+    await hass.async_block_till_done()
+    assert entry.options["notify"] == ["mobile_app_phone"]
+    assert entry.runtime_data.notifier.targets == ["mobile_app_phone"]

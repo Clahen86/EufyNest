@@ -20,8 +20,12 @@ the batteries.
   stops after 60 seconds anyway.
 - **One card per camera** - last picture, battery, last event and Live.
 
-Coming later, each one you can turn on or leave off: clips after motion, person/car/animal detection, faces, and who is
-home. Left off, EufyNest is just your cameras in Home Assistant.
+- **Clips and visits** (turn on when you want them): the clip of each event fetched from the HomeBase - no camera woken -
+  and everything the cameras see close together as one visit, with **one notification per visit** that is updated
+  instead of sent again. Clips are deleted after 24 hours and never take more than 500 MB.
+
+Coming later, each one you can turn on or leave off: person/car/animal detection, faces, and who is home. Left off,
+EufyNest is just your cameras in Home Assistant.
 
 ## Install
 

@@ -41,7 +41,7 @@ class EufyNestEntity(Entity):
 
     @callback
     def _changed(self, kind: str, data: dict[str, Any]) -> None:
-        if kind in ("online", "connected", "health", "auth") or data.get("sn") == self.sn \
+        if kind in ("online", "connected", "health", "auth") or (kind == "visit" and self.is_station) or data.get("sn") == self.sn \
                 or (data.get("device") or data.get("station") or {}).get("sn") == self.sn:
             self.on_change(kind, data)
             self.async_write_ha_state()

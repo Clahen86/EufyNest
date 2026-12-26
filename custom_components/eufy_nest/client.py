@@ -31,6 +31,8 @@ class AddonClient:
         self.online = False     # our link to the add-on
         self.version: str | None = None
         self.live_max = 120  # seconds: the add-on's own limit, the card stops at the same time
+        self.visits: dict[str, dict[str, Any]] = {}  # id -> visit, the add-on's last ones
+        self.features: dict[str, bool] = {}
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._ids = itertools.count(1)
         self._wait: dict[int, asyncio.Future] = {}
@@ -72,6 +74,8 @@ class AddonClient:
         self.connected = bool(st.get("connected"))
         self.version = st.get("version")
         self.live_max = int(st.get("live_max") or 120)
+        self.visits = {v["id"]: v for v in st.get("visits") or []}
+        self.features = dict(st.get("features") or {})
 
     async def call(self, cmd: str, **args: Any) -> dict[str, Any]:
         if not self._ws or self._ws.closed:
@@ -134,6 +138,11 @@ class AddonClient:
             self.auth = d.get("auth")
         elif ev == "connected":
             self.connected = bool(d.get("connected"))
+        elif ev == "visit" and d.get("visit"):
+            self.visits[d["visit"]["id"]] = d["visit"]
+            if len(self.visits) > 30:
+                for old in sorted(self.visits, key=lambda k: self.visits[k].get("start") or 0)[:-30]:
+                    self.visits.pop(old, None)
         elif ev == "snapshot" and d.get("sn") in self.devices:
             self.devices[d["sn"]]["snapshot_at"] = d.get("at")
         self._tell(ev, d)
@@ -145,6 +154,14 @@ class AddonClient:
                 return await r.read() if r.status == 200 else None
         except (aiohttp.ClientError, TimeoutError):
             return None
+
+    async def fetch(self, kind: str, ident: str, range_header: str | None = None) -> aiohttp.ClientResponse:
+        """A kept clip ("clip") or a visit's picture ("visit") from the add-on - the caller reads and releases it."""
+        ext = "mp4" if kind == "clip" else "jpg"
+        headers = dict(self.headers)
+        if range_header:
+            headers["Range"] = range_header
+        return await self.session.get(f"{self.base}/{kind}/{ident}.{ext}", headers=headers, timeout=aiohttp.ClientTimeout(total=60))
 
     def live_url(self, sn: str) -> str:
         """For Home Assistant's stream: the add-on starts the camera when this is opened, stops it when it's left."""

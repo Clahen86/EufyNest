@@ -8,7 +8,9 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
@@ -20,6 +22,11 @@ DEFAULT_PORT = 8765
 
 class EufyNestFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return EufyNestOptions()
 
     def __init__(self) -> None:
         self.cfg: dict[str, Any] = {}
@@ -116,3 +123,16 @@ class EufyNestFlow(ConfigFlow, domain=DOMAIN):
         if err := await self._open():
             return self.async_abort(reason=err)
         return await self._next()
+
+
+class EufyNestOptions(OptionsFlow):
+    """Which phones get one notification per visit (none: no notifications - the default)."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data={**self.config_entry.options, "notify": list(user_input.get("notify") or [])})
+        phones = sorted(s for s in (self.hass.services.async_services().get("notify") or {}) if s.startswith("mobile_app_"))
+        now = [t for t in self.config_entry.options.get("notify") or [] if t in phones]
+        schema = vol.Schema({vol.Optional("notify", default=now): SelectSelector(SelectSelectorConfig(
+            options=phones, multiple=True, mode=SelectSelectorMode.LIST))})
+        return self.async_show_form(step_id="init", data_schema=schema)

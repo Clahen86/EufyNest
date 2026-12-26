@@ -16,6 +16,18 @@ configuration:
   live_max_seconds:
     name: Livevideo højst (sekunder)
     description: Livevideo stopper altid efter dette, så et batterikamera ikke tømmes. Standard 120 (2 minutter), højst 300.
+  clips:
+    name: Hent klip efter hændelser
+    description: Klippet, kameraet optog, hentes fra HomeBase'en efter hver hændelse - intet kamera vækkes. Slået fra er det kun kameraerne.
+  clip_hours:
+    name: Gem klip (timer)
+    description: Derefter slettes de. 0 - slettes lige efter, de er åbnet. Standard 24.
+  clip_max_mb:
+    name: Højst (MB)
+    description: Klip fylder aldrig mere end dette - de ældste slettes først. Standard 500.
+  visit_gap_seconds:
+    name: Ét besøg (sekunder mellem hændelser)
+    description: Hændelser fra alle kameraer så tæt på hinanden er ét besøg med én besked. Standard 90.
   station_ips:
     name: HomeBase-adresse
     description: Kun hvis HomeBase'en ikke findes af sig selv - dens serienummer og IP-adresse.

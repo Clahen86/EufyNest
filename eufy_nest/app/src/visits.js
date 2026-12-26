@@ -1,0 +1,99 @@
+"use strict";
+/**
+ * Visits: what all cameras saw close together is one visit. Someone walking round the house - garden, front door, ring - is
+ * one visit with the cameras in the order they saw it, not three messages.
+ *
+ * A visit stays open while events keep coming within `gapMs` (default 90 s) of each other; then it is closed. Each change
+ * is told ("visit", open or closed), so Home Assistant can update one notification instead of sending new ones.
+ */
+const { EventEmitter } = require("node:events");
+
+class Visits extends EventEmitter {
+  constructor({ gapMs = 90e3, keep = 30, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, info = () => ({}) } = {}) {
+    super();
+    this.gapMs = gapMs;
+    this.keep = keep;
+    this.now = now;
+    this.setTimer = setTimer;
+    this.clearTimer = clearTimer;
+    this.info = info;  // sn -> {name, doorbell, snapshot_at}: for the order of names and the best picture
+    this.open = null;
+    this.recent = [];  // the last `keep` visits, newest first
+    this.timer = null;
+    this.n = 0;
+  }
+
+  /** An event from a camera: {sn, kind, state, at}. Only starts (state true) make or extend a visit. */
+  event(e) {
+    if (!e || !e.state) return null;
+    const at = e.at || this.now();
+    let v = this.open;
+    if (!v || at - v.last > this.gapMs) {
+      if (v) this._close();
+      this.n += 1;
+      v = { id: `${new Date(at).toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${this.n}`, start: at, end: at, last: at,
+            cameras: [], kinds: [], rang: false, picture: null, clips: [], open: true };
+      this.open = v;
+      this.recent.unshift(v);
+      this.recent.length = Math.min(this.recent.length, this.keep);
+    }
+    v.last = at;
+    v.end = Math.max(v.end, at);
+    if (!v.cameras.includes(e.sn)) v.cameras.push(e.sn);
+    if (!v.kinds.includes(e.kind)) v.kinds.push(e.kind);
+    if (e.kind === "ring") v.rang = true;
+    v.picture = this._best(v);
+    if (this.timer) this.clearTimer(this.timer);
+    this.timer = this.setTimer(() => this._close(), this.gapMs);
+    this.emit("visit", this.view(v));
+    return v;
+  }
+
+  /** The best picture of the visit: a doorbell's (closest to the face), else the camera with the newest picture. */
+  _best(v) {
+    const bell = v.cameras.find((sn) => (this.info(sn) || {}).doorbell);
+    if (bell) return bell;
+    return [...v.cameras].sort((a, b) => ((this.info(b) || {}).snapshot_at || 0) - ((this.info(a) || {}).snapshot_at || 0))[0];
+  }
+
+  /** A clip fetched for one of the visit's cameras. */
+  clip(visitId, clip) {
+    const v = this.recent.find((x) => x.id === visitId);
+    if (!v) return;
+    v.clips.push(clip);
+    this.emit("visit", this.view(v));
+  }
+
+  /** The picture changed (Eufy fetched the event's picture after the event): the best one may be another now. */
+  picture(sn) {
+    const v = this.open;
+    if (v && v.cameras.includes(sn)) {
+      v.picture = this._best(v);
+      v.picture_at = this.now();
+      this.emit("visit", this.view(v));
+    }
+  }
+
+  _close() {
+    if (this.timer) { this.clearTimer(this.timer); this.timer = null; }
+    const v = this.open;
+    if (!v) return;
+    this.open = null;
+    v.open = false;
+    this.emit("visit", this.view(v));
+  }
+
+  /** The visit as told to Home Assistant: cameras with their names, in the order they saw it. */
+  view(v) {
+    return { id: v.id, start: v.start, end: v.end, open: v.open, rang: v.rang, kinds: [...v.kinds], picture: v.picture,
+             picture_at: v.picture_at || null,
+             cameras: v.cameras.map((sn) => ({ sn, name: (this.info(sn) || {}).name || sn })),
+             clips: v.clips.map((c) => ({ ...c })) };
+  }
+
+  list() { return this.recent.map((v) => this.view(v)); }
+
+  stop() { if (this.timer) this.clearTimer(this.timer); }
+}
+
+module.exports = { Visits };

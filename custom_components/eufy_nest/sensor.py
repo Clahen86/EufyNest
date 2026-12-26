@@ -25,6 +25,7 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
         if "wifiRssi" in d:
             out.append(EufyNestRssi(entry, sn))
     out += [EufyNestHealth(entry, sn) for sn in client.stations]
+    out += [EufyNestLastVisit(entry, sn) for sn in client.stations]
     add(out)
 
 
@@ -107,3 +108,35 @@ class EufyNestHealth(EufyNestEntity, SensorEntity):
         h = self.client.health.get(self.sn) or {}
         return {"problem": h.get("problem"), "since": h.get("since"), "last_answer": h.get("last_answer"),
                 "attempts": h.get("tries"), "addon_version": self.client.version}
+
+
+class EufyNestLastVisit(EufyNestEntity, SensorEntity):
+    """When the last visit began - with its cameras in order, whether it rang, and its picture and clips."""
+
+    _attr_translation_key = "last_visit"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, entry, sn: str) -> None:
+        super().__init__(entry, sn, "last_visit", station=True)
+
+    @property
+    def available(self) -> bool:
+        return self.client.online
+
+    def _last(self) -> dict[str, Any] | None:
+        vs = list(self.client.visits.values())
+        return max(vs, key=lambda v: v.get("start") or 0) if vs else None
+
+    @property
+    def native_value(self):
+        from datetime import UTC, datetime
+
+        v = self._last()
+        return datetime.fromtimestamp(v["start"] / 1000, UTC) if v and v.get("start") else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        from .visits import summary
+
+        v = self._last()
+        return summary(self.hass, self.client, v) if v else None

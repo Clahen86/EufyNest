@@ -77,6 +77,24 @@
           "login": "Venter på Eufys kode",
           "no_addon": "Add-on svarer ikke"
         }
+      },
+      "last_visit": {
+        "name": "Seneste besøg"
+      }
+    },
+    "event": {
+      "visit": {
+        "name": "Besøg",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "started": "Startet",
+              "rang": "Ringede",
+              "clip": "Klip",
+              "ended": "Slut"
+            }
+          }
+        }
       }
     }
   },
@@ -104,6 +122,17 @@
         "entity_id": {
           "name": "Kamera",
           "description": "Kameraet."
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Beskeder",
+        "description": "Én besked pr. besøg med billedet, kameraerne i rækkefølge og et link til klippet - den opdateres, når der sker mere, i stedet for at komme igen. Vælg ingen telefon for ingen beskeder.",
+        "data": {
+          "notify": "Telefoner"
         }
       }
     }

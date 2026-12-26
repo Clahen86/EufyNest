@@ -39,6 +39,10 @@ class FakeAddon:
         self.connected = True
         self.version = "test"
         self.calls: list[tuple[str, dict]] = []
+        self.visits: dict[str, dict] = {}
+        self.features = {"clips": True}
+        self.live_max = 120
+        self.files: dict[tuple[str, str], bytes] = {}
         self._listeners = []
         FakeAddon.instances.append(self)
 
@@ -55,6 +59,8 @@ class FakeAddon:
     def push(self, kind: str, data: dict) -> None:
         if kind == "health":
             self.health[data["sn"]] = data["health"]
+        if kind == "visit":
+            self.visits[data["visit"]["id"]] = data["visit"]
         for fn in self._listeners:
             fn(kind, data)
 
@@ -67,6 +73,23 @@ class FakeAddon:
 
     async def snapshot(self, sn):
         return b"\xff\xd8\xff\xd9"
+
+    async def fetch(self, kind, ident, range_header=None):
+        body = self.files.get((kind, ident))
+
+        class R:
+            status = 200 if body is not None else 404
+            headers = {"Content-Type": "video/mp4" if kind == "clip" else "image/jpeg", "Content-Length": str(len(body or b""))}
+
+            class content:
+                @staticmethod
+                async def iter_chunked(n):
+                    yield body or b""
+
+            def release(self):
+                pass
+
+        return R()
 
     def live_url(self, sn):
         return f"http://{self.host}:{self.port}/live/{sn}.ts?token={self.token}"

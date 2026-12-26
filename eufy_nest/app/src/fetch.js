@@ -1,0 +1,73 @@
+"use strict";
+/**
+ * Fetching one event's clip from the HomeBase and keeping it as an mp4: the camera's video and sound copied (no
+ * re-encoding, so it costs next to nothing), written to a .tmp first so a half clip is never served.
+ */
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+
+function toMs(v) {
+  if (v instanceof Date) return v.getTime();
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : Number(v) || 0;
+}
+
+class ClipFetcher {
+  constructor(bridge, live, { ffmpeg = "ffmpeg", spawnFn = spawn, downloadMs = 120e3 } = {}) {
+    this.bridge = bridge;
+    this.live = live;
+    this.ffmpeg = ffmpeg;
+    this.spawn = spawnFn;
+    this.downloadMs = downloadMs;
+  }
+
+  /** A live stream on the camera: the download waits (the HomeBase sends one stream per camera). */
+  busy(sn) { return !!(this.live && this.live.running().includes(sn)); }
+
+  /** The HomeBase's clip of this event: the one overlapping [from, to], the closest start first. */
+  async find(sn, from, to) {
+    const rows = await this.bridge.queryClips(sn, from, to);
+    const hits = rows.filter((r) => r.storage_path && toMs(r.end_time) >= from && toMs(r.start_time) <= to);
+    if (!hits.length) return null;
+    const mid = (from + to) / 2;
+    return hits.sort((a, b) => Math.abs(toMs(a.start_time) - mid) - Math.abs(toMs(b.start_time) - mid))[0];
+  }
+
+  async save(sn, row, file) {
+    const dl = await this.bridge.download(sn, row.storage_path, row.cipher_id);
+    const meta = dl.meta || {};
+    const vfmt = meta.videoCodec === 1 ? "hevc" : "h264";
+    const withAudio = !!dl.audio && meta.audioCodec > 0;
+    const tmp = `${file}.tmp`;
+    const args = ["-hide_banner", "-loglevel", "error", "-y", "-fflags", "+genpts", "-f", vfmt, "-r", String(meta.videoFPS || 15), "-i", "pipe:3"];
+    if (withAudio) args.push("-f", "aac", "-i", "pipe:4");
+    args.push("-map", "0:v", ...(withAudio ? ["-map", "1:a", "-bsf:a", "aac_adtstoasc"] : []), "-c", "copy",
+      "-movflags", "+faststart", "-f", "mp4", tmp);
+    const proc = this.spawn(this.ffmpeg, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+    dl.video.pipe(proc.stdio[3]).on("error", () => {});
+    if (withAudio) dl.audio.pipe(proc.stdio[4]).on("error", () => {});
+    else if (proc.stdio[4]) proc.stdio[4].end();
+    let err = "";
+    if (proc.stderr) proc.stderr.on("data", (d) => { err = (err + d).slice(-500); });
+    const exited = new Promise((ok) => proc.on("exit", (code) => ok(code)));
+    const timeout = new Promise((ok) => setTimeout(() => ok("timeout"), this.downloadMs).unref?.());
+    const end = await Promise.race([dl.finished.then(() => "done"), timeout]);
+    if (end === "timeout") {
+      await this.bridge.cancelDownload(sn);
+      try { proc.kill("SIGTERM"); } catch (_e) { /* gone */ }
+      try { fs.unlinkSync(tmp); } catch (_e) { /* none */ }
+      throw new Error("the clip didn't finish");
+    }
+    try { dl.video.unpipe(); proc.stdio[3].end(); } catch (_e) { /* closed */ }
+    try { if (withAudio) { dl.audio.unpipe(); proc.stdio[4].end(); } } catch (_e) { /* closed */ }
+    const code = await exited;
+    if (code !== 0 || !fs.existsSync(tmp)) {
+      try { fs.unlinkSync(tmp); } catch (_e) { /* none */ }
+      throw new Error(`ffmpeg: ${err.trim() || code}`);
+    }
+    fs.renameSync(tmp, file);
+    return { bytes: fs.statSync(file).size, seconds: Math.round((toMs(row.end_time) - toMs(row.start_time)) / 1000) };
+  }
+}
+
+module.exports = { ClipFetcher, toMs };

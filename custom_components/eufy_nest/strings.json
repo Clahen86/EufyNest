@@ -77,6 +77,24 @@
           "login": "Waiting for Eufy's code",
           "no_addon": "Add-on not answering"
         }
+      },
+      "last_visit": {
+        "name": "Last visit"
+      }
+    },
+    "event": {
+      "visit": {
+        "name": "Visit",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "started": "Started",
+              "rang": "Rang",
+              "clip": "Clip",
+              "ended": "Ended"
+            }
+          }
+        }
       }
     }
   },
@@ -104,6 +122,17 @@
         "entity_id": {
           "name": "Camera",
           "description": "The camera."
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Notifications",
+        "description": "One notification per visit, with the picture, the cameras in order and a link to the clip - updated when more happens, not sent again. Pick no phone for no notifications.",
+        "data": {
+          "notify": "Phones"
         }
       }
     }

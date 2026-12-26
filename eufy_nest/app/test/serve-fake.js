@@ -8,12 +8,18 @@ const { Live } = require("../src/live");
 const { Api } = require("../src/api");
 const { Watchdog } = require("../src/watchdog");
 const { FakeClient } = require("./fakeclient");
+const { Visits } = require("../src/visits");
+const { ClipStore } = require("../src/clips");
+const { Pipeline } = require("../src/pipeline");
 
 (async () => {
   const fake = new FakeClient();
   const bridge = new Bridge({ username: "u", password: "p", dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "en-")) }, async () => fake);
   const watchdog = new Watchdog(bridge, { probeMs: 3600e3 }).attach(bridge);
-  const api = new Api({ bridge, live: new Live(bridge), watchdog, token: process.argv[2], version: "e2e" });
+  const visits = new Visits({ info: (sn) => bridge.device(sn) });
+  const store = new ClipStore(fs.mkdtempSync(path.join(os.tmpdir(), "en-clips-")));
+  new Pipeline({ bridge, visits, queue: null, store });
+  const api = new Api({ bridge, live: new Live(bridge), watchdog, token: process.argv[2], version: "e2e", visits, store });
   const port = await api.listen(0, "127.0.0.1");
   await bridge.start();
   process.stdout.write(`${port}\n`);

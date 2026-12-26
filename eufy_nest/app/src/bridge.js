@@ -44,6 +44,8 @@ class Bridge extends EventEmitter {
     fs.mkdirSync(this.snapDir, { recursive: true });
     this.snapAt = new Map();    // sn -> ms of the last picture
     this._probes = new Map();   // sn -> resolve
+    this._queries = new Map();  // station sn -> resolve(rows)
+    this._downloads = new Map(); // device sn -> {start, finish}
   }
 
   /** Logger for the client: its own warnings tell when a station is stuck ("Command aged out"). */
@@ -112,6 +114,18 @@ class Bridge extends EventEmitter {
     for (const [ev, kind] of Object.entries(EVENTS)) {
       c.on(ev, (d, state, person) => this.emit("event", { sn: d.getSerial(), kind, state: !!state, person: person || undefined, at: Date.now() }));
     }
+    c.on("station database query by date", (s, code, data) => {
+      const done = this._queries.get(s.getSerial());
+      if (done) { this._queries.delete(s.getSerial()); done(Array.isArray(data) ? data : []); }
+    });
+    c.on("station download start", (s, d, meta, video, audio) => {
+      const w = this._downloads.get(d.getSerial());
+      if (w) w.start(meta, video, audio);
+    });
+    c.on("station download finish", (s, d) => {
+      const w = this._downloads.get(d.getSerial());
+      if (w) w.finish();
+    });
     c.on("station livestream start", (s, d, meta, video, audio) => this.emit("live_start", d.getSerial(), meta, video, audio));
     c.on("station livestream stop", (s, d) => this.emit("live_stop", d.getSerial()));
   }
@@ -177,6 +191,41 @@ class Bridge extends EventEmitter {
       catch (_e) { clearTimeout(t); this._probes.delete(sn); resolve(false); }
     });
   }
+
+  /**
+   * The clips the HomeBase has for one camera between two times (asked per camera: asked for several at once, only one
+   * answered). Rows: {start_time, end_time, storage_path, cipher_id, ...} - read only, nothing is woken.
+   */
+  queryClips(deviceSn, from, to, answerMs = 30e3) {
+    const d = (this.devices.get(deviceSn) || {}).obj;
+    const stationSn = d && d.getStationSerial ? d.getStationSerial() : null;
+    const s = (this.stationsMap.get(stationSn) || {}).obj;
+    if (!s) return Promise.resolve([]);
+    return new Promise((resolve) => {
+      const t = setTimeout(() => { this._queries.delete(stationSn); resolve([]); }, answerMs);
+      this._queries.set(stationSn, (rows) => { clearTimeout(t); resolve(rows.filter((r) => r.device_sn === deviceSn)); });
+      try { s.databaseQueryByDate([deviceSn], new Date(from), new Date(to)); }
+      catch (_e) { clearTimeout(t); this._queries.delete(stationSn); resolve([]); }
+    });
+  }
+
+  /** Download one recorded clip from the HomeBase: resolves {meta, video, audio, finished} once it starts. */
+  download(deviceSn, storagePath, cipherId, startMs = 30e3) {
+    return new Promise((resolve, reject) => {
+      let finish;
+      const finished = new Promise((ok) => { finish = ok; });
+      const t = setTimeout(() => { this._downloads.delete(deviceSn); this.cancelDownload(deviceSn); reject(new Error("the download didn't start")); }, startMs);
+      this._downloads.set(deviceSn, {
+        start: (meta, video, audio) => { clearTimeout(t); resolve({ meta, video, audio, finished }); },
+        finish: () => { this._downloads.delete(deviceSn); finish(); },
+      });
+      this.client.startStationDownload(deviceSn, storagePath, Number(cipherId) || 0).catch((e) => {
+        clearTimeout(t); this._downloads.delete(deviceSn); reject(e);
+      });
+    });
+  }
+
+  async cancelDownload(deviceSn) { try { await this.client.cancelStationDownload(deviceSn); } catch (_e) { /* not running */ } }
 
   async reconnectStation(sn) {
     const s = (this.stationsMap.get(sn) || {}).obj;

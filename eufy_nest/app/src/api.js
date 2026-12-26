@@ -4,6 +4,8 @@
  *   GET  /health                 {ok, version} (no token: only that it runs)
  *   GET  /snapshot/<sn>.jpg      the camera's last picture
  *   GET  /live/<sn>.ts           live video while it is read (MPEG-TS)
+ *   GET  /clip/<id>.mp4          a fetched clip (Range supported, for phones)
+ *   GET  /visit/<id>.jpg         a visit's best picture
  *   WS   /ws                     {id, cmd, ...} -> {id, ok, result|error}; events pushed as {event, ...}
  * Commands: state, login {code|captcha}, set_guard_mode {sn, mode}, live_start {sn}, live_stop {sn}, health
  */
@@ -26,8 +28,11 @@ function tokenOf(req) {
 const SN = /^[A-Za-z0-9]{6,32}$/;
 
 class Api {
-  constructor({ bridge, live, watchdog, token, version = "dev", liveMax = 120 }) {
+  constructor({ bridge, live, watchdog, token, version = "dev", liveMax = 120, visits = null, store = null, queue = null }) {
     this.bridge = bridge;
+    this.visits = visits;
+    this.store = store;
+    this.queue = queue;  // null: clips are off
     this.live = live;
     this.watchdog = watchdog;
     this.token = token;
@@ -52,6 +57,8 @@ class Api {
     bridge.on("auth", (a) => push("auth", { auth: a ? { type: a.type, image: a.image } : null }));
     bridge.on("connected", (c) => push("connected", { connected: c }));
     if (watchdog) watchdog.on("status", (sn, st) => push("health", { sn, health: st }));
+    if (visits) visits.on("visit", (v) => push("visit", { visit: v }));
+    if (queue) queue.on("clip", (c) => push("clip", { clip: c }));
   }
 
   listen(port, host = "0.0.0.0") {
@@ -84,6 +91,10 @@ class Api {
       fs.createReadStream(f).pipe(res);
       return;
     }
+    m = /^\/clip\/([A-Za-z0-9-]{4,64})\.mp4$/.exec(url.pathname);
+    if (m && this.store) { this._file(req, res, this.store.file(m[1]), "video/mp4", () => this.store.used(m[1])); return; }
+    m = /^\/visit\/([A-Za-z0-9-]{4,64})\.jpg$/.exec(url.pathname);
+    if (m && this.store) { this._file(req, res, this.store.file(m[1], "jpg"), "image/jpeg"); return; }
     m = /^\/live\/([^/]+)\.ts$/.exec(url.pathname);
     if (m && SN.test(m[1])) {
       res.writeHead(200, { "content-type": "video/mp2t", "cache-control": "no-store" });
@@ -96,6 +107,27 @@ class Api {
     }
     res.writeHead(404);
     res.end();
+  }
+
+  /** A kept file, with Range (a phone's video player asks in parts). */
+  _file(req, res, f, type, done) {
+    let st;
+    try { st = f && fs.statSync(f); } catch (_e) { st = null; }
+    if (!st) { res.writeHead(404); res.end(); return; }
+    const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
+    let start = 0, end = st.size - 1;
+    if (r) {
+      start = r[1] ? Number(r[1]) : Math.max(0, st.size - Number(r[2]));
+      end = r[1] && r[2] ? Math.min(Number(r[2]), st.size - 1) : st.size - 1;
+      if (start > end || start >= st.size) { res.writeHead(416, { "content-range": `bytes */${st.size}` }); res.end(); return; }
+      res.writeHead(206, { "content-type": type, "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${st.size}`,
+                           "accept-ranges": "bytes", "cache-control": "private, max-age=3600" });
+    } else {
+      res.writeHead(200, { "content-type": type, "content-length": st.size, "accept-ranges": "bytes", "cache-control": "private, max-age=3600" });
+    }
+    const stream = fs.createReadStream(f, { start, end });
+    stream.pipe(res);
+    if (done && end === st.size - 1) stream.on("end", done);
   }
 
   _client(ws) {
@@ -114,7 +146,8 @@ class Api {
   async _cmd(msg) {
     switch (msg.cmd) {
       case "state":
-        return { ...this.bridge.state(), health: this.watchdog ? this.watchdog.all() : {}, version: this.version, live_max: this.liveMax };
+        return { ...this.bridge.state(), health: this.watchdog ? this.watchdog.all() : {}, version: this.version, live_max: this.liveMax,
+                 visits: this.visits ? this.visits.list() : [], features: { clips: !!this.queue } };
       case "health":
         return this.watchdog ? this.watchdog.all() : {};
       case "login":

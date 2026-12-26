@@ -138,3 +138,24 @@ test("the client's warnings are on - otherwise 'aged out' is never heard", async
   assert.equal(seen.logging.level, LogLevel.Warn);
   assert.equal(seen.pollingIntervalMinutes, 60, "the cloud once an hour, not every few seconds");
 });
+
+test("a clip is served with the token and in parts (a phone's player asks with Range)", async () => {
+  const { ClipStore } = require("../src/clips");
+  const { Visits } = require("../src/visits");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ep-"));
+  const fake = new FakeClient();
+  const bridge = new Bridge({ username: "u", password: "p", dataDir: dir }, async () => fake);
+  const store = new ClipStore(path.join(dir, "clips"));
+  fs.writeFileSync(store.file("v1-0002-1"), Buffer.from("0123456789"));
+  const api = new Api({ bridge, live: new Live(bridge), token: "t".repeat(48), store, visits: new Visits() });
+  const port = await api.listen(0, "127.0.0.1");
+  const u = `http://127.0.0.1:${port}/clip/v1-0002-1.mp4`;
+  assert.equal((await fetch(u)).status, 401);
+  const all = await fetch(`${u}?token=${"t".repeat(48)}`);
+  assert.equal(await all.text(), "0123456789");
+  const part = await fetch(`${u}?token=${"t".repeat(48)}`, { headers: { range: "bytes=2-4" } });
+  assert.equal(part.status, 206);
+  assert.equal(await part.text(), "234");
+  assert.equal((await fetch(`http://127.0.0.1:${port}/clip/..%2Fapi_token.mp4?token=${"t".repeat(48)}`)).status, 404);
+  await api.close();
+});

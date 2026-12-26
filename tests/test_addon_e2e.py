@@ -44,6 +44,12 @@ async def test_state_events_and_pictures(addon_proc):
             await asyncio.sleep(0.05)
         assert any(k == "event" and d["kind"] == "motion" and d["state"] for k, d in seen)
         assert any(k == "health" for k, _ in seen), "the 'aged out' warning reached the watchdog and Home Assistant"
+        assert any(k == "visit" for k, _ in seen), "the motion made a visit"
+        vid = next(iter(c.visits))
+        assert c.visits[vid]["cameras"][0]["name"] == "Garden"
+        pic = await c.fetch("visit", vid)
+        assert pic.status == 200, "the visit kept its picture"
+        pic.release()
         pic = await c.snapshot("T8173P0000000002")
         assert pic and pic[:2] == b"\xff\xd8"
         await c.close()

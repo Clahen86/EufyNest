@@ -11,10 +11,19 @@ Eufy cameras, doorbells and HomeBase in Home Assistant. Not made by or affiliate
   camera.
 - **Live video at most**: live video always stops after this many seconds (default 60).
 - **HomeBase address**: only if the HomeBase isn't found by itself.
+- **Fetch clips after events** (off by default): after each motion, person or ring the clip the camera recorded is fetched
+  from the HomeBase - no camera is woken, no live video is started for it. One at a time, in the background.
+- **Keep clips**: hours before they're deleted (default 24; 0 = right after they're opened).
+- **At most (MB)**: clips never take more than this; the oldest go first (default 500).
+- **One visit**: events from all cameras this many seconds apart are one visit, with one notification (default 90).
+
+Notifications are picked in the integration: *Devices & services → EufyNest → Configure* - one notification per visit to the
+phones you choose, updated as more happens.
 
 After the first start, Home Assistant shows *EufyNest found* under *Devices & services*. A code from Eufy (e-mail) or a
 picture code is typed in there, not here.
 
 ## What it stores
 
-Only the last picture of each camera, in the add-on's own folder. No clips, no history.
+The last picture of each camera, and - only with clips turned on - the clips and each visit's picture, for the hours you
+set and never more than the size cap.

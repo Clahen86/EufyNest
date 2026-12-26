@@ -20,8 +20,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .client import AddonClient, AddonError
 from .const import CARD_URL, DOMAIN, SIGNAL_UPDATE
+from .visits import FileView, Notifier
 
-PLATFORMS = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.CAMERA, Platform.SENSOR]
+PLATFORMS = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.CAMERA, Platform.EVENT, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
@@ -29,6 +30,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 class Runtime:
     client: AddonClient
     unlisten: object
+    notifier: Notifier | None = None
 
 
 type EufyNestConfigEntry = ConfigEntry[Runtime]
@@ -36,6 +38,8 @@ type EufyNestConfigEntry = ConfigEntry[Runtime]
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     await _register_card(hass)
+    if hass.http is not None:
+        hass.http.register_view(FileView())  # a visit's clip and picture, behind Home Assistant's login
 
     def live(cmd: str):
         async def handle(call: ServiceCall) -> None:
@@ -76,14 +80,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     except AddonError as err:
         raise ConfigEntryNotReady(f"The EufyNest add-on isn't answering: {err}") from err
 
+    # one notification per visit - only to the phones picked in the options (none: off)
+    notifier = Notifier(hass, list(entry.options.get("notify") or []))
+
     def changed(kind: str, data: dict) -> None:
         if kind == "health":
             _health_issue(hass, entry, client)
         if kind == "auth" and client.auth:
             entry.async_start_reauth(hass)  # Eufy asks for a code again (2FA or captcha): one form, not YAML
+        if kind == "visit" and data.get("visit"):
+            notifier.visit(client, data["visit"])
         async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id), kind, data)
 
-    entry.runtime_data = Runtime(client, client.listen(changed))
+    entry.runtime_data = Runtime(client, client.listen(changed), notifier)
+    entry.async_on_unload(entry.add_update_listener(_options_changed))
     _health_issue(hass, entry, client)
     if client.auth:
         entry.async_start_reauth(hass)
@@ -123,9 +133,14 @@ def _health_issue(hass: HomeAssistant, entry: EufyNestConfigEntry, client: Addon
         ir.async_delete_issue(hass, DOMAIN, issue)
 
 
+async def _options_changed(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
+    entry.runtime_data.notifier.targets = [t.removeprefix("notify.") for t in entry.options.get("notify") or []]
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
+        entry.runtime_data.notifier.stop()
         entry.runtime_data.unlisten()
         await entry.runtime_data.client.close()
     return ok

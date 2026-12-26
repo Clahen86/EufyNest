@@ -16,6 +16,18 @@ configuration:
   live_max_seconds:
     name: Live video at most (seconds)
     description: Live video always stops after this, so a battery camera isn't emptied. Default 120 (2 minutes), at most 300.
+  clips:
+    name: Fetch clips after events
+    description: The clip the camera recorded is fetched from the HomeBase after each event - no camera is woken. Off, it's only the cameras.
+  clip_hours:
+    name: Keep clips (hours)
+    description: Then they're deleted. 0 - deleted right after they're opened. Default 24.
+  clip_max_mb:
+    name: At most (MB)
+    description: Clips never take more than this - the oldest go first. Default 500.
+  visit_gap_seconds:
+    name: One visit (seconds between events)
+    description: Events from all cameras this close together are one visit, with one notification. Default 90.
   station_ips:
     name: HomeBase address
     description: Only if the HomeBase isn't found by itself - its serial number and IP address.

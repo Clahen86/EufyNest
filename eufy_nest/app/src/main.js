@@ -7,6 +7,10 @@ const { Bridge } = require("./bridge");
 const { Watchdog } = require("./watchdog");
 const { Live } = require("./live");
 const { Api } = require("./api");
+const { Visits } = require("./visits");
+const { ClipQueue, ClipStore } = require("./clips");
+const { ClipFetcher } = require("./fetch");
+const { Pipeline } = require("./pipeline");
 
 const DATA = process.env.DATA_DIR || "/data";
 const PORT = Number(process.env.PORT || 8765);
@@ -57,7 +61,19 @@ async function main() {
   bridge.on("error", (e) => console.log(`eufy: ${(e && e.message) || e}`));
   watchdog.on("status", (sn, st) => console.log(`station ${sn.slice(-4)}: ${st.state}${st.problem ? ` (${st.problem})` : ""}`));
   const live = new Live(bridge, { maxSeconds: o.live_max_seconds || 120 });
-  const api = new Api({ bridge, live, watchdog, token: tok, version: VERSION, liveMax: o.live_max_seconds || 120 });
+  // Visits always (cheap: a few numbers per event); clips only when turned on - basic mode is just the cameras
+  const visits = new Visits({ gapMs: (o.visit_gap_seconds || 90) * 1000, info: (sn) => bridge.device(sn) });
+  const store = new ClipStore(path.join(DATA, "clips"), { hours: o.clip_hours ?? 24, maxMb: o.clip_max_mb || 500 });
+  const queue = o.clips ? new ClipQueue(new ClipFetcher(bridge, live), store) : null;
+  if (queue) {
+    queue.on("clip", (c) => console.log(`clip ${c.id}: ${Math.round(c.bytes / 1024)} kB, ${c.seconds} s`));
+    queue.on("missing", (j) => console.log(`no clip on the HomeBase for a camera ending ${j.sn.slice(-4)}`));
+    queue.on("failed", (j, e) => console.log(`clip ${j.sn.slice(-4)} failed: ${e && e.message}`));
+  }
+  const pipeline = new Pipeline({ bridge, visits, queue, store });
+  store.prune();
+  setInterval(() => store.prune(), 3600e3).unref();
+  const api = new Api({ bridge, live, watchdog, token: tok, version: VERSION, liveMax: o.live_max_seconds || 120, visits, store, queue });
   await api.listen(PORT);
   console.log(`EufyNest ${VERSION} on port ${PORT}`);
   await announce(tok);
@@ -67,7 +83,9 @@ async function main() {
     await bridge.start();
     watchdog.start();
   }
-  const bye = async () => { live.stopAll(); watchdog.stop(); bridge.close(); await api.close(); process.exit(0); };
+  const bye = async () => {
+    live.stopAll(); watchdog.stop(); pipeline.stop(); visits.stop(); if (queue) queue.stop(); bridge.close(); await api.close(); process.exit(0);
+  };
   process.on("SIGTERM", bye);
   process.on("SIGINT", bye);
 }
