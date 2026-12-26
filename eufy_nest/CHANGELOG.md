@@ -1,5 +1,8 @@
 # Changelog – EufyNest
 
+## 0.7.1 – 2026-12-26
+- The app is built (0.7.0's tests ran on an old Home Assistant). Needs Home Assistant 2026.10 or newer
+
 ## 0.7.0 – 2026-12-26
 - Built-in face recognition (YuNet + SFace, in the add-on): no CompreFace needed. Only face prints - numbers - of the people you name are kept, never a picture; an unknown face's print is never kept
 - All three combined: Eufy's own names, the built-in engine and CompreFace - agreement is sure, disagreement goes to the most confident, all weak is "maybe". Pick the engines in the options (built-in by default, both once CompreFace is set)

@@ -28,7 +28,7 @@ jobs:
         working-directory: eufy_nest/app
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.14"
       - run: pip install pytest-homeassistant-custom-component PyTurboJPEG home-assistant-frontend  # the integration depends on frontend (its card)
       - run: pytest -q
 
