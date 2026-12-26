@@ -26,12 +26,13 @@ function tokenOf(req) {
 const SN = /^[A-Za-z0-9]{6,32}$/;
 
 class Api {
-  constructor({ bridge, live, watchdog, token, version = "dev" }) {
+  constructor({ bridge, live, watchdog, token, version = "dev", liveMax = 120 }) {
     this.bridge = bridge;
     this.live = live;
     this.watchdog = watchdog;
     this.token = token;
     this.version = version;
+    this.liveMax = liveMax;  // the card stops live by itself at the same time
     this.server = http.createServer((req, res) => this._http(req, res));
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
     this.server.on("upgrade", (req, sock, head) => {
@@ -113,7 +114,7 @@ class Api {
   async _cmd(msg) {
     switch (msg.cmd) {
       case "state":
-        return { ...this.bridge.state(), health: this.watchdog ? this.watchdog.all() : {}, version: this.version };
+        return { ...this.bridge.state(), health: this.watchdog ? this.watchdog.all() : {}, version: this.version, live_max: this.liveMax };
       case "health":
         return this.watchdog ? this.watchdog.all() : {};
       case "login":

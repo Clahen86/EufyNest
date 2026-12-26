@@ -10,7 +10,7 @@ const T = {
         pet: "pet", vehicle: "vehicle", never: "No events yet", offline: "Offline", lowOff: "Offline – low battery", charging: "charging", ago: "ago",
         s: "s", m: "min", h: "h", d: "d" },
 };
-const MAX_LIVE_MS = 60000;
+const MAX_LIVE_MS = 300000;  // the most the add-on allows (its own setting decides, 2 minutes by default)
 
 /* The EufyNest cameras, by name (the registry's platform; without it, the attribute only EufyNest sets) */
 function eufyCams(hass) {
@@ -23,7 +23,7 @@ function eufyCams(hass) {
 class EufyNestCard extends HTMLElement {
   setConfig(config) {
     if (!config || !config.entity || !config.entity.startsWith("camera.")) throw new Error("entity: camera.… is needed");
-    this._config = { max_live: 60, ...config };
+    this._config = { ...config };
     this._live = false;
   }
 
@@ -140,7 +140,8 @@ class EufyNestCard extends HTMLElement {
     this._liveCard = card;
     this._root.querySelector(".media").appendChild(card);
     clearTimeout(this._max);
-    this._max = setTimeout(() => this._stopLive(), Math.min(this._config.max_live * 1000, MAX_LIVE_MS * 2));
+    const st = this._hass.states[this._config.entity], secs = this._config.max_live || (st && st.attributes.live_max) || 120;
+    this._max = setTimeout(() => this._stopLive(), Math.min(secs * 1000, MAX_LIVE_MS));
     this._render();
   }
 
@@ -218,7 +219,7 @@ class EufyNestGrid extends HTMLElement {
     this._sel = entity;
     if (entity) {
       const c = document.createElement("eufy-nest-camera");
-      c.setConfig({ entity, autostart: true, max_live: this._config.max_live || 60 });
+      c.setConfig({ entity, autostart: true, ...(this._config.max_live ? { max_live: this._config.max_live } : {}) });
       c.hass = this._hass;
       box.appendChild(c);
       this._big = c;

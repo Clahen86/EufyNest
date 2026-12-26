@@ -25,7 +25,7 @@ schema:
   country: str
   device_name: str?
   check_minutes: int(5,60)?
-  live_max_seconds: int(20,120)?
+  live_max_seconds: int(20,300)?
   station_ips:
     - serial: str
       ip: str

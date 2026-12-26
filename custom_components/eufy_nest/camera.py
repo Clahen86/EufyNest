@@ -30,7 +30,7 @@ class EufyNestCamera(EufyNestEntity, Camera):
     def extra_state_attributes(self) -> dict[str, Any]:
         d = self.data
         return {"serial": self.sn, "battery_powered": bool(d.get("battery_powered")), "battery": d.get("battery"),
-                "doorbell": bool(d.get("doorbell")), "snapshot_at": d.get("snapshot_at"),
+                "doorbell": bool(d.get("doorbell")), "snapshot_at": d.get("snapshot_at"), "live_max": getattr(self.client, "live_max", 120),
                 "last_event": self.last_event["kind"] if self.last_event else None,
                 "last_event_at": self.last_event["at"] if self.last_event else None}
 

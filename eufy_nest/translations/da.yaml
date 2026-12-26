@@ -15,7 +15,7 @@ configuration:
     description: Et lille spørgsmål, HomeBase'en skal svare på - det vækker aldrig et kamera. Standard 10.
   live_max_seconds:
     name: Livevideo højst (sekunder)
-    description: Livevideo stopper altid efter dette, så et batterikamera ikke tømmes. Standard 60.
+    description: Livevideo stopper altid efter dette, så et batterikamera ikke tømmes. Standard 120 (2 minutter), højst 300.
   station_ips:
     name: HomeBase-adresse
     description: Kun hvis HomeBase'en ikke findes af sig selv - dens serienummer og IP-adresse.

@@ -30,6 +30,7 @@ class AddonClient:
         self.connected = False  # the add-on's own link to Eufy
         self.online = False     # our link to the add-on
         self.version: str | None = None
+        self.live_max = 120  # seconds: the add-on's own limit, the card stops at the same time
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._ids = itertools.count(1)
         self._wait: dict[int, asyncio.Future] = {}
@@ -70,6 +71,7 @@ class AddonClient:
         self.auth = st.get("auth")
         self.connected = bool(st.get("connected"))
         self.version = st.get("version")
+        self.live_max = int(st.get("live_max") or 120)
 
     async def call(self, cmd: str, **args: Any) -> dict[str, Any]:
         if not self._ws or self._ws.closed:

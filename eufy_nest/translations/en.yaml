@@ -15,7 +15,7 @@ configuration:
     description: A small question the HomeBase must answer - it never wakes a camera. Default 10.
   live_max_seconds:
     name: Live video at most (seconds)
-    description: Live video always stops after this, so a battery camera isn't emptied. Default 60.
+    description: Live video always stops after this, so a battery camera isn't emptied. Default 120 (2 minutes), at most 300.
   station_ips:
     name: HomeBase address
     description: Only if the HomeBase isn't found by itself - its serial number and IP address.

@@ -48,7 +48,7 @@ async function main() {
   for (const s of o.station_ips || []) if (s && s.serial && s.ip) stationIPs[s.serial] = s.ip;
   const bridge = new Bridge({
     username: o.username, password: o.password, country: o.country, dataDir: DATA, trustedDeviceName: o.device_name,
-    stationIPs: Object.keys(stationIPs).length ? stationIPs : undefined, liveMaxSeconds: o.live_max_seconds || 60,
+    stationIPs: Object.keys(stationIPs).length ? stationIPs : undefined, liveMaxSeconds: o.live_max_seconds || 120,
   }, async (config, log) => {
     const { EufySecurity } = require("eufy-security-client");
     return EufySecurity.initialize(config, log);
@@ -56,8 +56,8 @@ async function main() {
   const watchdog = new Watchdog(bridge, { probeMs: Math.max(5, o.check_minutes || 10) * 60e3 }).attach(bridge);
   bridge.on("error", (e) => console.log(`eufy: ${(e && e.message) || e}`));
   watchdog.on("status", (sn, st) => console.log(`station ${sn.slice(-4)}: ${st.state}${st.problem ? ` (${st.problem})` : ""}`));
-  const live = new Live(bridge, { maxSeconds: o.live_max_seconds || 60 });
-  const api = new Api({ bridge, live, watchdog, token: tok, version: VERSION });
+  const live = new Live(bridge, { maxSeconds: o.live_max_seconds || 120 });
+  const api = new Api({ bridge, live, watchdog, token: tok, version: VERSION, liveMax: o.live_max_seconds || 120 });
   await api.listen(PORT);
   console.log(`EufyNest ${VERSION} on port ${PORT}`);
   await announce(tok);
