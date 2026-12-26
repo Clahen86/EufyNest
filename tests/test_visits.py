@@ -1,5 +1,6 @@
 """Visits: the event entity, the last-visit sensor, one notification per visit updated by its tag, files behind login."""
 
+import asyncio
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -36,11 +37,13 @@ async def test_visit_event_entity_steps(hass, addon):
     fired = []
     hass.bus.async_listen("state_changed", lambda e: e.data["entity_id"] == eid
                         and (t := e.data["new_state"].attributes.get("event_type")) and fired.append(t))
-    a.push("visit", {"visit": visit()})
-    a.push("visit", {"visit": visit(cams=(CAM, BELL), rang=True)})
-    a.push("visit", {"visit": visit(cams=(CAM, BELL), rang=True, clips=("v-0002-1",))})
-    a.push("visit", {"visit": visit(cams=(CAM, BELL), rang=True, clips=("v-0002-1",), open_=False)})
-    await hass.async_block_till_done()
+    # one at a time: an event entity's state is the time it fired - two in the same instant are one state change
+    for v in (visit(), visit(cams=(CAM, BELL), rang=True), visit(cams=(CAM, BELL), rang=True, clips=("v-0002-1",)),
+              visit(cams=(CAM, BELL), rang=True, clips=("v-0002-1",), open_=False)):
+        a.push("visit", {"visit": v})
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(milliseconds=5))
+        await asyncio.sleep(0.002)
     assert fired == ["started", "rang", "clip", "ended"]
     st = hass.states.get(eid)
     assert st.attributes["cameras"] == ["Garden", "Door"] and st.attributes["rang"] is True

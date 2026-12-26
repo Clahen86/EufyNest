@@ -1,5 +1,8 @@
 # Changelog – EufyNest
 
+## 0.7.2 – 2026-12-26
+- The app is built: the test setup on GitHub is fixed (a too new Bluetooth package for Home Assistant's test tools, and a test that depended on timing)
+
 ## 0.7.1 – 2026-12-26
 - The app is built (0.7.0's tests ran on an old Home Assistant). Needs Home Assistant 2026.10 or newer
 
