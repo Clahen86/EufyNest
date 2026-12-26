@@ -87,8 +87,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     _health_issue(hass, entry, client)
     if client.auth:
         entry.async_start_reauth(hass)
+    _devices(hass, entry, client)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+def _devices(hass: HomeAssistant, entry: EufyNestConfigEntry, client: AddonClient) -> None:
+    """The HomeBases first, then the cameras linked to theirs - before any entity. An entity naming a "via_device" that
+    isn't there yet is refused by Home Assistant now: 4 of 5 cameras weren't added."""
+    from homeassistant.helpers import device_registry as dr
+
+    reg = dr.async_get(hass)
+    ids: dict[str, str] = {}
+    for sn, s in client.stations.items():
+        ids[sn] = reg.async_get_or_create(config_entry_id=entry.entry_id, identifiers={(DOMAIN, sn)}, name=s.get("name") or sn,
+                                          manufacturer="Eufy", model=s.get("model"), sw_version=s.get("softwareVersion")).id
+    for sn, d in client.devices.items():
+        if sn in ids:
+            continue  # a doorbell that is its own station
+        st = d.get("stationSerialNumber")
+        reg.async_get_or_create(config_entry_id=entry.entry_id, identifiers={(DOMAIN, sn)}, name=d.get("name") or sn,
+                                manufacturer="Eufy", model=d.get("model"), sw_version=d.get("softwareVersion"),
+                                via_device_id=ids.get(st) if st and st != sn else None)
 
 
 def _health_issue(hass: HomeAssistant, entry: EufyNestConfigEntry, client: AddonClient) -> None:

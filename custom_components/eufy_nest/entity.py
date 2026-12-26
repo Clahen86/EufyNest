@@ -24,8 +24,7 @@ class EufyNestEntity(Entity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, sn)}, name=d.get("name") or sn, manufacturer="Eufy", model=d.get("model"),
             sw_version=d.get("softwareVersion"),
-            via_device=(DOMAIN, d["stationSerialNumber"]) if d.get("stationSerialNumber") and d.get("stationSerialNumber") != sn else None,
-        )
+        )  # (linked to its HomeBase in __init__._devices, before the entities)
 
     @property
     def data(self) -> dict[str, Any]:
