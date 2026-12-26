@@ -162,7 +162,11 @@ class Api {
                  known_faces: this.faces && this.faces.bank ? this.faces.bank.names() : {},
                  // per station: how its clips are found - "database", "events" (Eufy's event list) or "none" yet
                  clip_methods: Object.fromEntries(this.bridge.stations().map((sn) => [sn, this.methods ? this.methods.of(sn) : "none"])),
-                 detect: this.detector ? this.detector.stats : null };
+                 detect: this.detector ? this.detector.stats : null,
+                 // what this add-on can do now - the integration offers only what works (no teach buttons without a face engine)
+                 capabilities: { clips: !!this.queue, detect: !!this.detector,
+                                 face_builtin: !!(this.faces && this.faces.printer && this.faces.bank),
+                                 face_crops: !!(this.queue && this.detector), plates: !!this.detector, rtsp: !!this.rtsp } };
       case "health":
         return this.watchdog ? this.watchdog.all() : {};
       case "login":

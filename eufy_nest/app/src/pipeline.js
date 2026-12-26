@@ -7,7 +7,8 @@
 const fs = require("node:fs");
 const { aggregate } = require("./plates");
 
-const MAX_EVENT_MS = 60e3;  // an event whose end Eufy never tells is taken as ended after this
+const MAX_EVENT_MS = 60e3;
+const FRESH_SLACK_MS = 2e3;  // a snapshot this much before the visit's start still counts as its own (clocks, Eufy's timing)  // an event whose end Eufy never tells is taken as ended after this
 
 class Pipeline {
   constructor({ bridge, visits, queue = null, store = null, detector = null, faces = null, setTimer = setTimeout, clearTimer = clearTimeout,
@@ -87,11 +88,21 @@ class Pipeline {
     const v = view || (this.visits.open ? this.visits.view(this.visits.open) : null);
     if (!v || !v.picture || !this.store) return;
     const raw = this.visits.recent.find((x) => x.id === v.id);
-    if (raw && raw.picture_frame) return;  // a detected frame is the visit's picture: Eufy's later snapshot doesn't replace it
+    if (raw && raw.picture_frame) { v.picture_ready = true; return; }  // a detected frame is the visit's picture
+    // Only this visit's own picture: the camera's snapshot is the PREVIOUS event's until Eufy fetches the new one (a
+    // son's visit showed his father's picture from four minutes before). Older than the visit's start: not used.
+    const d = this.bridge.device ? this.bridge.device(v.picture) : null;
+    const at = (d && d.snapshot_at) || 0;
+    if (at < (v.start || 0) - FRESH_SLACK_MS) return;
     const src = this.bridge.snapshotFile(v.picture);
     const dst = this.store.file(v.id, "jpg");
     if (!src || !dst) return;
-    try { fs.copyFileSync(src, `${dst}.tmp`); fs.renameSync(`${dst}.tmp`, dst); } catch (_e) { /* the next picture */ }
+    try {
+      fs.copyFileSync(src, `${dst}.tmp`);
+      fs.renameSync(`${dst}.tmp`, dst);
+      if (raw) raw.picture_ready = true;
+      v.picture_ready = true;  // (the same view the API sends on)
+    } catch (_e) { /* the next picture */ }
   }
 
   stop() { for (const r of this.active.values()) this.clearTimer(r.timer); }

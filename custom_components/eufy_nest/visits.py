@@ -16,13 +16,15 @@ from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 ID = re.compile(r"^[A-Za-z0-9-]{4,64}$")
 LINK_LIFE = timedelta(hours=24)  # a link in a notification works this long (the clip may be gone sooner: clip_hours)
-DEBOUNCE_S = 3  # changes this close together are one update of the notification
+DEBOUNCE_S = 3  # the first notification goes this long after the visit begins - later changes never push it further out
+PICTURE_WAIT_S = 8  # without the visit's own picture yet, the first one waits for it this long at most (then goes without)
 
 TEXT = {
     "da": {"title": "Besøg", "rang": "ringede på", "clip": "Tryk for klippet", "at": "ved", "and": "og", "maybe": "måske",
@@ -90,7 +92,8 @@ def summary(hass: HomeAssistant, client, visit: dict[str, Any]) -> dict[str, Any
         "visit_id": visit["id"], "open": visit.get("open", False), "rang": visit.get("rang", False),
         "cameras": [c.get("name") or c.get("sn") for c in visit.get("cameras") or []],
         "kinds": visit.get("kinds") or [], "start": visit.get("start"), "end": visit.get("end"),
-        "picture": visit_path("visit", visit["id"]) if visit.get("picture") else None,
+        # the visit's own picture only - never the camera's older one from a previous event (the add-on says when it's there)
+        "picture": visit_path("visit", visit["id"]) if visit.get("picture") and visit.get("picture_ready", True) else None,
         "clips": [visit_path("clip", c["id"]) for c in clips],
         "labels": visit.get("labels") or [], "none": bool(visit.get("none")), "detected": visit.get("detected", 0),
         "detect_ms": visit.get("detect_ms", 0),
@@ -163,20 +166,39 @@ class Notifier:
         if self.skip_known and people and not visit.get("rang") and all(p.get("name") and not p.get("maybe") for p in people):
             return  # only people the house knows
         key = (tuple(c.get("sn") for c in visit.get("cameras") or []), visit.get("rang"), len(visit.get("clips") or []),
-               visit.get("picture"), visit.get("picture_at"), tuple(visit.get("labels") or []))
+               visit.get("picture"), bool(visit.get("picture_ready", True)), visit.get("picture_at"), tuple(visit.get("labels") or []),
+               tuple((p.get("name"), p.get("maybe")) for p in visit.get("people") or []))
         if self._sent.get(vid) == key:
             return  # nothing a person would see changed (only "closed")
-        if vid in self._pending:
-            self._pending.pop(vid)()  # a newer change: wait for it
-        self._pending[vid] = async_call_later(self.hass, DEBOUNCE_S, partial(self._due, client, visit, key))
+        pend = self._pending.get(vid)
+        if pend:
+            # a newer change while one is waiting: it goes with it - the wait is NOT started again (a person moving in
+            # front of the camera sends events all the time; resetting the wait held the first notification for 2 minutes)
+            pend.update(visit=visit, key=key)
+            return
+        # two clocks from the first change: after DEBOUNCE_S it goes if the visit's own picture is there (or none is
+        # expected, or it's an update); after PICTURE_WAIT_S it goes anyway - never later, whatever keeps coming
+        first = vid not in self._sent
+        self._pending[vid] = pend = {"visit": visit, "key": key, "first": first, "cancels": []}
+        pend["cancels"].append(async_call_later(self.hass, DEBOUNCE_S, partial(self._due, client, vid, False)))
+        if first:
+            pend["cancels"].append(async_call_later(self.hass, PICTURE_WAIT_S, partial(self._due, client, vid, True)))
 
     @callback
-    def _due(self, client, visit: dict[str, Any], key: tuple, _now) -> None:
-        self.hass.async_create_task(self._send(client, visit, key), eager_start=True)
+    def _due(self, client, vid: str, deadline: bool, _now) -> None:
+        pend = self._pending.get(vid)
+        if not pend:
+            return
+        v = pend["visit"]
+        if not deadline and pend["first"] and v.get("picture") and not v.get("picture_ready", True):
+            return  # the first notification: give Eufy until the deadline to fetch this visit's own picture
+        self._pending.pop(vid, None)
+        for cancel in pend["cancels"]:
+            cancel()
+        self.hass.async_create_task(self._send(client, v, pend["key"]), eager_start=True)
 
     async def _send(self, client, visit: dict[str, Any], key: tuple) -> None:
         vid = visit["id"]
-        self._pending.pop(vid, None)
         first = vid not in self._sent
         self._sent[vid] = key
         if len(self._sent) > 50:
@@ -235,7 +257,8 @@ class Notifier:
         await self._notify({"message": "clear_notification", "data": {"tag": f"eufy_nest_{vid}"}})
 
     def stop(self) -> None:
-        for cancel in self._pending.values():
-            cancel()
+        for pend in self._pending.values():
+            for cancel in pend["cancels"]:
+                cancel()
         self._pending.clear()
 

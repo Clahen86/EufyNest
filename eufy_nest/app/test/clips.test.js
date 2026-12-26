@@ -183,3 +183,28 @@ test("the pipeline: an event's end queues its clip with its visit; clips off que
   b2.emit("event", { sn: "A", kind: "motion", state: false, at: c.now() });
   assert.equal(v2.list().length, 1, "basic mode still has visits");
 });
+
+test("regression: a visit never takes the previous event's snapshot - only one from its own start on", () => {
+  const dir = tmp();
+  const store = new ClipStore(dir);
+  const snaps = { A: path.join(dir, "snapA.jpg") };
+  fs.writeFileSync(snaps.A, "OLD");
+  let snapAt = 1000;  // the camera's last picture: from an earlier visit
+  const bridge = new EventEmitter();
+  bridge.snapshotFile = (sn) => snaps[sn];
+  bridge.device = (sn) => ({ sn, name: "Fordør", snapshot_at: snapAt });
+  const c = clock(240000);
+  const visits = new Visits({ info: (sn) => bridge.device(sn), ...c });
+  new Pipeline({ bridge, visits, queue: null, store, ...c });
+  const told = [];
+  visits.on("visit", (v) => told.push({ ready: v.picture_ready }));
+  bridge.emit("event", { sn: "A", kind: "person", state: true, at: c.now() });
+  assert.equal(told.at(-1).ready, false, "the old picture isn't the visit's");
+  assert.ok(!fs.existsSync(store.file(visits.list()[0].id, "jpg")), "and it isn't copied as the visit's picture");
+  fs.writeFileSync(snaps.A, "NEW");
+  snapAt = c.now() + 3000;  // Eufy fetched this event's picture
+  bridge.emit("snapshot", "A", snapAt);
+  assert.equal(told.at(-1).ready, true);
+  assert.equal(fs.readFileSync(store.file(visits.list()[0].id, "jpg"), "utf8"), "NEW");
+  visits.stop();
+});

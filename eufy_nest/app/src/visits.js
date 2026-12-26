@@ -132,6 +132,7 @@ class Visits extends EventEmitter {
   view(v) {
     return { id: v.id, start: v.start, end: v.end, open: v.open, rang: v.rang, kinds: [...v.kinds], picture: v.picture,
              picture_at: v.picture_at || null,
+             picture_ready: !!v.picture_ready || !!v.picture_frame,  // the visit's own picture is kept (never an older event's)
              cameras: v.cameras.map((sn) => ({ sn, name: (this.info(sn) || {}).name || sn })),
              clips: v.clips.map((c) => ({ ...c })),
              // what was seen: our detection, plus Eufy's own person/pet/vehicle flags. "none" (ingen): the detection ran on

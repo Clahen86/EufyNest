@@ -22,7 +22,7 @@ from .client import AddonClient, AddonError
 from .const import CARD_URL, DOMAIN, SIGNAL_UPDATE
 from .frigate import FrigateFindings, frigate_yaml, host_of
 from .plates import Plates
-from .teach import Teacher, actions as teach_actions, needs_teaching
+from .teach import Teacher, actions as teach_actions, can_teach, needs_teaching
 from .visits import FileView, Notifier
 
 PLATFORMS = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.CAMERA, Platform.DEVICE_TRACKER, Platform.EVENT, Platform.SENSOR, Platform.SWITCH]
@@ -147,6 +147,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
 
     def changed(kind: str, data: dict) -> None:
         if kind == "online" and data.get("online"):
+            _faces_issue(hass, entry)
             hass.async_create_task(send_faces(entry))  # the add-on (re)started: it hears the face settings again
             hass.async_create_task(send_plates(entry))
         if kind == "health":
@@ -170,9 +171,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     def buttons(visit: dict) -> list:
         """Teach-from-the-notification buttons: faces on, CompreFace set, an unknown or maybe face, and household names."""
         o = entry.options
-        cf = bool(o.get("compreface_url") and o.get("compreface_key"))
-        # the built-in engine needs nothing more than faces on; CompreFace-only needs CompreFace
-        if not (o.get("faces") and needs_teaching(visit) and (o.get("face_engines") != "compreface" or cf)):
+        # buttons only when a face engine in the add-on can really learn (clips + detection on there) - offered without,
+        # a tap only gave "no face engine is set up" in the log
+        if not (needs_teaching(visit) and can_teach(client.capabilities, o)):
             return []
         return teach_actions(visit, teacher.household(), teacher.counts, hass.config.language)
 
@@ -191,6 +192,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     except AddonError:
         pass
     await frigate.subscribe()  # (only when MQTT - Frigate - is there; nothing changes without it)
+    _faces_issue(hass, entry)
     await send_faces(entry)
     entry.async_on_unload(entry.add_update_listener(_options_changed))
     _health_issue(hass, entry, client)
@@ -218,6 +220,19 @@ def _devices(hass: HomeAssistant, entry: EufyNestConfigEntry, client: AddonClien
         reg.async_get_or_create(config_entry_id=entry.entry_id, identifiers={(DOMAIN, sn)}, name=d.get("name") or sn,
                                 manufacturer="Eufy", model=d.get("model"), sw_version=d.get("softwareVersion"),
                                 via_device_id=ids.get(st) if st and st != sn else None)
+
+
+def _faces_issue(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
+    """Faces on here, but the add-on can't do them (its clips or detection are off): one repair saying what to turn on."""
+    client = entry.runtime_data.client
+    o = entry.options
+    issue = f"faces_need_addon_{entry.entry_id}"
+    if o.get("faces") and client.online and client.capabilities and not can_teach(client.capabilities, o):
+        missing = [n for k, n in (("clips", "Hent klip / Fetch clips"), ("detect", "Genkend / Recognise")) if not client.capabilities.get(k)]
+        ir.async_create_issue(hass, DOMAIN, issue, is_fixable=False, severity=ir.IssueSeverity.WARNING, translation_key="faces_need_addon",
+                              translation_placeholders={"options": ", ".join(missing) or "Hent klip, Genkend"})
+    else:
+        ir.async_delete_issue(hass, DOMAIN, issue)
 
 
 def _health_issue(hass: HomeAssistant, entry: EufyNestConfigEntry, client: AddonClient) -> None:
@@ -254,6 +269,7 @@ async def send_faces(entry: EufyNestConfigEntry) -> None:
 
 
 async def _options_changed(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
+    _faces_issue(hass, entry)
     await send_faces(entry)
     await send_plates(entry)
     entry.runtime_data.notifier.skip_known = bool(entry.options.get("notify_skip_known"))

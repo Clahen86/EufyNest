@@ -109,7 +109,9 @@ class EufyNestHealth(EufyNestEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         h = self.client.health.get(self.sn) or {}
         return {"problem": h.get("problem"), "since": h.get("since"), "last_answer": h.get("last_answer"),
-                "attempts": h.get("tries"), "addon_version": self.client.version}
+                "attempts": h.get("tries"), "addon_version": self.client.version,
+                # what the add-on can do now (its options): clips, detection, the built-in face engine, plates, RTSP
+                "addon_capabilities": dict(self.client.capabilities), "addon_features": dict(self.client.features)}
 
 
 class EufyNestLastVisit(EufyNestEntity, SensorEntity):

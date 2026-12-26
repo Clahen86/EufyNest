@@ -48,6 +48,19 @@ def is_night(when: datetime) -> bool:
     return h >= 20 or h < 7
 
 
+HINT = {"da": "Ansigter kan ikke læres endnu: slå 'Hent klip' og 'Genkend' til i EufyNest-appens Konfiguration.",
+        "en": "Faces can't be taught yet: turn on 'Fetch clips' and 'Recognise' in the EufyNest app's Configuration."}
+
+
+def can_teach(caps: dict[str, Any], options: dict[str, Any]) -> bool:
+    """A face engine that can really learn: the built-in one (needs clips + detection in the add-on), or CompreFace (needs
+    the person crops - clips + detection - and its address and key)."""
+    engines = options.get("face_engines") or "builtin"
+    cf = bool(options.get("compreface_url") and options.get("compreface_key")) and engines != "builtin" and caps.get("face_crops")
+    builtin = engines != "compreface" and caps.get("face_builtin")
+    return bool(options.get("faces") and (builtin or cf))
+
+
 def needs_teaching(visit: dict[str, Any]) -> bool:
     people = visit.get("people") or []
     return any(not p.get("name") or p.get("maybe") for p in people)
@@ -141,6 +154,14 @@ class Teacher:
         client = self.entry.runtime_data.client
         visit = client.visits.get(vid)
         if visit is None or name not in self.household():
+            return False
+        if not can_teach(client.capabilities, self.entry.options):
+            # nothing in the add-on can learn: say what to turn on, instead of a line in the log nobody reads
+            from homeassistant.components import persistent_notification
+
+            msg = HINT.get((self.hass.config.language or "en")[:2], HINT["en"])
+            persistent_notification.async_create(self.hass, msg, title="EufyNest", notification_id="eufy_nest_teach")
+            await self.entry.runtime_data.notifier.replace(vid, msg)
             return False
         try:
             await client.call("teach_face", visit=vid, name=name)

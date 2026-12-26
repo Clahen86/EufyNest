@@ -6,6 +6,12 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.10.1 – not released
+- The first notification of a visit comes at once (within 3-8 s): a person moving in front of the camera kept sending events, and each one pushed the notification further out - it came two minutes late
+- A visit never shows an earlier visit's picture: only a picture from its own start on is used; without one yet, the notification goes without and is updated when it comes
+- No "Det er …" buttons when the app can't learn faces (its clips or detection are off) - a tap gave only an error in the log; now it says what to turn on. And one repair when faces are on but the app can't do them
+- The app's capabilities (clips, detection, face engine, plates, RTSP) as attributes on the connection sensor
+
 ## 0.10.0 – 2026-12-26
 - Frigate (off by default): an RTSP server in the add-on (MediaMTX, port 8554, always with a login). Mains cameras kept ready are live on it; a battery or solar camera's clip is played in after each visit - Frigate sees the whole event, a few seconds late, and never a live battery camera
 - eufy_nest.frigate_config gives ready Frigate YAML for the cameras (live or replayed, retries, recording) to copy

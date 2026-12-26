@@ -38,6 +38,7 @@ class AddonClient:
         self.face_cameras: dict[str, bool] = {}  # sn -> Home Assistant's "face recognition" switch
         self.plates = None  # plates.Plates: the saved cars (set by the integration)
         self.clip_methods: dict[str, str] = {}  # station -> "database" / "events" / "none": how its clips are found
+        self.capabilities: dict[str, bool] = {}  # what the add-on can do now (clips, detect, face_builtin, face_crops …)
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._ids = itertools.count(1)
         self._wait: dict[int, asyncio.Future] = {}
@@ -83,6 +84,7 @@ class AddonClient:
         self.features = dict(st.get("features") or {})
         self.detect = st.get("detect")
         self.clip_methods = dict(st.get("clip_methods") or {})
+        self.capabilities = dict(st.get("capabilities") or {})
 
     async def call(self, cmd: str, **args: Any) -> dict[str, Any]:
         if not self._ws or self._ws.closed:

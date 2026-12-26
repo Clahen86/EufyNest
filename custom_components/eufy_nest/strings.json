@@ -137,6 +137,10 @@
     "station_down": {
       "title": "Eufy HomeBase can't be reached",
       "description": "EufyNest has tried to reconnect to {names} for half an hour without luck. Check that the HomeBase has power and network. It keeps trying by itself, and this goes away when it answers again."
+    },
+    "faces_need_addon": {
+      "title": "EufyNest faces need the add-on's detection",
+      "description": "Face recognition is on, but the EufyNest app can't do it yet. Turn on {options} in the EufyNest app's Configuration and restart the app."
     }
   },
   "services": {

@@ -137,6 +137,10 @@
     "station_down": {
       "title": "Eufy HomeBase kan ikke nås",
       "description": "EufyNest har prøvet at forbinde igen til {names} i en halv time uden held. Tjek, at HomeBase'en har strøm og netværk. Den bliver ved med at prøve selv, og beskeden forsvinder, når den svarer igen."
+    },
+    "faces_need_addon": {
+      "title": "EufyNests ansigter kræver appens genkendelse",
+      "description": "Ansigtsgenkendelse er slået til, men EufyNest-appen kan ikke endnu. Slå {options} til i EufyNest-appens Konfiguration, og genstart appen."
     }
   },
   "services": {

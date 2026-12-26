@@ -1,5 +1,5 @@
 name: EufyNest
-version: "0.10.0"
+version: "0.10.1"
 slug: eufy_nest
 description: Eufy cameras in Home Assistant - a connection that keeps itself alive, light on the batteries.
 url: https://github.com/Clahen86/EufyNest

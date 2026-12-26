@@ -51,6 +51,7 @@ class FakeAddon:
         self.detect = None
         self.face_cameras: dict[str, bool] = {}
         self.clip_methods: dict[str, str] = {}
+        self.capabilities = dict(FakeAddon.capabilities)
         self.plates = None
         self._listeners = []
         FakeAddon.instances.append(self)
@@ -74,6 +75,7 @@ class FakeAddon:
             fn(kind, data)
 
     frigate_info = {"enabled": False}
+    capabilities = {"clips": True, "detect": True, "face_builtin": True, "face_crops": True}
 
     async def call(self, cmd: str, **args):
         self.calls.append((cmd, args))
@@ -122,5 +124,6 @@ def addon():
     FakeAddon.auth = None
     FakeAddon.fail = False
     FakeAddon.frigate_info = {"enabled": False}
+    FakeAddon.capabilities = {"clips": True, "detect": True, "face_builtin": True, "face_crops": True}
     with patch("custom_components.eufy_nest.AddonClient", FakeAddon), patch("custom_components.eufy_nest.config_flow.AddonClient", FakeAddon):
         yield FakeAddon
