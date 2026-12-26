@@ -1,0 +1,138 @@
+"use strict";
+/**
+ * The add-on's own small API for the Home Assistant integration - every call needs the token.
+ *   GET  /health                 {ok, version} (no token: only that it runs)
+ *   GET  /snapshot/<sn>.jpg      the camera's last picture
+ *   GET  /live/<sn>.ts           live video while it is read (MPEG-TS)
+ *   WS   /ws                     {id, cmd, ...} -> {id, ok, result|error}; events pushed as {event, ...}
+ * Commands: state, login {code|captcha}, set_guard_mode {sn, mode}, live_start {sn}, live_stop {sn}, health
+ */
+const http = require("node:http");
+const fs = require("node:fs");
+const crypto = require("node:crypto");
+const { WebSocketServer } = require("ws");
+
+function same(a, b) {
+  const x = Buffer.from(String(a || "")), y = Buffer.from(String(b || ""));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function tokenOf(req) {
+  const h = req.headers.authorization || "";
+  if (h.startsWith("Bearer ")) return h.slice(7);
+  try { return new URL(req.url, "http://x").searchParams.get("token"); } catch (_e) { return null; }
+}
+
+const SN = /^[A-Za-z0-9]{6,32}$/;
+
+class Api {
+  constructor({ bridge, live, watchdog, token, version = "dev" }) {
+    this.bridge = bridge;
+    this.live = live;
+    this.watchdog = watchdog;
+    this.token = token;
+    this.version = version;
+    this.server = http.createServer((req, res) => this._http(req, res));
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+    this.server.on("upgrade", (req, sock, head) => {
+      if (new URL(req.url, "http://x").pathname !== "/ws" || !same(tokenOf(req), this.token)) {
+        sock.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+        sock.destroy();
+        return;
+      }
+      this.wss.handleUpgrade(req, sock, head, (ws) => this._client(ws));
+    });
+    const push = (event, data) => this.broadcast({ event, ...data });
+    bridge.on("device", (d) => d && push("device", { device: d }));
+    bridge.on("station", (s) => s && push("station", { station: s }));
+    bridge.on("removed", (sn) => push("removed", { sn }));
+    bridge.on("event", (e) => push("event", e));
+    bridge.on("snapshot", (sn, at) => push("snapshot", { sn, at }));
+    bridge.on("auth", (a) => push("auth", { auth: a ? { type: a.type, image: a.image } : null }));
+    bridge.on("connected", (c) => push("connected", { connected: c }));
+    if (watchdog) watchdog.on("status", (sn, st) => push("health", { sn, health: st }));
+  }
+
+  listen(port, host = "0.0.0.0") {
+    return new Promise((ok) => this.server.listen(port, host, () => ok(this.server.address().port)));
+  }
+
+  close() {
+    for (const c of this.wss.clients) c.terminate();
+    return new Promise((ok) => this.server.close(() => ok()));
+  }
+
+  broadcast(msg) {
+    const text = JSON.stringify(msg);
+    for (const c of this.wss.clients) if (c.readyState === 1) c.send(text);
+  }
+
+  async _http(req, res) {
+    const url = new URL(req.url, "http://x");
+    if (url.pathname === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, version: this.version }));
+      return;
+    }
+    if (!same(tokenOf(req), this.token)) { res.writeHead(401); res.end(); return; }
+    let m = /^\/snapshot\/([^/]+)\.jpg$/.exec(url.pathname);
+    if (m && SN.test(m[1])) {
+      const f = this.bridge.snapshotFile(m[1]);
+      if (!f) { res.writeHead(404); res.end(); return; }
+      res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "no-store" });
+      fs.createReadStream(f).pipe(res);
+      return;
+    }
+    m = /^\/live\/([^/]+)\.ts$/.exec(url.pathname);
+    if (m && SN.test(m[1])) {
+      res.writeHead(200, { "content-type": "video/mp2t", "cache-control": "no-store" });
+      try {
+        await this.live.open(m[1], res);
+      } catch (e) {
+        res.end();  // paused after a stop, or the camera didn't start
+      }
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  }
+
+  _client(ws) {
+    ws.on("message", async (raw) => {
+      let msg;
+      try { msg = JSON.parse(raw); } catch (_e) { return; }
+      const reply = (ok, body) => ws.readyState === 1 && ws.send(JSON.stringify({ id: msg.id, ok, ...body }));
+      try {
+        reply(true, { result: await this._cmd(msg) });
+      } catch (e) {
+        reply(false, { error: String((e && e.message) || e).slice(0, 300) });
+      }
+    });
+  }
+
+  async _cmd(msg) {
+    switch (msg.cmd) {
+      case "state":
+        return { ...this.bridge.state(), health: this.watchdog ? this.watchdog.all() : {}, version: this.version };
+      case "health":
+        return this.watchdog ? this.watchdog.all() : {};
+      case "login":
+        await this.bridge.login({ code: msg.code, captcha: msg.captcha });
+        return { auth: this.bridge.auth ? { type: this.bridge.auth.type, image: this.bridge.auth.image } : null };
+      case "set_guard_mode":
+        if (!SN.test(String(msg.sn || ""))) throw new Error("bad station");
+        await this.bridge.setGuardMode(msg.sn, msg.mode);
+        return {};
+      case "live_start":
+        if (SN.test(String(msg.sn || ""))) this.live.allow(msg.sn);
+        return {};
+      case "live_stop":
+        if (SN.test(String(msg.sn || ""))) this.live.stop(msg.sn, "asked");
+        return {};
+      default:
+        throw new Error(`unknown command ${msg.cmd}`);
+    }
+  }
+}
+
+module.exports = { Api, same };

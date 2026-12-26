@@ -1,0 +1,50 @@
+"use strict";
+// A stand-in for eufy-security-client: made-up serials, no network.
+const { EventEmitter } = require("node:events");
+
+class FakeStation {
+  constructor(c, sn) { this.c = c; this.sn = sn; this.connected = true; this.props = { name: "HomeBase", model: "T8030", serialNumber: sn, guardMode: 1, currentMode: 1 }; }
+  getSerial() { return this.sn; }
+  getProperties() { return this.props; }
+  isConnected() { return this.connected; }
+  close() { this.connected = false; this.c.closes += 1; }
+  databaseQueryLatestInfo() { this.c.probes += 1; if (this.c.answers) setImmediate(() => this.c.emit("station database query latest", this, 0, [])); }
+}
+
+class FakeDevice {
+  constructor(sn, model, { doorbell = false } = {}) {
+    this.sn = sn; this.doorbell = doorbell;
+    this.props = { name: doorbell ? "Doorbell" : "Garden", model, serialNumber: sn, stationSerialNumber: "T8030P0000000001",
+      battery: 80, chargingStatus: 1, powerSource: 1, wifiSignalLevel: 3, wifiRssi: -60, state: 1, motionDetected: false,
+      picture: { data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), type: { ext: "jpg", mime: "image/jpeg" } }, motionZone: "lots" };
+  }
+  getSerial() { return this.sn; }
+  getProperties() { return this.props; }
+  getPropertyValue(n) { return this.props[n]; }
+  isCamera() { return true; }
+  isDoorbell() { return this.doorbell; }
+  hasBattery() { return true; }
+}
+
+class FakeClient extends EventEmitter {
+  constructor() { super(); this.answers = true; this.probes = 0; this.closes = 0; this.reconnects = 0; this.lives = []; this.stops = []; this.guard = []; this.logins = []; }
+  async connect(opts) {
+    this.logins.push(opts || null);
+    this.station = new FakeStation(this, "T8030P0000000001");
+    this.emit("station added", this.station);
+    this.cam = new FakeDevice("T8173P0000000002", "T8173");
+    this.bell = new FakeDevice("T8224P0000000003", "T8224", { doorbell: true });
+    this.emit("device added", this.cam);
+    this.emit("device added", this.bell);
+    this.emit("connect");
+  }
+  setInternalLogger(l) { this.log = l; }
+  setCameraMaxLivestreamDuration(s) { this.maxLive = s; }
+  async connectToStation() { this.reconnects += 1; this.station.connected = true; }
+  async startStationLivestream(sn) { this.lives.push(sn); }
+  async stopStationLivestream(sn) { this.stops.push(sn); }
+  async setStationProperty(sn, name, v) { this.guard.push([sn, name, v]); }
+  close() { this.closed = true; }
+}
+
+module.exports = { FakeClient, FakeDevice, FakeStation };

@@ -1,0 +1,31 @@
+name: EufyNest
+version: "0.1.0"
+slug: eufy_nest
+description: Eufy cameras in Home Assistant - a connection that keeps itself alive, light on the batteries.
+url: https://github.com/Clahen86/EufyNest
+image: "ghcr.io/clahen86/{arch}-eufy-nest-addon"
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: services
+boot: auto
+host_network: true  # the HomeBase is reached directly on your network (P2P), like Eufy's own app
+discovery:
+  - eufy_nest
+hassio_api: true
+options:
+  username: ""
+  password: ""
+  country: DK
+  station_ips: []
+schema:
+  username: str
+  password: password
+  country: str
+  device_name: str?
+  check_minutes: int(5,60)?
+  live_max_seconds: int(20,120)?
+  station_ips:
+    - serial: str
+      ip: str

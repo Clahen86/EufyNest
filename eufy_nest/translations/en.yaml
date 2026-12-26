@@ -1,0 +1,21 @@
+configuration:
+  username:
+    name: Eufy e-mail
+    description: Best a separate Eufy account that the HomeBase is shared with - your own login would log out the Eufy app on your phone.
+  password:
+    name: Eufy password
+  country:
+    name: Country
+    description: The country of the Eufy account, as two letters (DK, DE, GB ...).
+  device_name:
+    name: Device name
+    description: What this shows as in the Eufy account's trusted devices.
+  check_minutes:
+    name: Check the connection every (minutes)
+    description: A small question the HomeBase must answer - it never wakes a camera. Default 10.
+  live_max_seconds:
+    name: Live video at most (seconds)
+    description: Live video always stops after this, so a battery camera isn't emptied. Default 60.
+  station_ips:
+    name: HomeBase address
+    description: Only if the HomeBase isn't found by itself - its serial number and IP address.

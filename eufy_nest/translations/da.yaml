@@ -1,0 +1,21 @@
+configuration:
+  username:
+    name: Eufy-e-mail
+    description: Helst en separat Eufy-konto, som HomeBase'en er delt med - dit eget login ville logge Eufy-appen på din telefon ud.
+  password:
+    name: Eufy-adgangskode
+  country:
+    name: Land
+    description: Eufy-kontoens land med to bogstaver (DK, DE, GB ...).
+  device_name:
+    name: Enhedsnavn
+    description: Det navn, den står med under Eufy-kontoens betroede enheder.
+  check_minutes:
+    name: Tjek forbindelsen hvert (minutter)
+    description: Et lille spørgsmål, HomeBase'en skal svare på - det vækker aldrig et kamera. Standard 10.
+  live_max_seconds:
+    name: Livevideo højst (sekunder)
+    description: Livevideo stopper altid efter dette, så et batterikamera ikke tømmes. Standard 60.
+  station_ips:
+    name: HomeBase-adresse
+    description: Kun hvis HomeBase'en ikke findes af sig selv - dens serienummer og IP-adresse.

@@ -1,0 +1,3 @@
+build_from:
+  amd64: docker.io/library/node:24-alpine
+  aarch64: docker.io/library/node:24-alpine

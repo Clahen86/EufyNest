@@ -1,0 +1,14 @@
+{
+  "domain": "eufy_nest",
+  "name": "EufyNest",
+  "after_dependencies": ["hassio", "stream"],
+  "codeowners": ["@Clahen86"],
+  "config_flow": true,
+  "dependencies": ["http", "frontend"],
+  "documentation": "https://github.com/Clahen86/EufyNest",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/Clahen86/EufyNest/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

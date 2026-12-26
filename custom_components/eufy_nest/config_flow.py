@@ -1,0 +1,118 @@
+"""Set up: found by itself when the add-on runs (Supervisor discovery), or typed in. Eufy's 2FA code or captcha is
+asked here in a form - never in YAML - and again later (reauth) when Eufy asks once more."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+
+from .client import AddonClient, AddonError
+from .const import DOMAIN
+
+DEFAULT_PORT = 8765
+
+
+class EufyNestFlow(ConfigFlow, domain=DOMAIN):
+    VERSION = 1
+
+    def __init__(self) -> None:
+        self.cfg: dict[str, Any] = {}
+        self.client: AddonClient | None = None
+
+    async def _open(self) -> str | None:
+        """Connect to the add-on with self.cfg. Returns an error key, or None."""
+        if self.client is not None:
+            await self.client.close()
+        self.client = AddonClient(async_get_clientsession(self.hass), self.cfg["host"], self.cfg["port"], self.cfg["token"])
+        try:
+            await self.client.connect()
+        except AddonError:
+            self.client = None
+            return "cannot_connect"
+        return None
+
+    async def _done(self) -> ConfigFlowResult:
+        """Logged in (or Eufy asked nothing): the entry - or, in a reauth, the entry reloaded."""
+        if self.client is not None:
+            await self.client.close()
+            self.client = None
+        if self.source == "reauth":
+            return self.async_update_reload_and_abort(self._get_reauth_entry(), data_updates=self.cfg)
+        return self.async_create_entry(title="EufyNest", data=self.cfg)
+
+    async def _next(self) -> ConfigFlowResult:
+        auth = self.client.auth if self.client else None
+        if auth and auth.get("type") == "tfa":
+            return await self.async_step_tfa()
+        if auth and auth.get("type") == "captcha":
+            return await self.async_step_captcha()
+        return await self._done()
+
+    async def async_step_hassio(self, discovery_info: HassioServiceInfo) -> ConfigFlowResult:
+        await self.async_set_unique_id(DOMAIN)
+        c = discovery_info.config
+        self.cfg = {"host": c["host"], "port": int(c["port"]), "token": c["token"]}
+        self._abort_if_unique_id_configured(updates=self.cfg)  # a new token or port reaches the existing entry
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if not (err := await self._open()):
+                return await self._next()
+            errors["base"] = err
+        return self.async_show_form(step_id="confirm", errors=errors)
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            self.cfg = {"host": user_input["host"].strip(), "port": int(user_input["port"]), "token": user_input["token"].strip()}
+            if not (err := await self._open()):
+                return await self._next()
+            errors["base"] = err
+        schema = vol.Schema({vol.Required("host", default=self.cfg.get("host", "127.0.0.1")): str,
+                             vol.Required("port", default=self.cfg.get("port", DEFAULT_PORT)): int,
+                             vol.Required("token", default=self.cfg.get("token", "")): str})
+        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    async def _answer(self, **answer: str) -> str | None:
+        try:
+            res = await self.client.call("login", **answer)
+        except AddonError:
+            return "login_failed"
+        self.client.auth = res.get("auth")
+        await asyncio.sleep(0)  # (the add-on pushes "connected" by itself)
+        return None
+
+    async def async_step_tfa(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if not (err := await self._answer(code=user_input["code"])):
+                return await self._next()
+            errors["base"] = err
+        return self.async_show_form(step_id="tfa", data_schema=vol.Schema({vol.Required("code"): str}), errors=errors)
+
+    async def async_step_captcha(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if not (err := await self._answer(captcha=user_input["captcha"])):
+                return await self._next()
+            errors["base"] = err
+        image = (self.client.auth or {}).get("image") or ""
+        return self.async_show_form(step_id="captcha", data_schema=vol.Schema({vol.Required("captcha"): str}), errors=errors,
+                                    description_placeholders={"image": f"![captcha]({image})" if image.startswith("data:image") else ""})
+
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
+        """Eufy asks for a code again: the same add-on, only the code."""
+        self.cfg = {"host": entry_data["host"], "port": entry_data["port"], "token": entry_data["token"]}
+        if err := await self._open():
+            return self.async_abort(reason=err)
+        return await self._next()

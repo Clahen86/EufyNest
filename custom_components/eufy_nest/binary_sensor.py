@@ -1,0 +1,81 @@
+"""Motion, person and ring as they happen (pushed from the HomeBase) - and whether the sun is charging."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_call_later
+
+from .const import EVENT_HOLD_S
+from .entity import EufyNestEntity
+
+KINDS = {"motion": BinarySensorDeviceClass.MOTION, "person": BinarySensorDeviceClass.OCCUPANCY, "ring": None}
+
+
+async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback) -> None:
+    client = entry.runtime_data.client
+    out: list[BinarySensorEntity] = []
+    for sn, d in client.devices.items():
+        if not d.get("camera"):
+            continue
+        out += [EufyNestEvent(entry, sn, "motion"), EufyNestEvent(entry, sn, "person")]
+        if d.get("doorbell"):
+            out.append(EufyNestEvent(entry, sn, "ring"))
+        if d.get("battery_powered") and "chargingStatus" in d:
+            out.append(EufyNestCharging(entry, sn))
+    add(out)
+
+
+class EufyNestEvent(EufyNestEntity, BinarySensorEntity):
+    """On when Eufy says so; off when it says it's over - or after EVENT_HOLD_S, if that message is lost."""
+
+    def __init__(self, entry, sn: str, kind: str) -> None:
+        super().__init__(entry, sn, kind)
+        self.kind = kind
+        self._attr_translation_key = kind
+        self._attr_device_class = KINDS[kind]
+        self._attr_is_on = False
+        self._off = None
+        self.person: str | None = None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        return {"person": self.person} if self.kind == "person" and self.person else None
+
+    def on_change(self, kind: str, data: dict[str, Any]) -> None:
+        if kind != "event" or data.get("kind") != self.kind:
+            return
+        self._attr_is_on = bool(data.get("state"))
+        if self.kind == "person":
+            self.person = data.get("person") or None
+        if self._off:
+            self._off()
+            self._off = None
+        if self._attr_is_on:
+            self._off = async_call_later(self.hass, timedelta(seconds=EVENT_HOLD_S), self._timeout)
+
+    @callback
+    def _timeout(self, _now) -> None:
+        self._off = None
+        self._attr_is_on = False
+        self.async_write_ha_state()
+
+
+class EufyNestCharging(EufyNestEntity, BinarySensorEntity):
+    _attr_translation_key = "charging"
+    _attr_device_class = BinarySensorDeviceClass.BATTERY_CHARGING
+
+    def __init__(self, entry, sn: str) -> None:
+        super().__init__(entry, sn, "charging")
+
+    @property
+    def is_on(self) -> bool:
+        return self.data.get("chargingStatus") == 1
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"solar_panel": self.data.get("powerSource") == 1}

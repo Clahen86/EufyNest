@@ -1,0 +1,89 @@
+"""EufyNest tests: a stand-in for the add-on (made-up serials, no network)."""
+
+from __future__ import annotations
+
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+
+STATION = "T8030P0000000001"
+CAM = "T8173P0000000002"
+BELL = "T8224P0000000003"
+
+
+def devices() -> dict[str, dict[str, Any]]:
+    return {
+        CAM: {"sn": CAM, "name": "Garden", "model": "T8173", "stationSerialNumber": STATION, "battery": 80, "chargingStatus": 1,
+              "powerSource": 1, "wifiSignalLevel": 3, "wifiRssi": -60, "state": 1, "camera": True, "doorbell": False,
+              "battery_powered": True, "snapshot_at": 1},
+        BELL: {"sn": BELL, "name": "Door", "model": "T8224", "stationSerialNumber": STATION, "battery": 0, "chargingStatus": 0,
+               "wifiSignalLevel": 2, "wifiRssi": -65, "state": 3, "camera": True, "doorbell": True, "battery_powered": True},
+    }
+
+
+class FakeAddon:
+    """Behaves like client.AddonClient."""
+
+    instances: list[FakeAddon] = []
+    auth: dict[str, Any] | None = None
+    fail = False
+
+    def __init__(self, session, host, port, token) -> None:
+        self.host, self.port, self.token = host, port, token
+        self.devices = devices()
+        self.stations = {STATION: {"sn": STATION, "name": "HomeBase", "model": "T8030", "guardMode": 1, "connected": True}}
+        self.health = {STATION: {"state": "ok"}}
+        self.auth = FakeAddon.auth
+        self.online = True
+        self.connected = True
+        self.version = "test"
+        self.calls: list[tuple[str, dict]] = []
+        self._listeners = []
+        FakeAddon.instances.append(self)
+
+    async def connect(self) -> None:
+        from custom_components.eufy_nest.client import AddonError
+
+        if FakeAddon.fail:
+            raise AddonError("no")
+
+    def listen(self, fn):
+        self._listeners.append(fn)
+        return lambda: None
+
+    def push(self, kind: str, data: dict) -> None:
+        if kind == "health":
+            self.health[data["sn"]] = data["health"]
+        for fn in self._listeners:
+            fn(kind, data)
+
+    async def call(self, cmd: str, **args):
+        self.calls.append((cmd, args))
+        if cmd == "login":
+            self.auth = None
+            return {"auth": None}
+        return {}
+
+    async def snapshot(self, sn):
+        return b"\xff\xd8\xff\xd9"
+
+    def live_url(self, sn):
+        return f"http://{self.host}:{self.port}/live/{sn}.ts?token={self.token}"
+
+    async def close(self):
+        pass
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations):
+    yield
+
+
+@pytest.fixture
+def addon():
+    FakeAddon.instances.clear()
+    FakeAddon.auth = None
+    FakeAddon.fail = False
+    with patch("custom_components.eufy_nest.AddonClient", FakeAddon), patch("custom_components.eufy_nest.config_flow.AddonClient", FakeAddon):
+        yield FakeAddon

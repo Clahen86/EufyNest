@@ -1,0 +1,111 @@
+{
+  "config": {
+    "step": {
+      "confirm": {
+        "title": "EufyNest",
+        "description": "EufyNest-add-on'en er fundet. Skal dine Eufy-kameraer tilføjes til Home Assistant?"
+      },
+      "user": {
+        "title": "EufyNest",
+        "description": "EufyNest-add-on'ens adresse og nøgle. Nøglen ligger i add-on'ens mappe (api_token); med add-on'en i Home Assistant findes den af sig selv.",
+        "data": {
+          "host": "Adresse",
+          "port": "Port",
+          "token": "Nøgle"
+        }
+      },
+      "tfa": {
+        "title": "Eufys kode",
+        "description": "Eufy har sendt en kode til kontoens e-mail. Skriv den her.",
+        "data": {
+          "code": "Kode"
+        }
+      },
+      "captcha": {
+        "title": "Eufys billedkode",
+        "description": "Eufy vil have bogstaverne på billedet.\n\n{image}",
+        "data": {
+          "captcha": "Bogstaver"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Add-on'en svarer ikke - er den startet?",
+      "login_failed": "Eufy tog ikke imod den - prøv igen."
+    },
+    "abort": {
+      "already_configured": "EufyNest er allerede sat op.",
+      "reauth_successful": "Logget ind hos Eufy igen.",
+      "cannot_connect": "Add-on'en svarer ikke - er den startet?"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "motion": {
+        "name": "Bevægelse"
+      },
+      "person": {
+        "name": "Person"
+      },
+      "ring": {
+        "name": "Ringer"
+      },
+      "charging": {
+        "name": "Lader"
+      }
+    },
+    "sensor": {
+      "signal": {
+        "name": "Wi-Fi-signal",
+        "state": {
+          "none": "Intet",
+          "weak": "Svagt",
+          "normal": "Normalt",
+          "strong": "Stærkt",
+          "full": "Fuldt"
+        }
+      },
+      "rssi": {
+        "name": "Wi-Fi RSSI"
+      },
+      "connection": {
+        "name": "Forbindelse",
+        "state": {
+          "ok": "OK",
+          "recovering": "Forbinder igen",
+          "down": "Nede",
+          "login": "Venter på Eufys kode",
+          "no_addon": "Add-on svarer ikke"
+        }
+      }
+    }
+  },
+  "issues": {
+    "station_down": {
+      "title": "Eufy HomeBase kan ikke nås",
+      "description": "EufyNest har prøvet at forbinde igen til {names} i en halv time uden held. Tjek, at HomeBase'en har strøm og netværk. Den bliver ved med at prøve selv, og beskeden forsvinder, når den svarer igen."
+    }
+  },
+  "services": {
+    "stop_live": {
+      "name": "Stop livevideo",
+      "description": "Stopper et kameras livevideo (kortet gør det, når det er ude af syne).",
+      "fields": {
+        "entity_id": {
+          "name": "Kamera",
+          "description": "Kameraet."
+        }
+      }
+    },
+    "start_live": {
+      "name": "Start livevideo",
+      "description": "Lader et kameras livevideo starte (kortets Live-knap) - også lige efter, den blev stoppet.",
+      "fields": {
+        "entity_id": {
+          "name": "Kamera",
+          "description": "Kameraet."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "eufy-nest",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Eufy cameras in Home Assistant - kept alive, light on the batteries",
+  "main": "src/main.js",
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "scripts": { "start": "node src/main.js", "test": "node --test test/*.test.js" },
+  "dependencies": {
+    "eufy-security-client": "4.1.0",
+    "ws": "8.18.3"
+  }
+}

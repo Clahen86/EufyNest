@@ -1,0 +1,159 @@
+"""The link to the EufyNest add-on: one WebSocket that pushes changes, plain HTTP for pictures. Reconnects by itself."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import Callable
+import itertools
+import logging
+from typing import Any
+
+import aiohttp
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class AddonError(Exception):
+    """The add-on couldn't be reached or refused."""
+
+
+class AddonClient:
+    """Keeps the add-on's state: devices, stations, the connection's health and whether Eufy asks for a code."""
+
+    def __init__(self, session: aiohttp.ClientSession, host: str, port: int, token: str) -> None:
+        self.session, self.base, self.token = session, f"http://{host}:{port}", token
+        self.devices: dict[str, dict[str, Any]] = {}
+        self.stations: dict[str, dict[str, Any]] = {}
+        self.health: dict[str, dict[str, Any]] = {}
+        self.auth: dict[str, Any] | None = None
+        self.connected = False  # the add-on's own link to Eufy
+        self.online = False     # our link to the add-on
+        self.version: str | None = None
+        self._ws: aiohttp.ClientWebSocketResponse | None = None
+        self._ids = itertools.count(1)
+        self._wait: dict[int, asyncio.Future] = {}
+        self._task: asyncio.Task | None = None
+        self._listeners: list[Callable[[str, dict[str, Any]], None]] = []
+        self._closing = False
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token}"}
+
+    def listen(self, fn: Callable[[str, dict[str, Any]], None]) -> Callable[[], None]:
+        self._listeners.append(fn)
+        return lambda: self._listeners.remove(fn) if fn in self._listeners else None
+
+    def _tell(self, kind: str, data: dict[str, Any]) -> None:
+        for fn in list(self._listeners):
+            try:
+                fn(kind, data)
+            except Exception:  # noqa: BLE001 - one listener's fault doesn't stop the others
+                _LOGGER.exception("EufyNest listener failed")
+
+    async def connect(self) -> None:
+        """First connection: raises AddonError when the add-on isn't there or the token is wrong."""
+        try:
+            self._ws = await self.session.ws_connect(f"{self.base}/ws", headers=self.headers, heartbeat=30,
+                                                     timeout=aiohttp.ClientWSTimeout(ws_close=10))
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise AddonError(str(err)) from err
+        self.online = True
+        self._task = asyncio.get_running_loop().create_task(self._read())
+        self._take(await self.call("state"))
+
+    def _take(self, st: dict[str, Any]) -> None:
+        self.devices = {d["sn"]: d for d in st.get("devices") or []}
+        self.stations = {s["sn"]: s for s in st.get("stations") or []}
+        self.health = dict(st.get("health") or {})
+        self.auth = st.get("auth")
+        self.connected = bool(st.get("connected"))
+        self.version = st.get("version")
+
+    async def call(self, cmd: str, **args: Any) -> dict[str, Any]:
+        if not self._ws or self._ws.closed:
+            raise AddonError("not connected to the add-on")
+        mid = next(self._ids)
+        fut = asyncio.get_running_loop().create_future()
+        self._wait[mid] = fut
+        await self._ws.send_json({"id": mid, "cmd": cmd, **args})
+        try:
+            msg = await asyncio.wait_for(fut, 60)
+        except TimeoutError as err:
+            raise AddonError(f"{cmd}: no answer") from err
+        finally:
+            self._wait.pop(mid, None)
+        if not msg.get("ok"):
+            raise AddonError(msg.get("error") or cmd)
+        return msg.get("result") or {}
+
+    async def _read(self) -> None:
+        delay = 2
+        while not self._closing:
+            ws = self._ws
+            if ws is not None and not ws.closed:
+                delay = 2
+                async for msg in ws:
+                    if msg.type != aiohttp.WSMsgType.TEXT:
+                        continue
+                    data = msg.json()
+                    if "id" in data and data["id"] in self._wait:
+                        if not self._wait[data["id"]].done():
+                            self._wait[data["id"]].set_result(data)
+                    elif "event" in data:
+                        self._event(data)
+            if self._closing:
+                return
+            self.online = False
+            self._tell("online", {"online": False})
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
+            try:
+                self._ws = await self.session.ws_connect(f"{self.base}/ws", headers=self.headers, heartbeat=30)
+                self.online = True
+                self._take(await self.call("state"))
+                self._tell("online", {"online": True})
+            except (aiohttp.ClientError, TimeoutError, AddonError):
+                self._ws = None
+
+    def _event(self, d: dict[str, Any]) -> None:
+        ev = d["event"]
+        if ev == "device" and d.get("device"):
+            self.devices[d["device"]["sn"]] = d["device"]
+        elif ev == "station" and d.get("station"):
+            self.stations[d["station"]["sn"]] = d["station"]
+        elif ev == "removed":
+            self.devices.pop(d.get("sn"), None)
+            self.stations.pop(d.get("sn"), None)
+        elif ev == "health":
+            self.health[d["sn"]] = d["health"]
+        elif ev == "auth":
+            self.auth = d.get("auth")
+        elif ev == "connected":
+            self.connected = bool(d.get("connected"))
+        elif ev == "snapshot" and d.get("sn") in self.devices:
+            self.devices[d["sn"]]["snapshot_at"] = d.get("at")
+        self._tell(ev, d)
+
+    async def snapshot(self, sn: str) -> bytes | None:
+        try:
+            async with self.session.get(f"{self.base}/snapshot/{sn}.jpg", headers=self.headers,
+                                        timeout=aiohttp.ClientTimeout(total=10)) as r:
+                return await r.read() if r.status == 200 else None
+        except (aiohttp.ClientError, TimeoutError):
+            return None
+
+    def live_url(self, sn: str) -> str:
+        """For Home Assistant's stream: the add-on starts the camera when this is opened, stops it when it's left."""
+        return f"{self.base}/live/{sn}.ts?token={self.token}"
+
+    async def close(self) -> None:
+        self._closing = True
+        if self._task:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
+        if self._ws is not None:
+            await self._ws.close()

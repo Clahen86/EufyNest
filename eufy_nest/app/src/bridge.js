@@ -1,0 +1,205 @@
+"use strict";
+/**
+ * The one place that talks to Eufy (bropat's eufy-security-client). Everything else sees plain devices, events and
+ * pictures - so the client can be swapped (Eufy is moving its apps to a new backend) without touching the rest.
+ *
+ * Kept light: Eufy's cloud is asked once an hour, never every few seconds; events come by themselves (push + P2P).
+ * Only the last picture per camera is kept, on disk - no clips, no history.
+ */
+const { EventEmitter } = require("node:events");
+const fs = require("node:fs");
+const path = require("node:path");
+
+// What Home Assistant gets of a device: the rest of Eufy's ~100 properties stay here.
+const DEVICE_PROPS = ["name", "model", "serialNumber", "stationSerialNumber", "softwareVersion", "battery", "batteryTemperature",
+  "chargingStatus", "powerSource", "wifiSignalLevel", "wifiRssi", "state", "enabled", "motionDetected", "personDetected",
+  "personName", "petDetected", "vehicleDetected", "ringing"];
+const STATION_PROPS = ["name", "model", "serialNumber", "softwareVersion", "guardMode", "currentMode", "storageInfoEmmc", "storageInfoHdd"];
+// Events passed on (state true when it starts, false when Eufy says it's over)
+const EVENTS = { "device motion detected": "motion", "device person detected": "person", "device rings": "ring",
+  "device pet detected": "pet", "device vehicle detected": "vehicle" };
+const AGED = /Command aged out from send queue for station\s+([A-Z0-9]+)/i;
+
+function pick(obj, keys) {
+  const out = {};
+  for (const k of keys) if (obj[k] !== undefined && obj[k] !== null) out[k] = obj[k];
+  return out;
+}
+
+class Bridge extends EventEmitter {
+  /**
+   * @param {object} opts  username, password, country, dataDir, trustedDeviceName, stationIPs ({sn: ip}), liveMaxSeconds
+   * @param {Function} factory  async (config, logger) => EufySecurity-like client (the real one, or a fake in tests)
+   */
+  constructor(opts, factory) {
+    super();
+    this.opts = opts;
+    this.factory = factory;
+    this.client = null;
+    this.devices = new Map();   // sn -> {props, isCamera, isDoorbell, hasBattery, station}
+    this.stationsMap = new Map(); // sn -> {props}
+    this.auth = null;           // {type: "tfa"} | {type: "captcha", id, image} while Eufy wants it
+    this.connected = false;
+    this.snapDir = path.join(opts.dataDir || "/data", "snapshots");
+    fs.mkdirSync(this.snapDir, { recursive: true });
+    this.snapAt = new Map();    // sn -> ms of the last picture
+    this._probes = new Map();   // sn -> resolve
+  }
+
+  /** Logger for the client: its own warnings tell when a station is stuck ("Command aged out"). */
+  _logger() {
+    const say = (lvl) => (msg, ...rest) => {
+      const text = typeof msg === "string" ? msg : String(msg);
+      const m = AGED.exec(text);
+      if (m) this.emit("aged_out", m[1]);
+      if (lvl === "error" || lvl === "warn") console.log(`[eufy ${lvl}] ${text}`.slice(0, 300));
+      void rest;
+    };
+    return { trace: () => {}, debug: () => {}, info: () => {}, warn: say("warn"), error: say("error"), fatal: say("error") };
+  }
+
+  async start() {
+    const o = this.opts;
+    const config = {
+      username: o.username, password: o.password, country: o.country || "DK", language: "en",
+      trustedDeviceName: o.trustedDeviceName || "eufy-nest", persistentDir: o.dataDir || "/data",
+      p2pConnectionSetup: 0,          // the quickest way to the station, local first
+      pollingIntervalMinutes: 60,     // the cloud once an hour - events don't need it
+      eventDurationSeconds: 10, acceptInvitations: true, enableEmbeddedPKCS1Support: true,
+      stationIPAddresses: o.stationIPs || undefined,
+      // Warnings on: the client is silent by default - and its "Command aged out" warning is how a stuck station is
+      // seen at once (the watchdog's question every 10 minutes finds it otherwise)
+      logging: { level: 3 },  // LogLevel.Warn (0 Trace … 3 Warn … 6 Off)
+    };
+    const log = this._logger();
+    this.client = await this.factory(config, log);
+    if (this.client.setInternalLogger) this.client.setInternalLogger(log);
+    if (this.client.setCameraMaxLivestreamDuration) this.client.setCameraMaxLivestreamDuration(o.liveMaxSeconds || 60);
+    this._wire(this.client);
+    await this.client.connect().catch((e) => this.emit("error", e));
+  }
+
+  _wire(c) {
+    c.on("tfa request", () => { this.auth = { type: "tfa" }; this.emit("auth", this.auth); });
+    c.on("captcha request", (id, image) => { this.auth = { type: "captcha", id, image }; this.emit("auth", this.auth); });
+    c.on("connect", () => { this.connected = true; this.auth = null; this.emit("auth", null); this.emit("connected", true); });
+    c.on("close", () => { this.connected = false; this.emit("connected", false); });
+    c.on("connection error", (e) => this.emit("error", e));
+
+    c.on("station added", (s) => { this.stationsMap.set(s.getSerial(), { obj: s }); this.emit("station", this.station(s.getSerial())); });
+    c.on("station removed", (s) => { this.stationsMap.delete(s.getSerial()); this.emit("removed", s.getSerial()); });
+    c.on("device added", (d) => {
+      this.devices.set(d.getSerial(), { obj: d });
+      this._picture(d.getSerial(), d.getPropertyValue("picture"));
+      this.emit("device", this.device(d.getSerial()));
+    });
+    c.on("device removed", (d) => { this.devices.delete(d.getSerial()); this.emit("removed", d.getSerial()); });
+    c.on("device property changed", (d, name, value) => {
+      if (name === "picture") { this._picture(d.getSerial(), value); return; }
+      if (DEVICE_PROPS.includes(name)) this.emit("device", this.device(d.getSerial()));
+    });
+    c.on("station property changed", (s, name) => {
+      if (STATION_PROPS.includes(name)) this.emit("station", this.station(s.getSerial()));
+    });
+    c.on("station guard mode", (s) => this.emit("station", this.station(s.getSerial())));
+    c.on("station connect", (s) => this.emit("station_link", s.getSerial(), true));
+    c.on("station close", (s) => this.emit("station_link", s.getSerial(), false));
+    c.on("station connection error", (s) => this.emit("station_link", s.getSerial(), false));
+    c.on("station database query latest", (s) => {
+      const done = this._probes.get(s.getSerial());
+      if (done) { this._probes.delete(s.getSerial()); done(true); }
+    });
+    for (const [ev, kind] of Object.entries(EVENTS)) {
+      c.on(ev, (d, state, person) => this.emit("event", { sn: d.getSerial(), kind, state: !!state, person: person || undefined, at: Date.now() }));
+    }
+    c.on("station livestream start", (s, d, meta, video, audio) => this.emit("live_start", d.getSerial(), meta, video, audio));
+    c.on("station livestream stop", (s, d) => this.emit("live_stop", d.getSerial()));
+  }
+
+  /** Eufy's latest picture of an event (it fetches it from the station after each event - no camera is woken). */
+  _picture(sn, pic) {
+    if (!pic || !pic.data || !pic.data.length) return;
+    const file = path.join(this.snapDir, `${sn}.jpg`);
+    try {
+      fs.writeFileSync(`${file}.tmp`, pic.data);
+      fs.renameSync(`${file}.tmp`, file);  // one picture per camera, the last
+      this.snapAt.set(sn, Date.now());
+      this.emit("snapshot", sn, this.snapAt.get(sn));
+    } catch (e) {
+      console.log(`could not keep the picture for a camera: ${e.message}`);
+    }
+  }
+
+  snapshotFile(sn) {
+    const f = path.join(this.snapDir, `${path.basename(String(sn))}.jpg`);
+    return fs.existsSync(f) ? f : null;
+  }
+
+  device(sn) {
+    const d = (this.devices.get(sn) || {}).obj;
+    if (!d) return null;
+    const props = pick(d.getProperties(), DEVICE_PROPS);
+    const is = (f) => { try { return !!d[f](); } catch (_e) { return false; } };
+    return { sn, ...props, camera: is("isCamera"), doorbell: is("isDoorbell"), battery_powered: is("hasBattery"),
+             snapshot_at: this.snapAt.get(sn) || null };
+  }
+
+  station(sn) {
+    const s = (this.stationsMap.get(sn) || {}).obj;
+    if (!s) return null;
+    return { sn, ...pick(s.getProperties(), STATION_PROPS), connected: (() => { try { return s.isConnected(); } catch (_e) { return false; } })() };
+  }
+
+  stations() { return [...this.stationsMap.keys()]; }
+
+  state() {
+    return { connected: this.connected, auth: this.auth ? { type: this.auth.type, image: this.auth.image } : null,
+             stations: this.stations().map((sn) => this.station(sn)).filter(Boolean),
+             devices: [...this.devices.keys()].map((sn) => this.device(sn)).filter(Boolean) };
+  }
+
+  /** Answer to Eufy's 2FA or captcha, from the integration's form. */
+  async login({ code, captcha } = {}) {
+    const opts = { force: false };
+    if (code) opts.verifyCode = String(code).trim();
+    if (captcha && this.auth && this.auth.type === "captcha") opts.captcha = { captchaId: this.auth.id, captchaCode: String(captcha).trim() };
+    await this.client.connect(opts);
+  }
+
+  /** The question the watchdog asks: answered by the HomeBase itself. */
+  probe(sn, answerMs = 30e3) {
+    const s = (this.stationsMap.get(sn) || {}).obj;
+    if (!s) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const t = setTimeout(() => { this._probes.delete(sn); resolve(false); }, answerMs);
+      this._probes.set(sn, (v) => { clearTimeout(t); resolve(v); });
+      try { s.databaseQueryLatestInfo(() => { clearTimeout(t); this._probes.delete(sn); resolve(false); }); }
+      catch (_e) { clearTimeout(t); this._probes.delete(sn); resolve(false); }
+    });
+  }
+
+  async reconnectStation(sn) {
+    const s = (this.stationsMap.get(sn) || {}).obj;
+    if (!s) return;
+    try { s.close(); } catch (_e) { /* already closed */ }
+    await this.client.connectToStation(sn);
+  }
+
+  async restartClient() {
+    try { this.client.close(); } catch (_e) { /* gone */ }
+    this.devices.clear();
+    this.stationsMap.clear();
+    await this.start();
+  }
+
+  async setGuardMode(sn, mode) {
+    await this.client.setStationProperty(sn, "guardMode", Number(mode));
+  }
+
+  async startLive(sn) { await this.client.startStationLivestream(sn); }
+  async stopLive(sn) { try { await this.client.stopStationLivestream(sn); } catch (_e) { /* not running */ } }
+
+  close() { try { this.client && this.client.close(); } catch (_e) { /* gone */ } }
+}
+
+module.exports = { Bridge, DEVICE_PROPS, STATION_PROPS, EVENTS, AGED };

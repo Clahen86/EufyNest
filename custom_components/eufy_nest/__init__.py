@@ -1,0 +1,111 @@
+"""EufyNest: Eufy cameras, doorbells and HomeBase through the EufyNest add-on."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+from pathlib import Path
+
+import voluptuous as vol
+
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+from .client import AddonClient, AddonError
+from .const import CARD_URL, DOMAIN, SIGNAL_UPDATE
+
+PLATFORMS = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.CAMERA, Platform.SENSOR]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+@dataclass
+class Runtime:
+    client: AddonClient
+    unlisten: object
+
+
+type EufyNestConfigEntry = ConfigEntry[Runtime]
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    await _register_card(hass)
+
+    def live(cmd: str):
+        async def handle(call: ServiceCall) -> None:
+            """The card's Live button (start_live) and leaving its sight (stop_live) - the battery's sake."""
+            # (the camera entity carries its serial as an attribute)
+            sns = [s.attributes["serial"] for eid in call.data["entity_id"] if (s := hass.states.get(eid)) and s.attributes.get("serial")]
+            for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+                for sn in sns:
+                    if sn in entry.runtime_data.client.devices:
+                        try:
+                            await entry.runtime_data.client.call(cmd, sn=sn)
+                        except AddonError:
+                            pass
+        return handle
+
+    schema = vol.Schema({vol.Required("entity_id"): cv.entity_ids})
+    hass.services.async_register(DOMAIN, "start_live", live("live_start"), schema=schema)
+    hass.services.async_register(DOMAIN, "stop_live", live("live_stop"), schema=schema)
+    return True
+
+
+async def _register_card(hass: HomeAssistant) -> None:
+    """custom:eufy-nest-card without adding a resource by hand."""
+    if hass.http is None:
+        return
+    folder = Path(__file__).parent
+    version = json.loads(await hass.async_add_executor_job((folder / "manifest.json").read_text))["version"]
+    mtime = int(await hass.async_add_executor_job(lambda: (folder / "frontend" / "eufy-nest-card.js").stat().st_mtime))
+    await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(folder / "frontend" / "eufy-nest-card.js"), True)])
+    add_extra_js_url(hass, f"{CARD_URL}?v={version}-{mtime}")
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> bool:
+    d = entry.data
+    client = AddonClient(async_get_clientsession(hass), d["host"], d["port"], d["token"])
+    try:
+        await client.connect()
+    except AddonError as err:
+        raise ConfigEntryNotReady(f"The EufyNest add-on isn't answering: {err}") from err
+
+    def changed(kind: str, data: dict) -> None:
+        if kind == "health":
+            _health_issue(hass, entry, client)
+        if kind == "auth" and client.auth:
+            entry.async_start_reauth(hass)  # Eufy asks for a code again (2FA or captcha): one form, not YAML
+        async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id), kind, data)
+
+    entry.runtime_data = Runtime(client, client.listen(changed))
+    _health_issue(hass, entry, client)
+    if client.auth:
+        entry.async_start_reauth(hass)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+def _health_issue(hass: HomeAssistant, entry: EufyNestConfigEntry, client: AddonClient) -> None:
+    """One repair while a HomeBase stays unreachable after the add-on's own attempts - gone again when it's back."""
+    down = [sn for sn, h in client.health.items() if h.get("state") == "down"]
+    issue = f"station_down_{entry.entry_id}"
+    if down:
+        names = ", ".join((client.stations.get(sn) or {}).get("name") or sn[-4:] for sn in down)
+        ir.async_create_issue(hass, DOMAIN, issue, is_fixable=False, severity=ir.IssueSeverity.ERROR,
+                              translation_key="station_down", translation_placeholders={"names": names})
+    else:
+        ir.async_delete_issue(hass, DOMAIN, issue)
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> bool:
+    ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if ok:
+        entry.runtime_data.unlisten()
+        await entry.runtime_data.client.close()
+    return ok

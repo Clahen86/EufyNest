@@ -1,0 +1,37 @@
+# EufyNest
+
+Eufy cameras, doorbells and HomeBase in Home Assistant - with a connection that keeps itself alive, and that is light on
+the batteries.
+
+**Not made by, endorsed by or affiliated with Eufy or Anker.** "Eufy" is their trademark, used only to say what it works with.
+
+**Status: first test version - not released yet.**
+
+## What it does (first version)
+
+- Your cameras, doorbells and HomeBase in Home Assistant: motion, person, ring, battery, solar charging, Wi-Fi signal and
+  the HomeBase's guard mode as an alarm panel.
+- **A connection that checks itself.** Eufy's own client can say "connected" for days while nothing gets through. EufyNest
+  asks the HomeBase a small question every 10 minutes (it never wakes a camera) and listens for the client's own
+  warnings. When it's stuck, it reconnects by itself - and tells you once, in Home Assistant's repairs, only if that
+  doesn't help.
+- **Light on batteries.** Nothing is asked every few seconds: events come by themselves. The picture you see is the one the
+  HomeBase took at the last event. Live video starts only when you press Live, runs only while the card is on screen, and
+  stops after 60 seconds anyway.
+- **One card per camera** - last picture, battery, last event and Live.
+
+Coming later, each one you can turn on or leave off: clips after motion, person/car/animal detection, faces, and who is
+home. Left off, EufyNest is just your cameras in Home Assistant.
+
+## Install
+
+1. Add this repository to Home Assistant's app store: *Settings → Apps → App store → ⋮ → Repositories* →
+   `https://github.com/Clahen86/EufyNest`
+2. Install **EufyNest**, fill in the Eufy account under *Configuration* and start it.
+   Best a **separate Eufy account** that your HomeBase is shared with - using your own account would log out the Eufy app on
+   your phone.
+3. Home Assistant finds it under *Devices & services*. If Eufy asks for a code (sent by e-mail) or a picture code, the form
+   asks for it there.
+4. Add the card: *Edit dashboard → Add card → EufyNest camera*.
+
+Using another Eufy integration today? Both can run side by side while you try it - with the separate account.

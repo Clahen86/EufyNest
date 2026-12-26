@@ -1,0 +1,111 @@
+{
+  "config": {
+    "step": {
+      "confirm": {
+        "title": "EufyNest",
+        "description": "The EufyNest add-on was found. Add your Eufy cameras to Home Assistant?"
+      },
+      "user": {
+        "title": "EufyNest",
+        "description": "The EufyNest add-on's address and key. The key is in the add-on's folder (api_token); with the add-on in Home Assistant it is found by itself.",
+        "data": {
+          "host": "Address",
+          "port": "Port",
+          "token": "Key"
+        }
+      },
+      "tfa": {
+        "title": "Eufy's code",
+        "description": "Eufy has sent a code to the account's e-mail. Type it here.",
+        "data": {
+          "code": "Code"
+        }
+      },
+      "captcha": {
+        "title": "Eufy's picture code",
+        "description": "Eufy wants the letters in the picture.\n\n{image}",
+        "data": {
+          "captcha": "Letters"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "The add-on isn't answering - is it started?",
+      "login_failed": "Eufy didn't take it - try again."
+    },
+    "abort": {
+      "already_configured": "EufyNest is already set up.",
+      "reauth_successful": "Logged in to Eufy again.",
+      "cannot_connect": "The add-on isn't answering - is it started?"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "motion": {
+        "name": "Motion"
+      },
+      "person": {
+        "name": "Person"
+      },
+      "ring": {
+        "name": "Ring"
+      },
+      "charging": {
+        "name": "Charging"
+      }
+    },
+    "sensor": {
+      "signal": {
+        "name": "Wi-Fi signal",
+        "state": {
+          "none": "None",
+          "weak": "Weak",
+          "normal": "Normal",
+          "strong": "Strong",
+          "full": "Full"
+        }
+      },
+      "rssi": {
+        "name": "Wi-Fi RSSI"
+      },
+      "connection": {
+        "name": "Connection",
+        "state": {
+          "ok": "OK",
+          "recovering": "Reconnecting",
+          "down": "Down",
+          "login": "Waiting for Eufy's code",
+          "no_addon": "Add-on not answering"
+        }
+      }
+    }
+  },
+  "issues": {
+    "station_down": {
+      "title": "Eufy HomeBase can't be reached",
+      "description": "EufyNest has tried to reconnect to {names} for half an hour without luck. Check that the HomeBase has power and network. It keeps trying by itself, and this goes away when it answers again."
+    }
+  },
+  "services": {
+    "stop_live": {
+      "name": "Stop live video",
+      "description": "Stops a camera's live video (the card does it when it's out of sight).",
+      "fields": {
+        "entity_id": {
+          "name": "Camera",
+          "description": "The camera."
+        }
+      }
+    },
+    "start_live": {
+      "name": "Start live video",
+      "description": "Lets a camera's live video start (the card's Live button) - also right after it was stopped.",
+      "fields": {
+        "entity_id": {
+          "name": "Camera",
+          "description": "The camera."
+        }
+      }
+    }
+  }
+}

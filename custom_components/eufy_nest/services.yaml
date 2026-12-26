@@ -1,0 +1,18 @@
+stop_live:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          integration: eufy_nest
+          domain: camera
+          multiple: true
+start_live:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          integration: eufy_nest
+          domain: camera
+          multiple: true
