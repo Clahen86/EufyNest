@@ -36,7 +36,7 @@ class Visits extends EventEmitter {
       this.n += 1;
       v = { id: `${new Date(at).toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${this.n}`, start: at, end: at, last: at,
             cameras: [], kinds: [], rang: false, picture: null, clips: [], open: true, best: {}, detected: 0, picture_frame: null,
-            detect_ms: 0, people: null, personHits: [], tracks: [] };
+            detect_ms: 0, people: null, personHits: [], tracks: [], cars: [] };
       this.open = v;
       this.recent.unshift(v);
       this.recent.length = Math.min(this.recent.length, this.keep);
@@ -98,6 +98,15 @@ class Visits extends EventEmitter {
     this.emit("visit", this.view(v));
   }
 
+  /** A plate read on one of the visit's clips: {plate, conf}. The same plate again: the surer read stays. (Memory only.) */
+  plate(visitId, sn, read) {
+    const v = this.recent.find((x) => x.id === visitId);
+    if (!v || !read || !read.plate) return;
+    const was = v.cars.find((c) => c.plate === read.plate);
+    if (was) { was.conf = Math.max(was.conf, read.conf); } else v.cars.push({ plate: read.plate, conf: read.conf, sn });
+    this.emit("visit", this.view(v));
+  }
+
   raw(visitId) { return this.recent.find((x) => x.id === visitId) || null; }
 
   /** The picture changed (Eufy fetched the event's picture after the event): the best one may be another now. */
@@ -133,7 +142,8 @@ class Visits extends EventEmitter {
              best: Object.fromEntries(Object.entries(v.best || {}).map(([l, h]) => [l, { sn: h.sn, score: Math.round(h.score * 100) / 100 }])),
              detect_ms: v.detect_ms || 0,
              people: v.people ? v.people.map((p) => ({ ...p })) : null,
-             tracks: (v.tracks || []).map((t) => ({ sn: t.sn, areas: [...t.areas] })) };
+             tracks: (v.tracks || []).map((t) => ({ sn: t.sn, areas: [...t.areas] })),
+             cars: (v.cars || []).map((c) => ({ ...c })) };
   }
 
   list() { return this.recent.map((v) => this.view(v)); }

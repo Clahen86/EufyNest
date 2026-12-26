@@ -98,6 +98,8 @@ def summary(hass: HomeAssistant, client, visit: dict[str, Any]) -> dict[str, Any
         "people": [{"name": p.get("name"), "source": p.get("source"), "confidence": p.get("confidence"), "maybe": bool(p.get("maybe"))}
                    for p in visit.get("people") or []],
         "names": [p["name"] for p in visit.get("people") or [] if p.get("name") and not p.get("maybe")],
+        # cars: a saved one with its name; an unknown plate never appears here (attributes are written to disk)
+        "cars": (client.plates.cars_of(visit) if client is not None and getattr(client, "plates", None) else []),
     }
 
 
@@ -113,8 +115,8 @@ def worth(visit: dict[str, Any], on: list[str]) -> bool:
     return bool((visit.get("rang") and "ring" in on) or labels & set(on))
 
 
-def text(lang: str, visit: dict[str, Any]) -> str:
-    """'Person ved Fordør → Hoveddør, ringede på'."""
+def text(lang: str, visit: dict[str, Any], cars: list[dict[str, Any]] | None = None) -> str:
+    """'Person ved Fordør → Hoveddør, ringede på' - or 'Mors bil ved Indkørsel' for a saved car."""
     t = TEXT.get((lang or "en")[:2], TEXT["en"])
     labels = set(visit.get("labels") or [])
     if "person" in (visit.get("kinds") or []):
@@ -127,6 +129,9 @@ def text(lang: str, visit: dict[str, Any]) -> str:
         named = [(f"{t['maybe']} " if p.get("maybe") else "") + p["name"] for p in people if p.get("name")]
         what = f" {t['and']} ".join(named) if named else t["unknown"]
         what = what[:1].upper() + what[1:]
+    known_cars = [c["name"] for c in cars or [] if c.get("name")]
+    if known_cars and top in (None, "car"):
+        what = " / ".join(known_cars)  # a saved car, no one else: its name says it
     cams = " → ".join(c.get("name") or c.get("sn") for c in visit.get("cameras") or [])
     return f"{what} {t['at']} {cams}" + (f", {t['rang']}" if visit.get("rang") else "")
 
@@ -179,7 +184,7 @@ class Notifier:
                 self._sent.pop(old, None)
         t = TEXT.get((self.hass.config.language or "en")[:2], TEXT["en"])
         info = summary(self.hass, client, visit)
-        msg = text(self.hass.config.language, visit)
+        msg = text(self.hass.config.language, visit, info.get("cars"))
         data: dict[str, Any] = {
             "tag": f"eufy_nest_{vid}", "group": "eufy_nest", "alert_once": not first,  # (Android: an update doesn't ring again)
             "apns_headers": {"apns-collapse-id": f"eufy_nest_{vid}"},                  # (iPhone: the same one replaced)

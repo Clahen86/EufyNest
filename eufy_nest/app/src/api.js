@@ -9,7 +9,7 @@
  *   WS   /ws                     {id, cmd, ...} -> {id, ok, result|error}; events pushed as {event, ...}
  * Commands: state, login {code|captcha}, set_guard_mode {sn, mode}, set_always_live {sn, on}, live_start {sn}, live_stop {sn},
  *           set_faces {enabled, url, key, threshold, cameras, engines, builtin_threshold}, teach_face {visit, name},
- *           forget_face {name}, health
+ *           forget_face {name}, set_plates {enabled}, health
  */
 const http = require("node:http");
 const fs = require("node:fs");
@@ -31,7 +31,8 @@ const SN = /^[A-Za-z0-9]{6,32}$/;
 
 class Api {
   constructor({ bridge, live, watchdog, token, version = "dev", liveMax = 120, visits = null, store = null, queue = null, detector = null,
-                faces = null }) {
+                faces = null, pipeline = null }) {
+    this.pipeline = pipeline;
     this.detector = detector;
     this.faces = faces;
     this.bridge = bridge;
@@ -154,7 +155,7 @@ class Api {
       case "state":
         return { ...this.bridge.state(), health: this.watchdog ? this.watchdog.all() : {}, version: this.version, live_max: this.liveMax,
                  visits: this.visits ? this.visits.list() : [], features: { clips: !!this.queue, keep_ready: !!this.live.keepReady, detect: !!this.detector, faces: !!this.faces,
-                             builtin_faces: !!(this.faces && this.faces.printer) },
+                             builtin_faces: !!(this.faces && this.faces.printer), plates: !!(this.pipeline && this.pipeline.plates) },
                  known_faces: this.faces && this.faces.bank ? this.faces.bank.names() : {},
                  detect: this.detector ? this.detector.stats : null };
       case "health":
@@ -175,6 +176,10 @@ class Api {
         if (!this.faces) return { faces: false };
         this.faces.configure(msg);
         return { faces: this.faces.cfg.enabled, compreface: !!(this.faces.cfg.url && this.faces.cfg.key) };
+      case "set_plates":
+        // number plates on/off - from Home Assistant on every connect (needs the detection: it reads the cars it finds)
+        if (this.pipeline) this.pipeline.plates = !!msg.enabled && !!this.detector;
+        return { plates: !!(this.pipeline && this.pipeline.plates) };
       case "forget_face":
         // a person's built-in face prints deleted (their CompreFace pictures stay in CompreFace)
         if (!this.faces) return { forgotten: false };

@@ -175,6 +175,40 @@
           "description": "Hvem der skal glemmes."
         }
       }
+    },
+    "rename_plate": {
+      "name": "Omdøb en bil",
+      "description": "En gemt bils navn.",
+      "fields": {
+        "plate": {
+          "name": "Nummerplade",
+          "description": "Nummerpladen."
+        },
+        "name": {
+          "name": "Navn",
+          "description": "Det nye navn."
+        }
+      }
+    },
+    "forget_plate": {
+      "name": "Glem en bil",
+      "description": "Sletter en gemt bil.",
+      "fields": {
+        "plate": {
+          "name": "Nummerplade",
+          "description": "Nummerpladen."
+        }
+      }
+    },
+    "lookup_plate": {
+      "name": "Slå en bil op igen",
+      "description": "Slår en gemt bil op igen (mærke, model, farve, år).",
+      "fields": {
+        "plate": {
+          "name": "Nummerplade",
+          "description": "Nummerpladen."
+        }
+      }
     }
   },
   "options": {
@@ -194,7 +228,11 @@
           "household": "Husstandens navne (til 'Det er …'-knapperne)",
           "household_persons": "Eller Home Assistants personer",
           "face_engines": "Ansigtsmotorer",
-          "builtin_threshold": "Indbygget: grænse for lighed (SFace: 0,363)"
+          "builtin_threshold": "Indbygget: grænse for lighed (SFace: 0,363)",
+          "plates": "Nummerplader (slået fra som standard)",
+          "motorapi_key": "MotorAPI.dk-nøgle (bilopslag, Danmark)",
+          "vegvesen_key": "Statens vegvesen-nøgle (bilopslag, Norge)",
+          "dvla_key": "DVLA VES-nøgle (bilopslag, UK)"
         }
       },
       "presence": {
@@ -203,7 +241,8 @@
       }
     },
     "error": {
-      "compreface_failed": "CompreFace svarede ikke med den adresse og nøgle."
+      "compreface_failed": "CompreFace svarede ikke med den adresse og nøgle.",
+      "plate_key_failed": "Bilopslaget afviste den nøgle."
     }
   },
   "selector": {

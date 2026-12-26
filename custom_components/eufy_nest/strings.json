@@ -175,6 +175,40 @@
           "description": "Who to forget."
         }
       }
+    },
+    "rename_plate": {
+      "name": "Rename a car",
+      "description": "A saved car's name.",
+      "fields": {
+        "plate": {
+          "name": "Plate",
+          "description": "The number plate."
+        },
+        "name": {
+          "name": "Name",
+          "description": "The new name."
+        }
+      }
+    },
+    "forget_plate": {
+      "name": "Forget a car",
+      "description": "Deletes a saved car.",
+      "fields": {
+        "plate": {
+          "name": "Plate",
+          "description": "The number plate."
+        }
+      }
+    },
+    "lookup_plate": {
+      "name": "Look up a car again",
+      "description": "Looks a saved car up again (make, model, colour, year).",
+      "fields": {
+        "plate": {
+          "name": "Plate",
+          "description": "The number plate."
+        }
+      }
     }
   },
   "options": {
@@ -194,7 +228,11 @@
           "household": "The household's names (for the 'It's …' buttons)",
           "household_persons": "Or Home Assistant's people",
           "face_engines": "Face engines",
-          "builtin_threshold": "Built-in: similarity threshold (SFace: 0.363)"
+          "builtin_threshold": "Built-in: similarity threshold (SFace: 0.363)",
+          "plates": "Number plates (off by default)",
+          "motorapi_key": "MotorAPI.dk key (car lookup, Denmark)",
+          "vegvesen_key": "Statens vegvesen key (car lookup, Norway)",
+          "dvla_key": "DVLA VES key (car lookup, UK)"
         }
       },
       "presence": {
@@ -203,7 +241,8 @@
       }
     },
     "error": {
-      "compreface_failed": "CompreFace didn't answer with that address and key."
+      "compreface_failed": "CompreFace didn't answer with that address and key.",
+      "plate_key_failed": "The car lookup refused that key."
     }
   },
   "selector": {

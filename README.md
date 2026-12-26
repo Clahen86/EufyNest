@@ -42,6 +42,8 @@ the batteries.
 - **Who is home - from the cameras only** (off by default): a tracker per known person, home or away by which way they
   went past your cameras. Careful on purpose: an unsure name or direction changes nothing, and a door without a camera
   isn't seen.
+- **Number plates** (off by default): "Ny bil – vil du gemme den?" once per new car; save it with a name, and it's looked
+  up once in your country (DK, NL, NO, UK) - "Mors bil (hvid Tesla Model 3)". Only plates you save are kept.
 - **Teach faces from the notification**: "Det er Mor" / "Ukendt" buttons on a notification with an unknown face - no
   need to open CompreFace. Left off,
 EufyNest is just your cameras in Home Assistant.

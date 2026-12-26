@@ -53,6 +53,26 @@ about 120 ms (the first one ~1 s, loading the model); the same person on two fra
 Note: blurred night faces can look alike - another person may score high too - so check the first results and raise the
 threshold if a stranger is taken for someone.
 
+## Number plates
+
+Off by default (*Configure → Number plates*; needs detection). When the detection finds a car, its best frame and the ones
+next to it are read at full size: a text detector finds text in the car, a plate reader reads the plate-shaped bits, and the
+most common read across the frames wins. On a test machine this took about 300 ms a frame.
+
+A plate seen for the first time gets **one** notification with the picture: "Ny bil: AB 12 345 – vil du gemme den?". Tap a
+household member's name (saved as "Mors bil"), **Skriv navn** to type one in the notification, or **Nej tak** - then it's
+forgotten at once and not asked about again for 24 hours (that is only kept in memory).
+
+A saved car is looked up **once**, in Home Assistant's country, and the result is kept: Denmark - MotorAPI.dk; the
+Netherlands - RDW open data (no key); Norway - Statens vegvesen; the UK - DVLA's Vehicle Enquiry Service (make and colour).
+Put your own key in the options (it's checked with a test call). Other countries: just the name you gave it. A saved car is
+never looked up again, unless you call `eufy_nest.lookup_plate`. Your name always comes first: "Mors bil (hvid Tesla Model 3)".
+`eufy_nest.rename_plate` and `eufy_nest.forget_plate` change or delete a saved car.
+
+**Privacy.** A number plate is personal data under the GDPR. EufyNest keeps only the plates you save. An unknown plate's text
+stays in memory - it is never written to disk, a log or an entity's attributes (Home Assistant writes those to its
+database). It does appear in the one notification that asks you.
+
 ## The detection model and its licence
 
 - Model: **SSD MobileNet v1** (COCO), from the ONNX Model Zoo - [MIT](https://github.com/onnx/models); the original model is
@@ -62,7 +82,10 @@ threshold if a stranger is taken for someone.
 - Faces: **YuNet 2023mar** (face detection, [MIT](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet))
   and **SFace 2021dec** (face recognition, [Apache-2.0](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface)),
   both from OpenCV Zoo - pinned to a commit and checked by SHA-256 when the image is built.
-- No Ultralytics/YOLOv5/v8 (AGPL) is used.
+- Number plates: **PP-OCRv5 mobile det** (PaddleOCR, Apache-2.0; the ONNX from [RapidOCR](https://www.modelscope.cn/models/RapidAI/RapidOCR),
+  Apache-2.0, v3.4.0) and **fast-plate-ocr cct-s-v2-global** ([fast-plate-ocr](https://github.com/ankandrew/fast-plate-ocr), MIT;
+  the model file is published in the author's `cnn-ocr-lp` releases). Both pinned and checked by SHA-256.
+- No Ultralytics/YOLOv5/v8 (AGPL) and no open-image-models plate detector (its weights' licence is unclear) is used.
 
 
 ## Faces

@@ -1,0 +1,171 @@
+"""Number plates: the new-car notification and its buttons (max 3, typed name), saving, "Nej tak" (nothing kept, 24 h
+mute), one lookup per saved car by country (mocked APIs), rename/forget, and nothing about unknown plates on disk."""
+
+from datetime import timedelta
+import json
+from unittest.mock import patch
+
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed, async_mock_service
+
+from custom_components.eufy_nest.const import DOMAIN
+from custom_components.eufy_nest.plates import display, normalise, pretty
+from custom_components.eufy_nest.visits import text
+
+from .conftest import CAM
+from .test_visits import visit
+
+PLATE = "AB12345"
+
+
+def car_visit(vid="20261226190000-1", plate=PLATE, conf=0.9, people=()):
+    v = visit(vid=vid, kinds=("motion",), labels=("car",))
+    v["cars"] = [{"plate": plate, "conf": conf, "sn": CAM}]
+    v["people"] = [{"name": n, "maybe": False, "source": "eufy", "confidence": 0.9} for n in people]
+    return v
+
+
+async def setup(hass, **options):
+    entry = MockConfigEntry(domain=DOMAIN, data={"host": "127.0.0.1", "port": 8765, "token": "k" * 48}, unique_id=DOMAIN, options=options)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+def test_shapes():
+    assert normalise(" ab 12 345 ") == PLATE
+    assert pretty(PLATE) == "AB 12 345" and pretty("XYZ987") == "XYZ987"
+    assert display({"name": "Mors bil", "colour": "hvid", "make": "Tesla", "model": "Model 3"}) == "Mors bil (hvid Tesla Model 3)"
+    assert display({"name": "Mors bil"}) == "Mors bil"
+
+
+async def test_new_car_buttons_and_a_typed_name(hass, addon, aioclient_mock):
+    hass.config.country = "NL"
+    aioclient_mock.get("https://opendata.rdw.nl/resource/m9d7-ebf2.json", json=[{"merk": "TESLA", "handelsbenaming": "MODEL 3", "eerste_kleur": "WIT",
+                                                                                 "datum_eerste_toelating": "20210115"}])
+    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+    with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
+        entry = await setup(hass, notify=["mobile_app_phone"], plates=True, household=["Mor", "Far"])
+        a = addon.instances[-1]
+        a.push("visit", {"visit": car_visit(people=("Far",))})
+        await hass.async_block_till_done()
+        ask = next(c.data for c in calls if c.data["data"].get("tag") == f"eufy_nest_plate_{PLATE}")
+        assert "AB 12 345" in ask["message"]
+        acts = ask["data"]["actions"]
+        assert len(acts) == 3
+        assert acts[0]["action"] == f"EUFYNEST_PLATE_SAVE|{PLATE}|Far", "the person seen in the same visit is the likeliest"
+        assert acts[1]["behavior"] == "textInput"
+        assert acts[2]["action"] == f"EUFYNEST_PLATE_NO|{PLATE}"
+        hass.bus.async_fire("mobile_app_notification_action", {"action": f"EUFYNEST_PLATE_TYPE|{PLATE}", "reply_text": "Lånebilen"})
+        await hass.async_block_till_done()
+        car = entry.runtime_data.plates.saved[PLATE]
+        assert car["name"] == "Lånebilen" and car["make"] == "TESLA" and car["year"] == "2021"
+        assert len(aioclient_mock.mock_calls) == 1, "looked up once, on save"
+        # seen again: no new question, no new lookup
+        a.push("visit", {"visit": car_visit(vid="20261226190500-2")})
+        await hass.async_block_till_done()
+        assert len(aioclient_mock.mock_calls) == 1
+        assert sum(1 for c in calls if "AB 12 345" in c.data.get("message", "")) == 1
+
+
+async def test_nej_tak_keeps_nothing_and_mutes_for_a_day(hass, addon, hass_storage):
+    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+    with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
+        entry = await setup(hass, notify=["mobile_app_phone"], plates=True)
+        a = addon.instances[-1]
+        a.push("visit", {"visit": car_visit()})
+        await hass.async_block_till_done()
+        hass.bus.async_fire("mobile_app_notification_action", {"action": f"EUFYNEST_PLATE_NO|{PLATE}"})
+        await hass.async_block_till_done()
+        assert entry.runtime_data.plates.saved == {}
+        assert calls[-1].data == {"message": "clear_notification", "data": {"tag": f"eufy_nest_plate_{PLATE}"}}
+        n = len(calls)
+        a.push("visit", {"visit": car_visit(vid="20261226191000-3")})
+        await hass.async_block_till_done()
+        assert not any("AB 12 345" in c.data.get("message", "") for c in calls[n:]), "not asked again within 24 h"
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))  # (delayed saves written)
+        await hass.async_block_till_done()
+        assert PLATE not in json.dumps(hass_storage, default=str), "an unknown plate is never on disk"
+
+
+async def test_unknown_plate_never_in_attributes_and_saved_names_shown(hass, addon):
+    entry = await setup(hass, plates=True)
+    a = addon.instances[-1]
+    a.push("visit", {"visit": car_visit()})
+    await hass.async_block_till_done()
+    from .test_entities import find
+
+    from .conftest import STATION
+
+    last = hass.states.get(find(hass, "sensor", f"{STATION}_last_visit"))
+    assert PLATE not in json.dumps(dict(last.attributes)), "an unknown plate's text never reaches an entity's attributes"
+    assert last.attributes["cars"] == [{"plate": None, "name": None}]
+    await entry.runtime_data.plates.save(PLATE, "Mors bil")
+    v = car_visit(vid="20261226192000-4")
+    a.push("visit", {"visit": v})
+    await hass.async_block_till_done()
+    last = hass.states.get(find(hass, "sensor", f"{STATION}_last_visit"))
+    assert last.attributes["cars"][0]["name"] == "Mors bil"
+    assert text("da", v, last.attributes["cars"]) == "Mors bil ved Garden"
+
+
+async def test_lookup_by_country_only_when_saved(hass, addon, aioclient_mock):
+    aioclient_mock.get(f"https://v1.motorapi.dk/vehicles/{PLATE}", json={"make": "Tesla", "model": "Model 3", "color": "hvid", "model_year": 2021})
+    aioclient_mock.post("https://driver-vehicle-licensing.api.gov.uk/vehicle-enquiry/v1/vehicles", json={"make": "TESLA", "colour": "WHITE", "yearOfManufacture": 2021})
+    hass.config.country = "DK"
+    entry = await setup(hass, plates=True, motorapi_key="secret")
+    p = entry.runtime_data.plates
+    assert await p.lookup("XX99999") is None and len(aioclient_mock.mock_calls) == 0, "never for an unsaved plate"
+    car = await p.save(PLATE, "Mors bil")
+    assert car["make"] == "Tesla" and car["colour"] == "hvid"
+    assert aioclient_mock.mock_calls[-1][3]["X-AUTH-TOKEN"] == "secret"
+    hass.config.country = "GB"
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "dvla_key": "gb-key"})
+    await hass.async_block_till_done()
+    p = entry.runtime_data.plates
+    p.saved["CD34567"] = {"name": "Fars bil"}
+    await p.lookup("CD34567")
+    assert p.saved["CD34567"]["colour"] == "WHITE"
+    hass.config.country = "SE"
+    p.saved["EF56789"] = {"name": "Naboens bil"}
+    n = len(aioclient_mock.mock_calls)
+    await p.lookup("EF56789")
+    assert len(aioclient_mock.mock_calls) == n, "no lookup outside DK/NL/NO/GB: just the name"
+
+
+async def test_rename_and_forget(hass, addon):
+    entry = await setup(hass, plates=True)
+    p = entry.runtime_data.plates
+    p.saved[PLATE] = {"name": "Mors bil", "looked_up": True}
+    await hass.services.async_call(DOMAIN, "rename_plate", {"plate": "ab 12 345", "name": "Mormors bil"}, blocking=True)
+    assert p.saved[PLATE]["name"] == "Mormors bil"
+    await hass.services.async_call(DOMAIN, "forget_plate", {"plate": PLATE}, blocking=True)
+    assert p.saved == {}
+
+
+async def test_options_check_the_plate_key(hass, addon, aioclient_mock):
+    hass.config.country = "DK"
+    entry = await setup(hass)
+    aioclient_mock.get("https://v1.motorapi.dk/vehicles/ZZ99999", status=401)
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"plates": True, "motorapi_key": "wrong"})
+    assert r["errors"] == {"base": "plate_key_failed"}
+    aioclient_mock.clear_requests()
+    aioclient_mock.get("https://v1.motorapi.dk/vehicles/ZZ99999", status=404)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"plates": True, "motorapi_key": "right"})
+    await hass.async_block_till_done()
+    assert entry.options["plates"] is True and entry.options["motorapi_key"] == "right"
+    assert ("set_plates", {"enabled": True}) in addon.instances[-1].calls
+
+
+async def test_off_by_default(hass, addon):
+    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+    entry = await setup(hass, notify=["mobile_app_phone"])
+    addon.instances[-1].push("visit", {"visit": car_visit()})
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+    await hass.async_block_till_done()
+    assert not any("AB 12 345" in c.data.get("message", "") for c in calls)
+    assert ("set_plates", {"enabled": False}) in addon.instances[-1].calls
+    assert entry.runtime_data.plates.saved == {}

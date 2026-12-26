@@ -1,0 +1,290 @@
+"""Number plates in Home Assistant - only the plates you save are ever kept.
+
+A plate seen the first time (and not saved) gets one notification with the picture: "Ny bil: AB 12 345 – vil du gemme
+den?" with buttons - a household name ("Mors bil"), "Skriv navn" (type a name in the notification) and "Nej tak" (forgotten
+at once, and not asked again for 24 hours - kept in memory only). An unknown plate's text is never written to disk, a
+log or an entity's attributes.
+
+A saved plate is looked up once, by Home Assistant's country, and the result is kept: DK MotorAPI.dk, NL RDW open data,
+NO Statens vegvesen, GB DVLA (each with your own key, except RDW). Other countries: just your name. Never looked up again,
+unless you ask (eufy_nest.lookup_plate). Your name always wins: "Mors bil (hvid Tesla Model 3)".
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from typing import Any
+
+import aiohttp
+
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
+SAVE, TYPE, NO = "EUFYNEST_PLATE_SAVE", "EUFYNEST_PLATE_TYPE", "EUFYNEST_PLATE_NO"
+MUTE_S = 24 * 3600
+MIN_CONF = 0.6  # a read less sure than this isn't asked about
+
+TEXT = {
+    "da": {"new": "Ny bil: {plate} – vil du gemme den?", "type": "Skriv navn", "no": "Nej tak", "car": "{name}s bil",
+           "saved": "Gemt: {name}", "placeholder": "Navn"},
+    "en": {"new": "New car: {plate} – save it?", "type": "Type a name", "no": "No thanks", "car": "{name}'s car",
+           "saved": "Saved: {name}", "placeholder": "Name"},
+}
+
+
+def tx(lang: str | None) -> dict[str, str]:
+    return TEXT.get((lang or "en")[:2], TEXT["en"])
+
+
+def normalise(text: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(text or "").upper())
+
+
+def pretty(plate: str) -> str:
+    """'AB12345' -> 'AB 12 345' (the Danish/Norwegian shape); anything else as it is."""
+    m = re.fullmatch(r"([A-Z]{2})(\d{2})(\d{3})", plate)
+    return f"{m[1]} {m[2]} {m[3]}" if m else plate
+
+
+def display(car: dict[str, Any]) -> str:
+    """'Mors bil (hvid Tesla Model 3)' - the user's name first, always."""
+    what = " ".join(str(car[k]) for k in ("colour", "make", "model") if car.get(k)).strip()
+    return f"{car.get('name')} ({what})" if what else str(car.get("name"))
+
+
+# ---- lookups: each -> {make, model, colour, year} or None; raise PermissionError on a wrong key ----
+
+async def _get_json(session, method: str, url: str, **kw) -> tuple[int, Any]:
+    async with session.request(method, url, timeout=aiohttp.ClientTimeout(total=10), **kw) as r:
+        try:
+            return r.status, await r.json(content_type=None)
+        except (ValueError, aiohttp.ContentTypeError):
+            return r.status, None
+
+
+def _ok(status: int) -> None:
+    if status in (401, 403):
+        raise PermissionError("the key was refused")
+
+
+async def lookup_dk(session, plate: str, key: str) -> dict[str, Any] | None:
+    status, d = await _get_json(session, "GET", f"https://v1.motorapi.dk/vehicles/{plate}", headers={"X-AUTH-TOKEN": key})
+    _ok(status)
+    if status != 200 or not isinstance(d, dict):
+        return None
+    return {"make": d.get("make"), "model": d.get("model"), "colour": d.get("color") or d.get("colour"), "year": d.get("model_year")}
+
+
+async def lookup_nl(session, plate: str, key: str | None = None) -> dict[str, Any] | None:
+    status, d = await _get_json(session, "GET", "https://opendata.rdw.nl/resource/m9d7-ebf2.json", params={"kenteken": plate})
+    if status != 200 or not isinstance(d, list) or not d:
+        return None
+    v = d[0]
+    year = str(v.get("datum_eerste_toelating") or "")[:4] or None
+    return {"make": v.get("merk"), "model": v.get("handelsbenaming"), "colour": v.get("eerste_kleur"), "year": year}
+
+
+async def lookup_no(session, plate: str, key: str) -> dict[str, Any] | None:
+    status, d = await _get_json(session, "GET", "https://akfell-datautlevering.atlas.vegvesen.no/enkeltoppslag/kjoretoydata",
+                                params={"kjennemerke": plate}, headers={"SVV-Authorization": f"Apikey {key}"})
+    _ok(status)
+    if status != 200 or not isinstance(d, dict):
+        return None
+    try:
+        k = (d.get("kjoretoydataListe") or [])[0]
+        gen = k["godkjenning"]["tekniskGodkjenning"]["tekniskeData"]["generelt"]
+        colour = ((k["godkjenning"]["tekniskGodkjenning"]["tekniskeData"].get("karosseriOgLasteplan") or {}).get("rFarge") or [{}])[0].get("kodeNavn")
+        year = str((k.get("forstegangsregistrering") or {}).get("registrertForstegangNorgeDato") or "")[:4] or None
+        return {"make": (gen.get("merke") or [{}])[0].get("merke"), "model": (gen.get("handelsbetegnelse") or [None])[0],
+                "colour": colour, "year": year}
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return None
+
+
+async def lookup_gb(session, plate: str, key: str) -> dict[str, Any] | None:
+    status, d = await _get_json(session, "POST", "https://driver-vehicle-licensing.api.gov.uk/vehicle-enquiry/v1/vehicles",
+                                headers={"x-api-key": key}, json={"registrationNumber": plate})
+    _ok(status)
+    if status != 200 or not isinstance(d, dict):
+        return None
+    return {"make": d.get("make"), "model": None, "colour": d.get("colour"), "year": d.get("yearOfManufacture")}
+
+
+LOOKUPS = {"DK": (lookup_dk, "motorapi_key"), "NL": (lookup_nl, None), "NO": (lookup_no, "vegvesen_key"), "GB": (lookup_gb, "dvla_key")}
+
+
+async def key_works(hass: HomeAssistant, country: str, key: str) -> bool:
+    """A test call with a plate that doesn't exist: refused (401/403) is a wrong key; 'not found' is a working one."""
+    fn, _ = LOOKUPS.get(country, (None, None))
+    if not fn:
+        return True
+    try:
+        await fn(async_get_clientsession(hass), "ZZ99999", key)
+        return True
+    except PermissionError:
+        return False
+    except (aiohttp.ClientError, TimeoutError):
+        return False
+
+
+class Plates:
+    """Saved cars (Home Assistant's store), the new-car notification, its buttons, and the one lookup per saved car."""
+
+    def __init__(self, hass: HomeAssistant, entry) -> None:
+        self.hass, self.entry = hass, entry
+        self.store = Store(hass, 1, f"{DOMAIN}.plates_{entry.entry_id}")
+        self.saved: dict[str, dict[str, Any]] = {}
+        self._muted: dict[str, float] = {}  # plate -> until (memory only)
+        self._asked: dict[str, dict[str, Any]] = {}  # plate -> the visit it was asked about (memory only)
+
+    async def load(self) -> None:
+        self.saved = dict((await self.store.async_load() or {}).get("cars") or {})
+
+    def _save(self) -> None:
+        self.store.async_delay_save(lambda: {"cars": self.saved}, 1)
+
+    @property
+    def on(self) -> bool:
+        return bool(self.entry.options.get("plates"))
+
+    def cars_of(self, visit: dict[str, Any]) -> list[dict[str, Any]]:
+        """The visit's cars as shown anywhere: a saved one with its name and lookup; an unknown one without its plate."""
+        out = []
+        for c in visit.get("cars") or []:
+            p = normalise(c.get("plate"))
+            car = self.saved.get(p)
+            if car:
+                out.append({"plate": p, "name": car.get("name"), "display": display(car),
+                            **{k: car.get(k) for k in ("make", "model", "colour", "year")}})
+            else:
+                out.append({"plate": None, "name": None})  # an unknown plate's text never leaves memory
+        return out
+
+    @callback
+    def visit(self, visit: dict[str, Any]) -> None:
+        """Saved cars: last seen. A new plate (sure enough, not muted, not asked yet): one notification."""
+        if not self.on:
+            return
+        now = dt_util.utcnow().isoformat(timespec="seconds")
+        for c in visit.get("cars") or []:
+            p = normalise(c.get("plate"))
+            if not p:
+                continue
+            if p in self.saved:
+                self.saved[p]["last_seen"] = now
+                self._save()
+            elif (c.get("conf") or 0) >= MIN_CONF and self._muted.get(p, 0) < time.time() and p not in self._asked:
+                self._asked[p] = visit
+                if len(self._asked) > 50:
+                    self._asked.pop(next(iter(self._asked)))
+                self.hass.async_create_task(self._ask(p, visit))
+
+    def household(self) -> list[str]:
+        teacher = getattr(self.entry.runtime_data, "teacher", None)
+        return teacher.household() if teacher else []
+
+    def actions(self, plate: str, visit: dict[str, Any]) -> list[dict[str, Any]]:
+        """Never more than 3 (Android): the likeliest name, "Skriv navn" (typed in the notification), "Nej tak"."""
+        t = tx(self.hass.config.language)
+        names = self.household()
+        seen = [p.get("name") for p in visit.get("people") or [] if p.get("name") in names and not p.get("maybe")]
+        likely = (seen or names or [None])[0]
+        out = []
+        if likely:
+            out.append({"action": f"{SAVE}|{plate}|{likely}", "title": t["car"].format(name=likely)})
+        out.append({"action": f"{TYPE}|{plate}", "title": t["type"], "behavior": "textInput",
+                    "textInputButtonTitle": t["type"], "textInputPlaceholder": t["placeholder"]})
+        out.append({"action": f"{NO}|{plate}", "title": t["no"]})
+        return out[:3]
+
+    async def _ask(self, plate: str, visit: dict[str, Any]) -> None:
+        from .visits import signed, visit_path
+
+        notifier = self.entry.runtime_data.notifier
+        if not notifier or not notifier.targets:
+            return
+        t = tx(self.hass.config.language)
+        data: dict[str, Any] = {"tag": f"eufy_nest_plate_{plate}", "group": "eufy_nest", "actions": self.actions(plate, visit)}
+        if visit.get("picture"):
+            data["image"] = signed(self.hass, visit_path("visit", visit["id"]))
+        await notifier._notify({"title": t["new"].split(":")[0], "message": t["new"].format(plate=pretty(plate)), "data": data})
+
+    @callback
+    def listen(self) -> None:
+        self.entry.async_on_unload(self.hass.bus.async_listen("mobile_app_notification_action", self._event))
+
+    async def _event(self, event: Event) -> None:
+        a = str(event.data.get("action") or "")
+        if a.startswith(f"{SAVE}|"):
+            _, plate, name = a.split("|", 2)
+            await self.save(plate, tx(self.hass.config.language)["car"].format(name=name))
+        elif a.startswith(f"{TYPE}|"):
+            text = str(event.data.get("reply_text") or "").strip()
+            if text:
+                await self.save(a.split("|", 1)[1], text[:60])
+        elif a.startswith(f"{NO}|"):
+            self.no(a.split("|", 1)[1])
+
+    def no(self, plate: str) -> None:
+        """'Nej tak': forgotten at once - and not asked again for 24 hours (in memory only)."""
+        p = normalise(plate)
+        self._asked.pop(p, None)
+        self._muted[p] = time.time() + MUTE_S
+        self.hass.async_create_task(self.entry.runtime_data.notifier.clear(f"plate_{p}"))
+
+    async def save(self, plate: str, name: str) -> dict[str, Any]:
+        p = normalise(plate)
+        now = dt_util.utcnow().isoformat(timespec="seconds")
+        car = self.saved.get(p) or {"first_seen": now}
+        car.update({"name": name, "last_seen": now})
+        self.saved[p] = car
+        self._asked.pop(p, None)
+        self._save()
+        if not car.get("looked_up"):
+            await self.lookup(p)  # once, now that it's saved
+        notifier = self.entry.runtime_data.notifier
+        if notifier and notifier.targets:
+            await notifier._notify({"message": tx(self.hass.config.language)["saved"].format(name=display(self.saved[p])),
+                                    "data": {"tag": f"eufy_nest_plate_{p}", "alert_once": True}})
+        return self.saved[p]
+
+    async def lookup(self, plate: str) -> dict[str, Any] | None:
+        """The car's make, model, colour and year - by Home Assistant's country, once (or when asked). Saved plates only."""
+        p = normalise(plate)
+        car = self.saved.get(p)
+        if car is None:
+            return None  # never for an unknown plate
+        fn, keyname = LOOKUPS.get(str(self.hass.config.country or "").upper(), (None, None))
+        key = self.entry.options.get(keyname) if keyname else None
+        car["looked_up"] = True
+        if fn and (key or keyname is None):
+            try:
+                found = await fn(async_get_clientsession(self.hass), p, key)
+            except (PermissionError, aiohttp.ClientError, TimeoutError):
+                found = None
+                _LOGGER.warning("EufyNest: the car lookup didn't answer (wrong key, or no network)")
+            if found:
+                car.update({k: v for k, v in found.items() if v not in (None, "")})
+        self._save()
+        return car
+
+    def rename(self, plate: str, name: str) -> bool:
+        p = normalise(plate)
+        if p not in self.saved:
+            return False
+        self.saved[p]["name"] = name
+        self._save()
+        return True
+
+    def forget(self, plate: str) -> bool:
+        p = normalise(plate)
+        gone = self.saved.pop(p, None) is not None
+        self._save()
+        return gone

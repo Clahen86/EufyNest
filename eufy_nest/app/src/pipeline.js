@@ -5,6 +5,7 @@
  * the visit, not whatever the camera saw later.
  */
 const fs = require("node:fs");
+const { aggregate } = require("./plates");
 
 const MAX_EVENT_MS = 60e3;  // an event whose end Eufy never tells is taken as ended after this
 
@@ -17,6 +18,7 @@ class Pipeline {
     this.store = store;
     this.detector = detector;  // null: no detection (off by default)
     this.faces = faces;        // null or off: no faces (off by default)
+    this.plates = false;       // number plates: on only from Home Assistant (set_plates)
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
     this.now = now;
@@ -60,6 +62,11 @@ class Pipeline {
       if (out && await this.detector.saveFrame(file, hit.frame, out)) hit.file = `${clip.id}-${label}`;
     }
     const v = clip.visit ? this.visits.detected(clip.visit, clip.sn, res) : null;
+    if (v && this.plates && res.labels && res.labels.car) {
+      // a car on the clip: its plate, read on its best frame and the ones next to it (memory only)
+      const read = aggregate(await this.detector.readPlates(file, res.labels.car.frame, res.labels.car.box));
+      if (read) this.visits.plate(v.id, clip.sn, read);
+    }
     if (v && this.faces && res.labels && res.labels.person && res.labels.person.file) {
       const people = await this.faces.clip(v.id, clip.sn, [res.labels.person]);
       if (people) this.visits.people(v.id, people);

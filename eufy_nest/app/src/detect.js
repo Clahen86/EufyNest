@@ -26,8 +26,9 @@ class Detector {
    */
   constructor({ model = "/app/model/ssd_mobilenet_v1_12.onnx", ffmpeg = "ffmpeg", threads = 1, maxFrames = 8, limitMs = 20e3,
                 thresholds = THRESHOLDS, busy = cpuBusy, infer = null, frames = null,
-                yunet = "/app/model/face_detection_yunet_2023mar.onnx", sface = "/app/model/face_recognition_sface_2021dec.onnx" } = {}) {
-    Object.assign(this, { model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy, yunet, sface });
+                yunet = "/app/model/face_detection_yunet_2023mar.onnx", sface = "/app/model/face_recognition_sface_2021dec.onnx",
+                plateDet = "/app/model/ch_PP-OCRv5_mobile_det.onnx", plateOcr = "/app/model/cct_s_v2_global.onnx" } = {}) {
+    Object.assign(this, { model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy, yunet, sface, plateDet, plateOcr });
     this._infer = infer;
     this._frames = frames;  // (tests: async (file) -> [Buffer rgb])
     this.child = null;
@@ -137,6 +138,32 @@ class Detector {
     const r = await this._ask({ cmd: "faceprint", rgb: rgb.toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads }, this.limitMs);
     if (!r.ok || !r.faces) return null;
     return { print: r.print, score: r.score, size: r.size, ms: r.ms };
+  }
+
+  /**
+   * Number plates on a car: its best frame and the ones next to it, full size, cropped to the car's box. -> [{text, conf}]
+   * (the texts in memory only). Same low priority, skip-when-busy and time limit.
+   */
+  async readPlates(clipFile, frame, box) {
+    if (this.busy()) return [];
+    const t0 = Date.now();
+    const [y0, x0, y1, x1] = box;
+    const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
+    const reads = [];
+    for (const sec of [frame, frame - 0.5, frame + 0.5].filter((x) => x >= 0)) {
+      if (Date.now() - t0 > this.limitMs) break;
+      const rgb = await new Promise((ok) => {
+        const p = execFile(this.ffmpeg, ["-v", "error", "-ss", String(sec), "-i", clipFile, "-frames:v", "1",
+          "-vf", `crop=iw*${f(x1 - x0)}:ih*${f(y1 - y0)}:iw*${f(x0)}:ih*${f(y0)},scale=640:384`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+        { encoding: "buffer", maxBuffer: 640 * 384 * 3 + 1024 }, (err, out) => ok(err || out.length !== 640 * 384 * 3 ? null : out));
+        try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+      });
+      if (!rgb) continue;
+      await this._start();
+      const r = await this._ask({ cmd: "plates", rgb: rgb.toString("base64"), det: this.plateDet, ocr: this.plateOcr, threads: this.threads }, this.limitMs);
+      if (r.ok) reads.push(...r.reads.map((x) => ({ text: x.text, conf: x.conf })));
+    }
+    return reads;
   }
 
   stop() { if (this.child) { try { this.child.kill(); } catch (_e) { /* gone */ } this.child = null; } }

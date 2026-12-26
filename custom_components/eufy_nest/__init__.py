@@ -20,6 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .client import AddonClient, AddonError
 from .const import CARD_URL, DOMAIN, SIGNAL_UPDATE
+from .plates import Plates
 from .teach import Teacher, actions as teach_actions, needs_teaching
 from .visits import FileView, Notifier
 
@@ -33,6 +34,7 @@ class Runtime:
     unlisten: object
     notifier: Notifier | None = None
     teacher: Teacher | None = None
+    plates: Plates | None = None
 
 
 type EufyNestConfigEntry = ConfigEntry[Runtime]
@@ -81,6 +83,22 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             entry.runtime_data.teacher.forget_person(call.data["name"])
 
     hass.services.async_register(DOMAIN, "forget_face", forget_face, schema=vol.Schema({vol.Required("name"): cv.string}))
+
+    async def plate_service(call: ServiceCall) -> None:
+        """rename_plate / forget_plate / lookup_plate - saved cars only."""
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            p = entry.runtime_data.plates
+            if call.service == "rename_plate":
+                p.rename(call.data["plate"], call.data["name"])
+            elif call.service == "forget_plate":
+                p.forget(call.data["plate"])
+            else:
+                await p.lookup(call.data["plate"])
+
+    hass.services.async_register(DOMAIN, "rename_plate", plate_service,
+                                 schema=vol.Schema({vol.Required("plate"): cv.string, vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=60))}))
+    hass.services.async_register(DOMAIN, "forget_plate", plate_service, schema=vol.Schema({vol.Required("plate"): cv.string}))
+    hass.services.async_register(DOMAIN, "lookup_plate", plate_service, schema=vol.Schema({vol.Required("plate"): cv.string}))
     hass.services.async_register(DOMAIN, "teach_face", teach_face,
                                  schema=vol.Schema({vol.Required("visit_id"): cv.string, vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=60))}))
 
@@ -116,11 +134,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     def changed(kind: str, data: dict) -> None:
         if kind == "online" and data.get("online"):
             hass.async_create_task(send_faces(entry))  # the add-on (re)started: it hears the face settings again
+            hass.async_create_task(send_plates(entry))
         if kind == "health":
             _health_issue(hass, entry, client)
         if kind == "auth" and client.auth:
             entry.async_start_reauth(hass)  # Eufy asks for a code again (2FA or captcha): one form, not YAML
         if kind == "visit" and data.get("visit"):
+            plates.visit(data["visit"])
             notifier.visit(client, data["visit"])
         async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id), kind, data)
 
@@ -137,8 +157,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         return teach_actions(visit, teacher.household(), teacher.counts, hass.config.language)
 
     notifier.actions_for = buttons
-    entry.runtime_data = Runtime(client, client.listen(changed), notifier, teacher)
+    plates = Plates(hass, entry)
+    await plates.load()
+    client.plates = plates  # (the visit's cars as shown: saved names only)
+    entry.runtime_data = Runtime(client, client.listen(changed), notifier, teacher, plates)
     teacher.listen()
+    plates.listen()
+    await send_plates(entry)
     await send_faces(entry)
     entry.async_on_unload(entry.add_update_listener(_options_changed))
     _health_issue(hass, entry, client)
@@ -180,6 +205,13 @@ def _health_issue(hass: HomeAssistant, entry: EufyNestConfigEntry, client: Addon
         ir.async_delete_issue(hass, DOMAIN, issue)
 
 
+async def send_plates(entry: EufyNestConfigEntry) -> None:
+    try:
+        await entry.runtime_data.client.call("set_plates", enabled=bool(entry.options.get("plates")))
+    except AddonError:
+        pass
+
+
 async def send_faces(entry: EufyNestConfigEntry) -> None:
     """Faces to the add-on: on/off, CompreFace's address and key, the threshold and which cameras may - in its memory only."""
     o, client = entry.options, entry.runtime_data.client
@@ -196,6 +228,7 @@ async def send_faces(entry: EufyNestConfigEntry) -> None:
 
 async def _options_changed(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
     await send_faces(entry)
+    await send_plates(entry)
     entry.runtime_data.notifier.skip_known = bool(entry.options.get("notify_skip_known"))
     entry.runtime_data.notifier.targets = [t.removeprefix("notify.") for t in entry.options.get("notify") or []]
     if entry.options.get("notify_on"):

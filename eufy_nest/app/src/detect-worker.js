@@ -25,6 +25,26 @@ async function faceSession(name, file) {
 
 process.on("message", async (msg) => {
   try {
+    if (msg.cmd === "plates") {
+      // number plates: text boxes in the car (PP-OCRv5 det), the plate-shaped ones read (fast-plate-ocr) - texts back, nothing kept
+      const pl = require("./plates");
+      if (!ort) { ort = require("onnxruntime-web"); ort.env.wasm.numThreads = msg.threads || 1; ort.env.logLevel = "error"; }
+      const t0 = Date.now();
+      const rgb = Buffer.from(msg.rgb, "base64");
+      const det = await faceSession("platedet", msg.det);
+      const prob = (await det.run({ x: new ort.Tensor("float32", pl.detInput(rgb), [1, 3, pl.DET_H, pl.DET_W]) })).fetch_name_0.data;
+      const boxes = pl.textBoxes(prob, pl.DET_W, pl.DET_H).filter(pl.plateLike).slice(0, 4);
+      const reads = [];
+      if (boxes.length) {
+        const ocr = await faceSession("plateocr", msg.ocr);
+        const batch = new Uint8Array(boxes.length * 64 * 128 * 3);
+        boxes.forEach((b, i) => batch.set(pl.plateInput(rgb, pl.DET_W, pl.DET_H, b), i * 64 * 128 * 3));
+        const out = (await ocr.run({ input: new ort.Tensor("uint8", batch, [boxes.length, 64, 128, 3]) })).plate.data;
+        boxes.forEach((b, i) => reads.push({ ...pl.decodePlate(out.subarray(i * 370, (i + 1) * 370)), box: b }));
+      }
+      process.send({ id: msg.id, ok: true, reads, boxes: boxes.length, ms: Date.now() - t0 });
+      return;
+    }
     if (msg.cmd === "faceprint") {
       // built-in faces: YuNet finds the face and its points, SFace makes its print - only numbers go back
       const fp = require("./faceprint");

@@ -141,8 +141,15 @@ class EufyNestOptions(OptionsFlow):
         if user_input is not None:
             url = (user_input.get("compreface_url") or "").strip().rstrip("/")
             key = (user_input.get("compreface_key") or "").strip()
+            from .plates import LOOKUPS, key_works
+
+            country = str(self.hass.config.country or "").upper()
+            keyname = LOOKUPS.get(country, (None, None))[1]
+            plate_key = (user_input.get(keyname) or "").strip() if keyname else ""
             if (url or key) and not await self._compreface_ok(url, key):
                 errors["base"] = "compreface_failed"
+            elif plate_key and not await key_works(self.hass, country, plate_key):
+                errors["base"] = "plate_key_failed"
             else:
                 self._opts = {
                     **self.config_entry.options, "notify": list(user_input.get("notify") or []),
@@ -154,7 +161,10 @@ class EufyNestOptions(OptionsFlow):
                     "builtin_threshold": float(user_input.get("builtin_threshold") or 0.363),
                     "presence": bool(user_input.get("presence")),
                     "household": [n.strip() for n in user_input.get("household") or [] if n and n.strip()],
-                    "household_persons": list(user_input.get("household_persons") or [])}
+                    "household_persons": list(user_input.get("household_persons") or []),
+                    "plates": bool(user_input.get("plates"))}
+                if keyname:
+                    self._opts[keyname] = plate_key
                 if self._opts["presence"]:
                     return await self.async_step_presence()  # which camera watches what
                 return self.async_create_entry(data=self._opts)
@@ -183,7 +193,14 @@ class EufyNestOptions(OptionsFlow):
             vol.Optional("household", default=list(o.get("household") or [])): TextSelector(TextSelectorConfig(multiple=True)),
             vol.Optional("household_persons", default=list(o.get("household_persons") or [])): EntitySelector(
                 EntitySelectorConfig(domain="person", multiple=True)),
+            # number plates (off by default): only the ones you save are kept, and looked up once in your country
+            vol.Optional("plates", default=bool(o.get("plates"))): bool,
         })
+        from .plates import LOOKUPS
+
+        keyname = LOOKUPS.get(str(self.hass.config.country or "").upper(), (None, None))[1]
+        if keyname:
+            schema = schema.extend({vol.Optional(keyname, description={"suggested_value": o.get(keyname) or ""}): str})
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
 
     def _cameras(self) -> dict[str, str]:

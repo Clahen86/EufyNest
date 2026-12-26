@@ -6,6 +6,12 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.8.0 – not released
+- Number plates (off by default, needs detection): read on the cars the detection finds - PaddleOCR's text detector and fast-plate-ocr's reader, on the car's best frames, the most common read wins
+- A new car gets one notification with its picture: "Ny bil: AB 12 345 – vil du gemme den?" - save it as a household member's car, type a name in the notification, or "Nej tak" (forgotten, and not asked again for a day)
+- A saved car is looked up once in your country (Denmark MotorAPI.dk, the Netherlands RDW, Norway Statens vegvesen, UK DVLA - your own key, checked in the options) and shown as "Mors bil (hvid Tesla Model 3)" - your name always first
+- rename_plate, forget_plate and lookup_plate; an unknown plate's text is never written to disk, a log or an entity
+
 ## 0.7.2 – 2026-12-26
 - The app is built: the test setup on GitHub is fixed (a too new Bluetooth package for Home Assistant's test tools, and a test that depended on timing)
 

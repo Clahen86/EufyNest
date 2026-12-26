@@ -84,7 +84,7 @@ async function main() {
   const pipeline = new Pipeline({ bridge, visits, queue, store, detector, faces });
   store.prune();
   setInterval(() => store.prune(), 3600e3).unref();
-  const api = new Api({ bridge, live, watchdog, token: tok, version: VERSION, liveMax: o.live_max_seconds || 120, visits, store, queue, detector, faces });
+  const api = new Api({ bridge, live, watchdog, token: tok, version: VERSION, liveMax: o.live_max_seconds || 120, visits, store, queue, detector, faces, pipeline });
   await api.listen(PORT);
   console.log(`EufyNest ${VERSION} on port ${PORT}`);
   await announce(tok);
