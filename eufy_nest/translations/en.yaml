@@ -19,6 +19,9 @@ configuration:
   clips:
     name: Fetch clips after events
     description: The clip the camera recorded is fetched from the HomeBase after each event - no camera is woken. Off, it's only the cameras.
+  keep_ready:
+    name: Keep the stream ready
+    description: For cameras on mains with "Always live" on - their stream is kept running for others (Frigate later), started again by itself. Never a battery or solar camera's. Off by default - then nothing runs while nobody watches. Untested on mains cameras.
   clip_hours:
     name: Keep clips (hours)
     description: Then they're deleted. 0 - deleted right after they're opened. Default 24.

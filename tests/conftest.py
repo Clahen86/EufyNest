@@ -10,15 +10,19 @@ import pytest
 STATION = "T8030P0000000001"
 CAM = "T8173P0000000002"
 BELL = "T8224P0000000003"
+MAINS = "T8410P0000000004"
 
 
 def devices() -> dict[str, dict[str, Any]]:
     return {
         CAM: {"sn": CAM, "name": "Garden", "model": "T8173", "stationSerialNumber": STATION, "battery": 80, "chargingStatus": 1,
               "powerSource": 1, "wifiSignalLevel": 3, "wifiRssi": -60, "state": 1, "camera": True, "doorbell": False,
-              "battery_powered": True, "snapshot_at": 1},
+              "battery_powered": True, "snapshot_at": 1, "power": "solar", "rtsp_url": "rtsp://10.0.0.9/live0"},
         BELL: {"sn": BELL, "name": "Door", "model": "T8224", "stationSerialNumber": STATION, "battery": 0, "chargingStatus": 0,
-               "wifiSignalLevel": 2, "wifiRssi": -65, "state": 3, "camera": True, "doorbell": True, "battery_powered": True},
+               "wifiSignalLevel": 2, "wifiRssi": -65, "state": 3, "camera": True, "doorbell": True, "battery_powered": True,
+               "power": "battery"},
+        MAINS: {"sn": MAINS, "name": "Garage", "model": "T8410", "stationSerialNumber": STATION, "wifiSignalLevel": 4, "state": 1,
+                "camera": True, "doorbell": False, "battery_powered": False, "power": "mains", "rtsp_url": "rtsp://10.0.0.8/live0"},
     }
 
 
@@ -43,6 +47,7 @@ class FakeAddon:
         self.features = {"clips": True}
         self.live_max = 120
         self.files: dict[tuple[str, str], bytes] = {}
+        self.always_live: dict[str, bool] = {}
         self._listeners = []
         FakeAddon.instances.append(self)
 

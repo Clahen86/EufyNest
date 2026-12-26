@@ -60,7 +60,8 @@ async function main() {
   const watchdog = new Watchdog(bridge, { probeMs: Math.max(5, o.check_minutes || 10) * 60e3 }).attach(bridge);
   bridge.on("error", (e) => console.log(`eufy: ${(e && e.message) || e}`));
   watchdog.on("status", (sn, st) => console.log(`station ${sn.slice(-4)}: ${st.state}${st.problem ? ` (${st.problem})` : ""}`));
-  const live = new Live(bridge, { maxSeconds: o.live_max_seconds || 120 });
+  const live = new Live(bridge, { maxSeconds: o.live_max_seconds || 120, keepReady: !!o.keep_ready });
+  bridge.on("device", () => live.keepUpdate());  // (what a camera runs on can arrive after Home Assistant set the switch)
   // Visits always (cheap: a few numbers per event); clips only when turned on - basic mode is just the cameras
   const visits = new Visits({ gapMs: (o.visit_gap_seconds || 90) * 1000, info: (sn) => bridge.device(sn) });
   const store = new ClipStore(path.join(DATA, "clips"), { hours: o.clip_hours ?? 24, maxMb: o.clip_max_mb || 500 });

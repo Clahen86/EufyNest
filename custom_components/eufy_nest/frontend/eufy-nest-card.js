@@ -1,13 +1,15 @@
 /* EufyNest card: without "entity" every EufyNest camera in a grid (tap one for it big, with Live); with "entity" one
  * camera - its last picture, battery, last event and a Live button.
  * A battery camera's live video runs only while this card is really on screen (IntersectionObserver + the page being
- * visible) and at most 60 seconds: out of sight it stops at once, so the camera goes back to sleep. */
+ * visible) and at most its time: out of sight it stops at once, so the camera goes back to sleep.
+ * A camera with "Always live" on (by itself for mains cameras) is live in the grid by itself while its tile is on screen,
+ * with no time limit - and still stops the moment it's out of sight. */
 const T = {
   da: { all: "Kameraer", close: "Luk", live: "Live", stop: "Stop", battery: "Batteri", last: "Seneste", motion: "bevægelse", person: "person", ring: "ringede",
-        pet: "dyr", vehicle: "bil", never: "Ingen hændelser endnu", offline: "Offline", lowOff: "Offline – lavt batteri", charging: "lader", ago: "siden",
+        pet: "dyr", vehicle: "bil", never: "Ingen hændelser endnu", offline: "Offline", lowOff: "Offline – lavt batteri", charging: "lader", ago: "siden", mains: "fast strøm",
         s: "sek.", m: "min.", h: "t.", d: "d." },
   en: { all: "Cameras", close: "Close", live: "Live", stop: "Stop", battery: "Battery", last: "Last", motion: "motion", person: "person", ring: "rang",
-        pet: "pet", vehicle: "vehicle", never: "No events yet", offline: "Offline", lowOff: "Offline – low battery", charging: "charging", ago: "ago",
+        pet: "pet", vehicle: "vehicle", never: "No events yet", offline: "Offline", lowOff: "Offline – low battery", charging: "charging", ago: "ago", mains: "mains",
         s: "s", m: "min", h: "h", d: "d" },
 };
 const MAX_LIVE_MS = 300000;  // the most the add-on allows (its own setting decides, 2 minutes by default)
@@ -49,6 +51,7 @@ class EufyNestCard extends HTMLElement {
       this._inView = entries.some((e) => e.isIntersecting && e.intersectionRatio > 0.2);
       if (!this._inView) this._stopLive();
       // opened from the grid: live by itself once it is really on screen - once (stopped by hand or by time: stays off)
+      else if (this._always()) this._startLive();
       else if (this._config.autostart && !this._autoDone && this._hass) { this._autoDone = true; this._startLive(); }
     }, { threshold: [0, 0.2, 0.5] });
     this._io.observe(this);
@@ -108,8 +111,9 @@ class EufyNestCard extends HTMLElement {
     badge.hidden = !this._live;
     badge.textContent = "● LIVE";
     const bat = r.querySelector(".bat");
-    bat.hidden = !(a.battery_powered && a.battery != null);
-    bat.textContent = `${t.battery} ${a.battery}%${this._charging(st) ? ` · ${t.charging}` : ""}`;
+    const mains = a.power_source === "mains";
+    bat.hidden = !(mains || (a.battery_powered && a.battery != null));
+    bat.textContent = mains ? t.mains : `${t.battery} ${a.battery}%${this._charging(st) ? ` · ${t.charging}` : ""}`;
     const off = r.querySelector(".off");
     off.hidden = st.state !== "unavailable";
     off.textContent = this._lowOffline(st) ? t.lowOff : t.offline;
@@ -125,6 +129,7 @@ class EufyNestCard extends HTMLElement {
   }
 
   _charging() { const c = this._related("charging") || this._related("lader"); return c && c.state === "on"; }
+  _always() { const st = this._hass && this._hass.states[this._config.entity]; return !!(st && st.attributes.always_live); }
   _lowOffline() { const b = this._related("battery") || this._related("batteri"); return b && b.attributes && b.attributes.offline_low_battery; }
 
   async _startLive() {
@@ -141,7 +146,7 @@ class EufyNestCard extends HTMLElement {
     this._root.querySelector(".media").appendChild(card);
     clearTimeout(this._max);
     const st = this._hass.states[this._config.entity], secs = this._config.max_live || (st && st.attributes.live_max) || 120;
-    this._max = setTimeout(() => this._stopLive(), Math.min(secs * 1000, MAX_LIVE_MS));
+    if (!this._always()) this._max = setTimeout(() => this._stopLive(), Math.min(secs * 1000, MAX_LIVE_MS));  // always live: no limit
     this._render();
   }
 
@@ -206,6 +211,8 @@ class EufyNestGrid extends HTMLElement {
       .tile .b{position:absolute;top:6px;right:6px;background:rgba(0,0,0,.55);color:#fff;border-radius:10px;padding:1px 7px;font-size:11px}
       .tile .b.low{background:var(--error-color,#c62828)}
       .tile.off img{filter:grayscale(1) brightness(.5)}
+      .tile .lv{position:absolute;inset:0;pointer-events:none}
+      .tile .lv hui-picture-entity-card,.tile .lv>*{height:100%}
       .big{margin-bottom:10px}
     </style><ha-card><div class="head"><span class="title"></span><button class="close" hidden></button></div>
     <div class="big"></div><div class="grid"></div></ha-card>`;
@@ -239,6 +246,7 @@ class EufyNestGrid extends HTMLElement {
       grid.dataset.key = key;
       grid.innerHTML = cams.map((e) => `<button class="tile" data-e="${e}"><img alt=""><span class="b" hidden></span><span class="n"></span></button>`).join("");
       grid.querySelectorAll(".tile").forEach((b) => b.addEventListener("click", () => this._open(this._sel === b.dataset.e ? null : b.dataset.e)));
+      this._watchTiles(grid);
     }
     grid.querySelectorAll(".tile").forEach((b) => {
       const st = this._hass.states[b.dataset.e];
@@ -255,12 +263,73 @@ class EufyNestGrid extends HTMLElement {
       sub.textContent = st.state === "unavailable" ? t.offline : when ? `${a.last_event ? `${t[a.last_event] || a.last_event} · ` : ""}${EufyNestCard.prototype._ago.call(this, when)} ${t.ago}` : t.never;
       b.querySelector(".n").append(name, sub);
       const bat = b.querySelector(".b");
-      bat.hidden = !(a.battery_powered && a.battery != null);
-      bat.textContent = `${a.battery}%`;
-      bat.classList.toggle("low", Number(a.battery) <= 20);
+      const mains = a.power_source === "mains";
+      bat.hidden = !(mains || (a.battery_powered && a.battery != null));
+      bat.textContent = mains ? t.mains : `${a.battery}%`;
+      bat.classList.toggle("low", !mains && Number(a.battery) <= 20);
       b.classList.toggle("off", st.state === "unavailable");
       b.style.outline = this._sel === b.dataset.e ? "2px solid var(--primary-color)" : "";
     });
+    this._liveTiles();
+  }
+
+  /* "Always live" tiles: live by themselves while on screen and the page is visible - out of sight, stopped at once. */
+  _watchTiles(grid) {
+    if (this._tio) this._tio.disconnect();
+    this._seen = new Set();
+    this._tio = new IntersectionObserver((entries) => {
+      for (const en of entries) {
+        const e = en.target.dataset.e;
+        if (en.isIntersecting && en.intersectionRatio > 0.2) this._seen.add(e); else this._seen.delete(e);
+      }
+      this._liveTiles();
+    }, { threshold: [0, 0.2, 0.5] });
+    grid.querySelectorAll(".tile").forEach((b) => this._tio.observe(b));
+    if (!this._vis) {
+      this._vis = () => this._liveTiles();
+      document.addEventListener("visibilitychange", this._vis);
+    }
+  }
+
+  async _liveTiles() {
+    if (!this._root || !this._hass) return;
+    const shown = document.visibilityState === "visible";
+    for (const b of this._root.querySelectorAll(".tile")) {
+      const e = b.dataset.e, st = this._hass.states[e];
+      const want = shown && this._seen && this._seen.has(e) && st && st.state !== "unavailable"
+        && st.attributes.always_live && this._sel !== e;  // (the one opened big has its own live)
+      const lv = b.querySelector(".lv");
+      if (want && !lv) {
+        const box = document.createElement("div");
+        box.className = "lv";
+        b.appendChild(box);
+        this._hass.callService("eufy_nest", "start_live", { entity_id: e }).catch(() => {});
+        const helpers = await window.loadCardHelpers();
+        if (!box.isConnected) continue;
+        const card = helpers.createCardElement({ type: "picture-entity", entity: e, camera_view: "live", show_name: false, show_state: false });
+        card.hass = this._hass;
+        box.appendChild(card);
+      } else if (!want && lv) {
+        lv.remove();
+        this._hass.callService("eufy_nest", "stop_live", { entity_id: e }).catch(() => {});
+      } else if (lv && lv.firstChild) {
+        lv.firstChild.hass = this._hass;
+      }
+    }
+  }
+
+  disconnectedCallback() {
+    if (this._tio) this._tio.disconnect();
+    if (this._vis) { document.removeEventListener("visibilitychange", this._vis); this._vis = null; }
+    if (this._root) for (const lv of this._root.querySelectorAll(".tile .lv")) {
+      const e = lv.parentElement.dataset.e;
+      lv.remove();
+      if (this._hass) this._hass.callService("eufy_nest", "stop_live", { entity_id: e }).catch(() => {});
+    }
+  }
+
+  connectedCallback() {
+    if (this._root) { const g = this._root.querySelector(".grid"); if (g) this._watchTiles(g); }
   }
 }
 

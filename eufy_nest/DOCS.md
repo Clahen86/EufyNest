@@ -17,6 +17,13 @@ Eufy cameras, doorbells and HomeBase in Home Assistant. Not made by or affiliate
 - **At most (MB)**: clips never take more than this; the oldest go first (default 500).
 - **One visit**: events from all cameras this many seconds apart are one visit, with one notification (default 90).
 
+- **Keep the stream ready** (off by default): for cameras on mains with *Always live* on - their stream is kept running
+  for others (Frigate later) and started again by itself. Never a battery or solar camera's.
+
+**Always live** is a switch on each camera in Home Assistant. It is on by itself for cameras on mains power and off for
+battery and solar cameras (solar is still a battery camera: it sleeps). What a camera runs on is what Eufy says; when that
+isn't certain, it counts as battery. *Mains handling is not tested on real mains cameras yet.*
+
 Notifications are picked in the integration: *Devices & services → EufyNest → Configure* - one notification per visit to the
 phones you choose, updated as more happens.
 

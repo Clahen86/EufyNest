@@ -33,6 +33,7 @@ class AddonClient:
         self.live_max = 120  # seconds: the add-on's own limit, the card stops at the same time
         self.visits: dict[str, dict[str, Any]] = {}  # id -> visit, the add-on's last ones
         self.features: dict[str, bool] = {}
+        self.always_live: dict[str, bool] = {}  # sn -> Home Assistant's "always live" switch
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._ids = itertools.count(1)
         self._wait: dict[int, asyncio.Future] = {}

@@ -7,7 +7,8 @@
  *   GET  /clip/<id>.mp4          a fetched clip (Range supported, for phones)
  *   GET  /visit/<id>.jpg         a visit's best picture
  *   WS   /ws                     {id, cmd, ...} -> {id, ok, result|error}; events pushed as {event, ...}
- * Commands: state, login {code|captcha}, set_guard_mode {sn, mode}, live_start {sn}, live_stop {sn}, health
+ * Commands: state, login {code|captcha}, set_guard_mode {sn, mode}, set_always_live {sn, on}, live_start {sn}, live_stop {sn},
+ *           health
  */
 const http = require("node:http");
 const fs = require("node:fs");
@@ -147,7 +148,7 @@ class Api {
     switch (msg.cmd) {
       case "state":
         return { ...this.bridge.state(), health: this.watchdog ? this.watchdog.all() : {}, version: this.version, live_max: this.liveMax,
-                 visits: this.visits ? this.visits.list() : [], features: { clips: !!this.queue } };
+                 visits: this.visits ? this.visits.list() : [], features: { clips: !!this.queue, keep_ready: !!this.live.keepReady } };
       case "health":
         return this.watchdog ? this.watchdog.all() : {};
       case "login":
@@ -157,6 +158,10 @@ class Api {
         if (!SN.test(String(msg.sn || ""))) throw new Error("bad station");
         await this.bridge.setGuardMode(msg.sn, msg.mode);
         return {};
+      case "set_always_live":
+        if (!SN.test(String(msg.sn || ""))) throw new Error("bad camera");
+        this.live.setAlways(msg.sn, !!msg.on);
+        return { always: [...this.live.always], kept: [...this.live.kept.keys()] };
       case "live_start":
         if (SN.test(String(msg.sn || ""))) this.live.allow(msg.sn);
         return {};

@@ -96,6 +96,21 @@
           }
         }
       }
+    },
+    "switch": {
+      "always_live": {
+        "name": "Altid live",
+        "state_attributes": {
+          "power_source": {
+            "name": "Power",
+            "state": {
+              "mains": "Fast strøm",
+              "solar": "Sol",
+              "battery": "Batteri"
+            }
+          }
+        }
+      }
     }
   },
   "issues": {

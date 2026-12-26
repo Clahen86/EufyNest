@@ -96,6 +96,21 @@
           }
         }
       }
+    },
+    "switch": {
+      "always_live": {
+        "name": "Always live",
+        "state_attributes": {
+          "power_source": {
+            "name": "Power",
+            "state": {
+              "mains": "Mains",
+              "solar": "Solar",
+              "battery": "Battery"
+            }
+          }
+        }
+      }
     }
   },
   "issues": {

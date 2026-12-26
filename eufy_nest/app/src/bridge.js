@@ -7,13 +7,14 @@
  * Only the last picture per camera is kept, on disk - no clips, no history.
  */
 const { EventEmitter } = require("node:events");
+const { classify } = require("./power");
 const fs = require("node:fs");
 const path = require("node:path");
 
 // What Home Assistant gets of a device: the rest of Eufy's ~100 properties stay here.
 const DEVICE_PROPS = ["name", "model", "serialNumber", "stationSerialNumber", "softwareVersion", "battery", "batteryTemperature",
   "chargingStatus", "powerSource", "wifiSignalLevel", "wifiRssi", "state", "enabled", "motionDetected", "personDetected",
-  "personName", "petDetected", "vehicleDetected", "ringing"];
+  "personName", "petDetected", "vehicleDetected", "ringing", "rtspStream"];
 const STATION_PROPS = ["name", "model", "serialNumber", "softwareVersion", "guardMode", "currentMode", "storageInfoEmmc", "storageInfoHdd"];
 // Events passed on (state true when it starts, false when Eufy says it's over)
 const EVENTS = { "device motion detected": "motion", "device person detected": "person", "device rings": "ring",
@@ -98,7 +99,7 @@ class Bridge extends EventEmitter {
     c.on("device removed", (d) => { this.devices.delete(d.getSerial()); this.emit("removed", d.getSerial()); });
     c.on("device property changed", (d, name, value) => {
       if (name === "picture") { this._picture(d.getSerial(), value); return; }
-      if (DEVICE_PROPS.includes(name)) this.emit("device", this.device(d.getSerial()));
+      if (DEVICE_PROPS.includes(name) || name === "rtspStreamUrl") this.emit("device", this.device(d.getSerial()));
     });
     c.on("station property changed", (s, name) => {
       if (STATION_PROPS.includes(name)) this.emit("station", this.station(s.getSerial()));
@@ -152,10 +153,17 @@ class Bridge extends EventEmitter {
   device(sn) {
     const d = (this.devices.get(sn) || {}).obj;
     if (!d) return null;
-    const props = pick(d.getProperties(), DEVICE_PROPS);
+    const all = d.getProperties();
+    const props = pick(all, DEVICE_PROPS);
     const is = (f) => { try { return !!d[f](); } catch (_e) { return false; } };
-    return { sn, ...props, camera: is("isCamera"), doorbell: is("isDoorbell"), battery_powered: is("hasBattery"),
-             snapshot_at: this.snapAt.get(sn) || null };
+    // hasBattery as Eufy says it - unknown (it threw) is not "no battery": then it counts as a battery camera
+    let battery = null;
+    try { const b = d.hasBattery(); battery = typeof b === "boolean" ? b : null; } catch (_e) { battery = null; }
+    const power = classify(battery, all);
+    // The camera's own RTSP (only used for mains cameras: the HomeBase isn't loaded). Over this socket only, never an attribute.
+    const rtsp = all.rtspStream === true && typeof all.rtspStreamUrl === "string" && /^rtsps?:\/\//.test(all.rtspStreamUrl) ? all.rtspStreamUrl : null;
+    return { sn, ...props, camera: is("isCamera"), doorbell: is("isDoorbell"), battery_powered: battery !== false || power !== "mains",
+             power, rtsp_url: rtsp, snapshot_at: this.snapAt.get(sn) || null };
   }
 
   station(sn) {

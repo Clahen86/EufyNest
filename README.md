@@ -24,6 +24,10 @@ the batteries.
   and everything the cameras see close together as one visit, with **one notification per visit** that is updated
   instead of sent again. Clips are deleted after 24 hours and never take more than 500 MB.
 
+- **Cameras on mains power always live** (an *Always live* switch per camera, on by itself only for mains cameras): live
+  in the grid by itself while on screen, no time limit, straight from the camera's own RTSP when it has it. Battery and
+  solar cameras are never streamed by themselves. *Not tested on mains cameras yet.*
+
 Coming later, each one you can turn on or leave off: person/car/animal detection, faces, and who is home. Left off,
 EufyNest is just your cameras in Home Assistant.
 

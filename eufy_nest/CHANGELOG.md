@@ -1,5 +1,11 @@
 # Changelog – EufyNest
 
+## 0.3.0 – not released
+- Cameras on mains power can be always live: an "Always live" switch per camera - on by itself for mains cameras, off for battery and solar; you can turn it either way, and it's kept across restarts
+- Always live: the camera is live in the grid by itself while it's on screen, with no time limit - and still stops when nobody watches. A mains camera with its own RTSP is streamed straight from the camera, so the HomeBase isn't loaded
+- "Keep the stream ready" (add-on option, off by default): a mains camera's stream is kept running for others, and started again by itself. Never a battery or solar camera's
+- What a camera runs on is read from Eufy itself ("mains", "solar", "battery") and shown on the tile; anything not sure counts as battery. Not tested on mains cameras yet
+
 ## 0.2.0 – not released
 - Clips after events (turn on "Fetch clips"): the clip the camera recorded is fetched from the HomeBase once the event has ended - no camera is woken. Video and sound copied into an mp4, one at a time, kept 24 hours and never more than 500 MB (both can be changed)
 - Visits: what all cameras see within 90 seconds is one visit - the cameras in order, whether it rang, its best picture (the doorbell's first)

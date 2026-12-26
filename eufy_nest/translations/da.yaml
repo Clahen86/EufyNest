@@ -19,6 +19,9 @@ configuration:
   clips:
     name: Hent klip efter hændelser
     description: Klippet, kameraet optog, hentes fra HomeBase'en efter hver hændelse - intet kamera vækkes. Slået fra er det kun kameraerne.
+  keep_ready:
+    name: Hold streamen klar
+    description: For kameraer på fast strøm med "Altid live" slået til - streamen holdes kørende for andre (senere Frigate) og startes igen af sig selv. Aldrig et batteri- eller solkamera. Slået fra som standard - så kører intet, når ingen kigger. Ikke prøvet på kameraer med fast strøm.
   clip_hours:
     name: Gem klip (timer)
     description: Derefter slettes de. 0 - slettes lige efter, de er åbnet. Standard 24.

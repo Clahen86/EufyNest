@@ -4,16 +4,21 @@
  *  - it starts when Home Assistant (or the card) opens /live/<sn>.ts, never by itself
  *  - it stops when nobody has read from it for `idleMs`, and after `maxSeconds` whatever happens
  * Eufy's raw stream (H.264/H.265 + AAC) is wrapped as MPEG-TS by ffmpeg - copied, not re-encoded, so it costs little.
+ *
+ * "Always live" (a switch per camera in Home Assistant: on by itself for mains cameras): no time limit and no pause after a
+ * stop - it still stops when nobody watches. Only with "keep the stream ready" (an add-on option, off by default) is a
+ * mains camera's stream kept running for others (Frigate later), restarted by itself. Never a battery or solar camera's.
  */
 const { spawn } = require("node:child_process");
 
 // After a stop, Home Assistant's stream keeps trying the address for up to 5 minutes - it would wake the camera again.
 // So a stopped camera stays paused this long, unless the card (or a person) asks for live again (allow()).
 const PAUSE_MS = 360e3;
+const KEEP_BACKOFF_MS = [10e3, 30e3, 60e3, 300e3];  // a kept-ready stream that stopped is started again after these
 
 class Live {
   constructor(bridge, { maxSeconds = 60, idleMs = 10e3, startMs = 25e3, pauseMs = PAUSE_MS, ffmpeg = "ffmpeg", spawnFn = spawn,
-                        now = Date.now } = {}) {
+                        now = Date.now, keepReady = false, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
     this.bridge = bridge;
     this.maxSeconds = maxSeconds;
     this.idleMs = idleMs;
@@ -23,6 +28,11 @@ class Live {
     this.pauseMs = pauseMs;
     this.now = now;
     this.paused = new Map();  // sn -> until (ms)
+    this.always = new Set();  // cameras with "always live" on (from Home Assistant's switch)
+    this.keepReady = keepReady;
+    this.kept = new Map();    // sn -> {tries, timer} for kept-ready streams
+    this.setTimer = setTimer;
+    this.clearTimer = clearTimer;
     this.runs = new Map();  // sn -> {readers:Set, proc, started, waiting:[], idle, max}
     bridge.on("live_start", (sn, meta, video, audio) => this._began(sn, meta, video, audio));
     bridge.on("live_stop", (sn) => this._ended(sn));
@@ -30,10 +40,53 @@ class Live {
 
   running() { return [...this.runs.keys()]; }
 
+  power(sn) { const d = this.bridge.device ? this.bridge.device(sn) : null; return (d && d.power) || "battery"; }
+
+  /** Home Assistant's "always live" switch for one camera. */
+  setAlways(sn, on) {
+    if (on) { this.always.add(sn); this.paused.delete(sn); } else this.always.delete(sn);
+    if (on && this.runs.get(sn) && this.runs.get(sn).max) { clearTimeout(this.runs.get(sn).max); this.runs.get(sn).max = null; }
+    this.keepUpdate();
+  }
+
+  /** Which streams are kept ready: mains + always live + the add-on's "keep ready" option. Nothing else, ever. */
+  shouldKeep(sn) { return this.keepReady && this.always.has(sn) && this.power(sn) === "mains"; }
+
+  keepUpdate() {
+    for (const sn of [...this.kept.keys()]) if (!this.shouldKeep(sn)) this._unkeep(sn);
+    for (const sn of this.always) if (this.shouldKeep(sn) && !this.kept.has(sn)) this._keep(sn);
+  }
+
+  _keep(sn) {
+    const k = this.kept.get(sn) || { tries: 0, timer: null, sink: null };
+    this.kept.set(sn, k);
+    if (this.runs.has(sn)) return;
+    // a reader that is always there - so "nobody watches" never stops it
+    const sink = { write() {}, end() {}, on() {} };
+    k.sink = sink;
+    this.open(sn, sink).then(() => { k.tries = 0; }).catch(() => this._again(sn));
+  }
+
+  _again(sn) {
+    const k = this.kept.get(sn);
+    if (!k || !this.shouldKeep(sn) || k.timer) return;
+    const wait = KEEP_BACKOFF_MS[Math.min(k.tries, KEEP_BACKOFF_MS.length - 1)];
+    k.tries += 1;
+    k.timer = this.setTimer(() => { k.timer = null; if (this.shouldKeep(sn)) this._keep(sn); }, wait);
+  }
+
+  _unkeep(sn) {
+    const k = this.kept.get(sn);
+    this.kept.delete(sn);
+    if (k && k.timer) this.clearTimer(k.timer);
+    const run = this.runs.get(sn);
+    if (run && k && k.sink) { run.readers.delete(k.sink); if (!run.readers.size) this.stop(sn, "unkept"); }
+  }
+
   /** A reader wants the stream: resolves with the run once video flows, rejects if the camera doesn't start. */
   async open(sn, res) {
     let run = this.runs.get(sn);
-    if (!run && (this.paused.get(sn) || 0) > this.now()) throw new Error("paused");
+    if (!run && !this.always.has(sn) && (this.paused.get(sn) || 0) > this.now()) throw new Error("paused");
     if (!run) {
       run = { readers: new Set(), proc: null, started: null, waiting: [], idle: null, max: null };
       this.runs.set(sn, run);
@@ -43,7 +96,8 @@ class Live {
         this.runs.delete(sn);
         throw e;
       }
-      run.max = setTimeout(() => this.stop(sn, "max"), this.maxSeconds * 1000);
+      // always live: no time limit (it still stops when nobody watches)
+      run.max = this.always.has(sn) ? null : setTimeout(() => this.stop(sn, "max"), this.maxSeconds * 1000);
     }
     if (run.idle) { clearTimeout(run.idle); run.idle = null; }
     run.readers.add(res);
@@ -53,7 +107,7 @@ class Live {
         run.waiting.push(() => { clearTimeout(t); ok(); });
       }).catch((e) => { this.stop(sn, "no_start"); throw e; });
     }
-    res.on("close", () => this._left(sn, res));
+    if (res.on) res.on("close", () => this._left(sn, res));
     return run;
   }
 
@@ -88,18 +142,24 @@ class Live {
   /** Live asked for on purpose (the card's Live button): a pause after the last stop doesn't hold it back. */
   allow(sn) { this.paused.delete(sn); }
 
-  stop(sn, _why) {
+  stop(sn, why) {
     const run = this.runs.get(sn);
     if (!run) return;
     this.runs.delete(sn);
-    this.paused.set(sn, this.now() + this.pauseMs);
+    if (!this.always.has(sn)) this.paused.set(sn, this.now() + this.pauseMs);
     for (const t of [run.idle, run.max]) if (t) clearTimeout(t);
     try { run.proc && run.proc.kill("SIGTERM"); } catch (_e) { /* gone */ }
     for (const r of run.readers) { try { r.end(); } catch (_e) { /* gone */ } }
     this.bridge.stopLive(sn);
+    // a kept-ready stream that stopped by itself (the camera, ffmpeg, the network) comes back - not when it was let go
+    if (this.kept.has(sn) && !["unkept", "shutdown", "asked"].includes(why)) this._again(sn);
   }
 
-  stopAll() { for (const sn of this.running()) this.stop(sn, "shutdown"); }
+  stopAll() {
+    for (const sn of [...this.kept.keys()]) { const k = this.kept.get(sn); if (k.timer) this.clearTimer(k.timer); }
+    this.kept.clear();
+    for (const sn of this.running()) this.stop(sn, "shutdown");
+  }
 }
 
-module.exports = { Live, PAUSE_MS };
+module.exports = { Live, PAUSE_MS, KEEP_BACKOFF_MS };
