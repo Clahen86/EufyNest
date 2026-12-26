@@ -31,9 +31,9 @@ ENOUGH, ENOUGH_NIGHT = 5, 1
 MAX_ACTIONS = 3  # Android's limit
 
 TEXT = {
-    "da": {"is": "Det er {name}", "unknown": "Ukendt", "others": "Flere navne", "learnt": "Lært: {name} ✓",
+    "da": {"is": "{name}", "unknown": "Ukendt", "others": "Flere…", "ask": "Hvem er det?", "learnt": "Lært: {name} ✓",
            "count": "lært {n} billeder ({night} om natten)", "more": "flere billeder hjælper - også om natten"},
-    "en": {"is": "It's {name}", "unknown": "Unknown", "others": "More names", "learnt": "Learnt: {name} ✓",
+    "en": {"is": "{name}", "unknown": "Unknown", "others": "More…", "ask": "Who is it?", "learnt": "Learnt: {name} ✓",
            "count": "learnt {n} pictures ({night} at night)", "more": "more pictures help - also at night"},
 }
 

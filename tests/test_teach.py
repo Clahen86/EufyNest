@@ -26,17 +26,17 @@ def unknown_visit(vid="20261226120000-9", maybe=None):
 def test_buttons_never_more_than_three():
     v = unknown_visit()
     two = actions(v, ["Mor", "Far"], {}, "da")
-    assert [a["title"] for a in two] == ["Det er Far", "Det er Mor", "Ukendt"], "2 names: all, and Ukendt"
+    assert [a["title"] for a in two] == ["Far", "Mor", "Ukendt"], "2 names: all, and Ukendt"
     many = actions(v, ["Mor", "Far", "Ida", "Bo"], {"Ida": {"total": 4}, "Bo": {"total": 2}}, "da")
-    assert [a["title"] for a in many] == ["Det er Ida", "Det er Bo", "Flere navne"], "more: the 2 most taught, and Flere navne"
+    assert [a["title"] for a in many] == ["Ida", "Bo", "Flere…"], "more: the 2 most taught, and Flere…"
     assert many[2]["action"] == "EUFYNEST_MORE|20261226120000-9|1"
     last = actions(v, ["Mor", "Far", "Ida", "Bo"], {"Ida": {"total": 4}, "Bo": {"total": 2}}, "da", page=1)
-    assert [a["title"] for a in last] == ["Det er Far", "Det er Mor", "Ukendt"], "the last page: the rest, and Ukendt"
+    assert [a["title"] for a in last] == ["Far", "Mor", "Ukendt"], "the last page: the rest, and Ukendt"
     seven = ["A", "B", "C", "D", "E", "F", "G"]
     seen = [a["title"] for p in range(4) for a in actions(v, seven, {}, "en", page=p) if a["action"].startswith("EUFYNEST_TEACH")]
-    assert sorted(seen) == [f"It's {n}" for n in seven], "every one of 7 names can be reached"
+    assert sorted(seen) == list(seven), "every one of 7 names can be reached"
     guess = actions(unknown_visit(maybe="Far"), ["Mor", "Far", "Ida"], {"Mor": {"total": 9}}, "da")
-    assert guess[0]["title"] == "Det er Far", "the maybe guess first"
+    assert guess[0]["title"] == "Far", "the maybe guess first"
     assert guess[0]["action"] == "EUFYNEST_TEACH|20261226120000-9|Far"
     assert all(len(actions(v, ["A", "B", "C", "D", "E"][:n], {}, "en")) <= 3 for n in range(6))
     assert actions(v, [], {}, "da") == [], "no household names: no buttons"
@@ -76,7 +76,7 @@ async def test_notification_buttons_then_a_tap_teaches(hass, addon):
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
         await hass.async_block_till_done()
         acts = calls[-1].data["data"]["actions"]
-        assert [x["title"] for x in acts] == ["Det er Far", "Det er Mor", "Ukendt"] or [x["title"] for x in acts] == ["It's Far", "It's Mor", "Unknown"]
+        assert [x["title"] for x in acts] == ["Far", "Mor", "Ukendt"] or [x["title"] for x in acts] == ["Far", "Mor", "Unknown"]
         hass.bus.async_fire("mobile_app_notification_action", {"action": f"EUFYNEST_TEACH|{v['id']}|Mor"})
         await hass.async_block_till_done()
         assert ("teach_face", {"visit": v["id"], "name": "Mor"}) in a.calls
@@ -165,7 +165,7 @@ async def test_more_names_shows_the_next_page(hass):
                             runtime_data=SimpleNamespace(client=SimpleNamespace(visits={v["id"]: v}), notifier=notifier))
     t = Teacher(hass, entry)
     assert await t.more(v["id"], 1)
-    assert [a["title"] for a in shown[0][1]][:2] == ["It's C", "It's D"]
+    assert [a["title"] for a in shown[0][1]][:2] == ["C", "D"]
 
 
 async def _done():

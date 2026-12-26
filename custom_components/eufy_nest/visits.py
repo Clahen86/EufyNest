@@ -199,6 +199,9 @@ class Notifier:
             msg += f"\n{t['clip']}"
         if self.actions_for and (acts := self.actions_for(visit)):
             data["actions"] = acts  # an unknown or "maybe" face: teach it with one tap
+            from .teach import t as teach_text
+
+            msg += f"\n{teach_text(self.hass.config.language)['ask']}"  # (the buttons hold just the names: room for them)
         self._last[vid] = {"title": t["title"], "message": msg, "data": data}
         if len(self._last) > 50:
             self._last.pop(next(iter(self._last)))
