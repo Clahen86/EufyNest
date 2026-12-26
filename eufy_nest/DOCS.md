@@ -4,40 +4,25 @@ Eufy cameras, doorbells and HomeBase in Home Assistant. Not made by or affiliate
 
 ## Configuration
 
-- **Eufy e-mail / password**: best a separate Eufy account that your HomeBase is shared with (in the Eufy app: *Settings →
-  Device sharing*). Your own login here would log out the Eufy app on your phone.
-- **Country**: the account's country, two letters (DK, DE, GB …).
-- **Check the connection every**: how often the HomeBase is asked a small question (default 10 minutes). It never wakes a
-  camera.
-- **Live video at most**: live video always stops after this many seconds (default 60).
-- **HomeBase address**: only if the HomeBase isn't found by itself.
-- **Fetch clips after events** (off by default): after each motion, person or ring the clip the camera recorded is fetched
-  from the HomeBase - no camera is woken, no live video is started for it. One at a time, in the background.
-  How a clip is found depends on the station: a **HomeBase 3** is asked its own database; a **HomeBase 1/2** or a
-  **camera without a HomeBase** (a SoloCam, doorbell or indoor camera on its own Wi-Fi - it is its own station) is found
-  through Eufy's event list and fetched from the station or the camera's own storage. EufyNest learns which way works for
-  each station and shows it as the diagnostic *Clip method*. *HomeBase 1/2 and cameras without a HomeBase are untested -
-  if you have one, please tell how it went (an issue with the Clip method and the add-on's log).*
-- **Keep clips**: hours before they're deleted (default 24; 0 = right after they're opened).
-- **At most (MB)**: clips never take more than this; the oldest go first (default 500).
-- **One visit**: events from all cameras this many seconds apart are one visit, with one notification (default 90).
+The app's Configuration has only the **Eufy login**: e-mail, password, country, device name, and (advanced) the HomeBase's
+address. Best a separate Eufy account that your HomeBase is shared with (in the Eufy app: *Settings → Device sharing*) -
+your own login here would log out the Eufy app on your phone.
 
-- **Recognise person, car and animal** (off by default, needs *Fetch clips*): on each fetched clip a few small frames (1 a
-  second, at most 8) are looked at by a small model inside the add-on. It runs at the lowest priority with one thread, is
-  skipped when the CPU is busy, and stops after 20 seconds per clip. On a test machine a frame took about 130 ms, a clip
-  about 1.3 s (the first one also loads the model, ~10 s). Its time is shown in Home Assistant as *Detection time*.
-- **Keep the stream ready** (off by default): for cameras on mains with *Always live* on - their stream is kept running
-  for others (Frigate later) and started again by itself. Never a battery or solar camera's.
+**Everything else is set in Home Assistant**: *Settings → Devices & services → EufyNest → Configure*. There you find the
+notifications, faces, plates, presence - and, in two groups, the app's own settings: *Clips and detection* (fetch clips,
+recognise, keep for, at most, one visit) and *Live and Frigate* (keep the stream ready, RTSP for Frigate, live at most,
+connection check). The app applies them at once and keeps them; turning faces or plates on also turns clips and detection
+on. The old options in the app's Configuration (clips, detect, …) are only read once, the first time, so an existing install
+keeps its settings - after that they are ignored.
 
-**Always live** is a switch on each camera in Home Assistant. It is on by itself for cameras on mains power and off for
-battery and solar cameras (solar is still a battery camera: it sleeps). What a camera runs on is what Eufy says; when that
-isn't certain, it counts as battery. *Mains handling is not tested on real mains cameras yet.*
+### Install the integration
 
-Notifications are picked in the integration: *Devices & services → EufyNest → Configure* - one notification per visit to the
-phones you choose, updated as more happens.
-
-After the first start, Home Assistant shows *EufyNest found* under *Devices & services*. A code from Eufy (e-mail) or a
-picture code is typed in there, not here.
+With **Install the integration** on (the default), the app puts EufyNest's integration into Home Assistant's
+`custom_components/eufy_nest` when it's missing, and keeps that copy up to date when the app is updated - then restart Home
+Assistant (a notification says so). For that it needs write access to Home Assistant's configuration folder
+(`homeassistant_config:rw`); it touches nothing else there. It only ever changes a copy it made itself (marked by a file
+`.installed_by_addon`) - a copy from HACS or put there by hand is never touched. Turn the option off to manage the
+integration yourself; installing it from HACS works just as well.
 
 ## What it stores
 

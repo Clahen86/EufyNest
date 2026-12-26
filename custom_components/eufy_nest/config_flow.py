@@ -10,6 +10,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
@@ -23,7 +24,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .client import AddonClient, AddonError
-from .const import DOMAIN
+from .const import ADDON_SETTINGS, DOMAIN
 
 DEFAULT_PORT = 8765
 
@@ -138,6 +139,7 @@ class EufyNestOptions(OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
+        o = self.config_entry.options
         if user_input is not None:
             url = (user_input.get("compreface_url") or "").strip().rstrip("/")
             key = (user_input.get("compreface_key") or "").strip()
@@ -166,10 +168,19 @@ class EufyNestOptions(OptionsFlow):
                     "frigate_findings": bool(user_input.get("frigate_findings"))}
                 if keyname:
                     self._opts[keyname] = plate_key
+                # the app's own settings (two groups), sent to the add-on when saved
+                app = {**(user_input.get("app") or {}), **(user_input.get("live") or {})}
+                for k, default in ADDON_SETTINGS.items():
+                    v = app.get(k, o.get(k, default))
+                    self._opts[k] = bool(v) if isinstance(default, bool) else int(v)
+                if self._opts["faces"] or self._opts["plates"]:
+                    # faces and plates work on the clips' frames: turning them on turns clips and detection on too
+                    self._opts["clips"] = self._opts["detect"] = True
+                if self._opts["detect"]:
+                    self._opts["clips"] = True
                 if self._opts["presence"]:
                     return await self.async_step_presence()  # which camera watches what
                 return self.async_create_entry(data=self._opts)
-        o = self.config_entry.options
         phones = sorted(s for s in (self.hass.services.async_services().get("notify") or {}) if s.startswith("mobile_app_"))
         now = [t for t in self.config_entry.options.get("notify") or [] if t in phones]
         schema = vol.Schema({
@@ -198,6 +209,20 @@ class EufyNestOptions(OptionsFlow):
             vol.Optional("plates", default=bool(o.get("plates"))): bool,
             # Frigate's labels, faces and plates for EufyNest's cameras, beside its own (only when Frigate is there)
             vol.Optional("frigate_findings", default=bool(o.get("frigate_findings"))): bool,
+            # the app's own settings - here too, so everything is in one place
+            vol.Optional("app", default={}): section(vol.Schema({
+                vol.Optional("clips", default=bool(o.get("clips", ADDON_SETTINGS["clips"]))): bool,
+                vol.Optional("detect", default=bool(o.get("detect", ADDON_SETTINGS["detect"]))): bool,
+                vol.Optional("clip_hours", default=int(o.get("clip_hours", 24))): vol.All(vol.Coerce(int), vol.Range(min=0, max=168)),
+                vol.Optional("clip_max_mb", default=int(o.get("clip_max_mb", 500))): vol.All(vol.Coerce(int), vol.Range(min=50, max=5000)),
+                vol.Optional("visit_gap_seconds", default=int(o.get("visit_gap_seconds", 90))): vol.All(vol.Coerce(int), vol.Range(min=30, max=600)),
+            }), {"collapsed": True}),
+            vol.Optional("live", default={}): section(vol.Schema({
+                vol.Optional("keep_ready", default=bool(o.get("keep_ready", False))): bool,
+                vol.Optional("frigate", default=bool(o.get("frigate", False))): bool,
+                vol.Optional("live_max_seconds", default=int(o.get("live_max_seconds", 120))): vol.All(vol.Coerce(int), vol.Range(min=20, max=300)),
+                vol.Optional("check_minutes", default=int(o.get("check_minutes", 10))): vol.All(vol.Coerce(int), vol.Range(min=5, max=60)),
+            }), {"collapsed": True}),
         })
         from .plates import LOOKUPS
 

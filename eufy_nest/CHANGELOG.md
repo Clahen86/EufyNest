@@ -6,6 +6,12 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.11.0 – not released
+- All settings in one place: clips, detection, how long clips are kept, live, Frigate and the rest are set in the integration (Devices & services → EufyNest → Configure), in two groups. The app applies them at once, without a restart. Its own Configuration keeps only the Eufy login
+- An existing install keeps its settings: the first time, the integration takes over the app's old options
+- Turning faces or plates on also turns clips and detection on
+- The app puts its integration into Home Assistant when it's missing, and keeps its own copy up to date (option "Install the integration", on by default). A copy from HACS or made by hand is never touched
+
 ## 0.10.1 – not released
 - The first notification of a visit comes at once (within 3-8 s): a person moving in front of the camera kept sending events, and each one pushed the notification further out - it came two minutes late
 - A visit never shows an earlier visit's picture: only a picture from its own start on is used; without one yet, the notification goes without and is updated when it comes

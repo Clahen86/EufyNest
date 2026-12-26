@@ -6,6 +6,8 @@
  *   GET  /live/<sn>.ts           live video while it is read (MPEG-TS)
  *   GET  /clip/<id>.mp4          a fetched clip (Range supported, for phones)
  *   GET  /visit/<id>.jpg         a visit's best picture
+ *   GET  /settings               the feature settings (and whether the integration has sent any yet)
+ *   PUT  /settings               new settings from the integration - kept in /data and applied at once
  *   WS   /ws                     {id, cmd, ...} -> {id, ok, result|error}; events pushed as {event, ...}
  * Commands: state, login {code|captcha}, set_guard_mode {sn, mode}, set_always_live {sn, on}, live_start {sn}, live_stop {sn},
  *           set_faces {enabled, url, key, threshold, cameras, engines, builtin_threshold}, teach_face {visit, name},
@@ -31,8 +33,10 @@ const SN = /^[A-Za-z0-9]{6,32}$/;
 
 class Api {
   constructor({ bridge, live, watchdog, token, version = "dev", liveMax = 120, visits = null, store = null, queue = null, detector = null,
-                faces = null, pipeline = null, methods = null, rtsp = null }) {
-    this.rtsp = rtsp;
+                faces = null, pipeline = null, methods = null, rtsp = null, runtime = null, settings = null }) {
+    this._rtsp = rtsp;
+    this.runtime = runtime;    // (settings applied live, capabilities)
+    this.settings = settings;  // (the integration's settings, kept in /data)
     this.pipeline = pipeline;
     this.methods = methods;
     this.detector = detector;
@@ -71,6 +75,16 @@ class Api {
       clip_methods: Object.fromEntries(this.bridge.stations().map((sn) => [sn, this.methods ? this.methods.of(sn) : "none"])) }));
   }
 
+  get rtsp() { return this.runtime ? this.runtime.rtsp : this._rtsp; }
+
+  set rtsp(v) { this._rtsp = v; }
+
+  _caps() {
+    if (this.runtime) return this.runtime.capabilities();
+    return { clips: !!this.queue, detect: !!this.detector, face_builtin: !!(this.faces && this.faces.printer && this.faces.bank),
+             face_crops: !!(this.queue && this.detector), plates: !!this.detector, rtsp: !!this.rtsp };
+  }
+
   listen(port, host = "0.0.0.0") {
     return new Promise((ok) => this.server.listen(port, host, () => ok(this.server.address().port)));
   }
@@ -93,6 +107,27 @@ class Api {
       return;
     }
     if (!same(tokenOf(req), this.token)) { res.writeHead(401); res.end(); return; }
+    if (url.pathname === "/settings" && this.settings) {
+      // the integration's settings (all settings in one place): read, or changed and applied at once
+      if (req.method === "PUT") {
+        let body = "";
+        for await (const chunk of req) { body += chunk; if (body.length > 16384) break; }
+        try {
+          const changed = this.settings.set(JSON.parse(body || "{}"));
+          if (this.runtime) this.runtime.apply(this.settings.get());
+          this.broadcast({ event: "settings", settings: this.settings.get(), capabilities: this._caps() });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ settings: this.settings.get(), changed, capabilities: this._caps() }));
+        } catch (e) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: String(e.message || e) }));
+        }
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ settings: this.settings.get(), saved: this.settings.hasSaved(), from_options: this.settings.options }));
+      return;
+    }
     let m = /^\/snapshot\/([^/]+)\.jpg$/.exec(url.pathname);
     if (m && SN.test(m[1])) {
       const f = this.bridge.snapshotFile(m[1]);
@@ -157,16 +192,14 @@ class Api {
     switch (msg.cmd) {
       case "state":
         return { ...this.bridge.state(), health: this.watchdog ? this.watchdog.all() : {}, version: this.version, live_max: this.liveMax,
-                 visits: this.visits ? this.visits.list() : [], features: { clips: !!this.queue, keep_ready: !!this.live.keepReady, detect: !!this.detector, faces: !!this.faces,
-                             builtin_faces: !!(this.faces && this.faces.printer), plates: !!(this.pipeline && this.pipeline.plates) },
+                 visits: this.visits ? this.visits.list() : [], features: { clips: this._caps().clips, keep_ready: !!this.live.keepReady, detect: this._caps().detect, faces: !!this.faces,
+                             builtin_faces: this._caps().face_builtin, plates: !!(this.pipeline && this.pipeline.plates) },
                  known_faces: this.faces && this.faces.bank ? this.faces.bank.names() : {},
                  // per station: how its clips are found - "database", "events" (Eufy's event list) or "none" yet
                  clip_methods: Object.fromEntries(this.bridge.stations().map((sn) => [sn, this.methods ? this.methods.of(sn) : "none"])),
                  detect: this.detector ? this.detector.stats : null,
                  // what this add-on can do now - the integration offers only what works (no teach buttons without a face engine)
-                 capabilities: { clips: !!this.queue, detect: !!this.detector,
-                                 face_builtin: !!(this.faces && this.faces.printer && this.faces.bank),
-                                 face_crops: !!(this.queue && this.detector), plates: !!this.detector, rtsp: !!this.rtsp } };
+                 capabilities: this._caps() };
       case "health":
         return this.watchdog ? this.watchdog.all() : {};
       case "login":
@@ -195,7 +228,7 @@ class Api {
       }
       case "set_plates":
         // number plates on/off - from Home Assistant on every connect (needs the detection: it reads the cars it finds)
-        if (this.pipeline) this.pipeline.plates = !!msg.enabled && !!this.detector;
+        if (this.pipeline) this.pipeline.plates = !!msg.enabled && this._caps().detect;
         return { plates: !!(this.pipeline && this.pipeline.plates) };
       case "forget_face":
         // a person's built-in face prints deleted (their CompreFace pictures stay in CompreFace)

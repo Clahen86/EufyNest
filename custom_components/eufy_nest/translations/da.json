@@ -231,7 +231,7 @@
     "step": {
       "init": {
         "title": "Beskeder",
-        "description": "Én besked pr. besøg med billedet, kameraerne i rækkefølge og et link til klippet - den opdateres, når der sker mere, i stedet for at komme igen. Vælg ingen telefon for ingen beskeder. Bil og dyr kræver add-on'ens genkendelse.",
+        "description": "Én besked pr. besøg med billedet, kameraerne i rækkefølge og et link til klippet - den opdateres, når der sker mere, i stedet for at komme igen. Vælg ingen telefon for ingen beskeder. Bil og dyr kræver add-on'ens genkendelse.\n\nNår ansigter eller plader slås til, slås appens klip og genkendelse også til (de arbejder på klippene).",
         "data": {
           "notify": "Telefoner",
           "notify_on": "Besked ved",
@@ -249,7 +249,32 @@
           "motorapi_key": "MotorAPI.dk-nøgle (bilopslag, Danmark)",
           "vegvesen_key": "Statens vegvesen-nøgle (bilopslag, Norge)",
           "dvla_key": "DVLA VES-nøgle (bilopslag, UK)",
-          "frigate_findings": "Brug Frigates fund (genkendelse, ansigter, plader)"
+          "frigate_findings": "Brug Frigates fund (genkendelse, ansigter, plader)",
+          "app": "Klip og genkendelse (appen)",
+          "live": "Live og Frigate (appen)"
+        },
+        "sections": {
+          "app": {
+            "name": "Klip og genkendelse (appen)",
+            "description": "Hvad EufyNest-appen gør efter en hændelse.",
+            "data": {
+              "clips": "Hent klip efter hændelser",
+              "detect": "Genkend person, bil og dyr",
+              "clip_hours": "Gem klip (timer, 0 = til de er åbnet)",
+              "clip_max_mb": "Klip højst (MB)",
+              "visit_gap_seconds": "Ét besøg: sekunder mellem hændelser"
+            }
+          },
+          "live": {
+            "name": "Live og Frigate (appen)",
+            "description": "Livevideo og RTSP-serveren til Frigate.",
+            "data": {
+              "keep_ready": "Hold kameraer på fast strøm klar",
+              "frigate": "RTSP til Frigate",
+              "live_max_seconds": "Livevideo højst (sekunder)",
+              "check_minutes": "Tjek forbindelsen hvert (minutter)"
+            }
+          }
         }
       },
       "presence": {

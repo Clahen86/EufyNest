@@ -75,6 +75,8 @@ class FakeAddon:
             fn(kind, data)
 
     frigate_info = {"enabled": False}
+    addon_settings = {"settings": {"clips": False, "detect": False, "clip_hours": 24, "clip_max_mb": 500, "visit_gap_seconds": 90,
+                                   "keep_ready": False, "frigate": False, "live_max_seconds": 120, "check_minutes": 10}, "saved": False}
     capabilities = {"clips": True, "detect": True, "face_builtin": True, "face_crops": True}
 
     async def call(self, cmd: str, **args):
@@ -85,6 +87,14 @@ class FakeAddon:
             self.auth = None
             return {"auth": None}
         return {}
+
+    async def get_settings(self):
+        return FakeAddon.addon_settings
+
+    async def put_settings(self, settings):
+        self.calls.append(("put_settings", dict(settings)))
+        FakeAddon.addon_settings = {"settings": dict(settings), "saved": True}
+        return {"settings": settings, "capabilities": self.capabilities}
 
     async def snapshot(self, sn):
         return b"\xff\xd8\xff\xd9"
@@ -124,6 +134,8 @@ def addon():
     FakeAddon.auth = None
     FakeAddon.fail = False
     FakeAddon.frigate_info = {"enabled": False}
+    FakeAddon.addon_settings = {"settings": {"clips": False, "detect": False, "clip_hours": 24, "clip_max_mb": 500, "visit_gap_seconds": 90,
+                                             "keep_ready": False, "frigate": False, "live_max_seconds": 120, "check_minutes": 10}, "saved": False}
     FakeAddon.capabilities = {"clips": True, "detect": True, "face_builtin": True, "face_crops": True}
     with patch("custom_components.eufy_nest.AddonClient", FakeAddon), patch("custom_components.eufy_nest.config_flow.AddonClient", FakeAddon):
         yield FakeAddon

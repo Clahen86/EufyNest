@@ -1,5 +1,5 @@
 name: EufyNest
-version: "0.10.1"
+version: "0.11.0"
 slug: eufy_nest
 description: Eufy cameras in Home Assistant - a connection that keeps itself alive, light on the batteries.
 url: https://github.com/Clahen86/EufyNest
@@ -14,29 +14,33 @@ host_network: true  # the HomeBase is reached directly on your network (P2P), li
 discovery:
   - eufy_nest
 hassio_api: true
+homeassistant_api: true  # one notification: "restart Home Assistant to use the new EufyNest"
+map:
+  # only to put its own copy of the EufyNest integration in custom_components/eufy_nest when it's missing (install_integration)
+  - homeassistant_config:rw
 options:
   username: ""
   password: ""
   country: DK
-  clips: false
-  keep_ready: false
-  detect: false
-  frigate: false
+  install_integration: true
   station_ips: []
 schema:
   username: str
   password: password
   country: str
   device_name: str?
-  check_minutes: int(5,60)?
-  live_max_seconds: int(20,300)?
-  clips: bool
-  keep_ready: bool
-  detect: bool
-  frigate: bool
-  clip_hours: int(0,168)?
-  clip_max_mb: int(50,5000)?
-  visit_gap_seconds: int(30,600)?
+  install_integration: bool?
   station_ips:
     - serial: str
       ip: str
+  # moved to the integration (Settings in Home Assistant) - still read once, so an existing install keeps its settings;
+  # ignored once the integration has sent its own
+  check_minutes: int(5,60)?
+  live_max_seconds: int(20,300)?
+  clips: bool?
+  keep_ready: bool?
+  detect: bool?
+  frigate: bool?
+  clip_hours: int(0,168)?
+  clip_max_mb: int(50,5000)?
+  visit_gap_seconds: int(30,600)?

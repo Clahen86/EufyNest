@@ -35,6 +35,8 @@ ADD --checksum=sha256:384bbbd2cea3ef54761d3df70822ef3a349ee1a112aeafddbe0e3ba06b
 COPY app/package.json ./
 RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY app/src ./src
+# the integration, put into Home Assistant by the add-on when it's missing (CI copies the repo's custom_components/eufy_nest here)
+COPY integration /app/integration
 ARG BUILD_VERSION=dev
 ENV DATA_DIR=/data PORT=8765 BUILD_VERSION=${BUILD_VERSION} NODE_ENV=production EUFY_NEST_ADDON=1
 CMD ["node", "--max-old-space-size=192", "src/main.js"]

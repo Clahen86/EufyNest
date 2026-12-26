@@ -108,7 +108,7 @@ class ClipQueue extends EventEmitter {
 
   /** An event that ended: {sn, start, end, visit}. Its clip is fetched after `settleMs`. */
   add(job) {
-    if (this.stopped) return;
+    if (this.stopped || this.enabled === false) return;  // (clips switched off in Home Assistant's settings)
     if (this.jobs.some((j) => j.sn === job.sn && Math.abs(j.start - job.start) < 5e3)) return;  // the same event twice
     this.jobs.push({ ...job, tries: 0, due: this.now() + this.settleMs });
     while (this.jobs.length > this.maxQueue) this.emit("dropped", this.jobs.shift());

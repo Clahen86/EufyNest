@@ -13,3 +13,9 @@ GUARD_NAMES = {0: "away", 1: "home", 2: "schedule", 3: "custom_1", 4: "custom_2"
 FEATURES = {"clips": False, "detection": False, "faces": False, "presence": False}
 EVENT_KINDS = ("motion", "person", "ring", "pet", "vehicle")
 EVENT_HOLD_S = 30  # a motion/person/ring shows as on this long, unless Eufy says it's over sooner
+
+# The add-on's feature settings - set here (all settings in one place) and sent to the add-on (PUT /settings)
+ADDON_SETTINGS = {
+    "clips": False, "detect": False, "clip_hours": 24, "clip_max_mb": 500, "visit_gap_seconds": 90,
+    "keep_ready": False, "frigate": False, "live_max_seconds": 120, "check_minutes": 10,
+}

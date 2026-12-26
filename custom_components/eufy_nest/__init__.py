@@ -19,12 +19,14 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .client import AddonClient, AddonError
-from .const import CARD_URL, DOMAIN, SIGNAL_UPDATE
+from .const import ADDON_SETTINGS, CARD_URL, DOMAIN, SIGNAL_UPDATE
 from .frigate import FrigateFindings, frigate_yaml, host_of
 from .plates import Plates
 from .teach import Teacher, actions as teach_actions, can_teach, needs_teaching
 from .visits import FileView, Notifier
 
+import logging
+_LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.CAMERA, Platform.DEVICE_TRACKER, Platform.EVENT, Platform.SENSOR, Platform.SWITCH]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -147,6 +149,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
 
     def changed(kind: str, data: dict) -> None:
         if kind == "online" and data.get("online"):
+            hass.async_create_task(sync_settings(hass, entry))  # the add-on (re)started: it hears the settings again
             _faces_issue(hass, entry)
             hass.async_create_task(send_faces(entry))  # the add-on (re)started: it hears the face settings again
             hass.async_create_task(send_plates(entry))
@@ -192,6 +195,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     except AddonError:
         pass
     await frigate.subscribe()  # (only when MQTT - Frigate - is there; nothing changes without it)
+    await sync_settings(hass, entry)
     _faces_issue(hass, entry)
     await send_faces(entry)
     entry.async_on_unload(entry.add_update_listener(_options_changed))
@@ -247,6 +251,27 @@ def _health_issue(hass: HomeAssistant, entry: EufyNestConfigEntry, client: Addon
         ir.async_delete_issue(hass, DOMAIN, issue)
 
 
+async def sync_settings(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
+    """The add-on's feature settings live here (all settings in one place). The first time, the add-on's own old options
+    are taken over - nothing changes for an existing install. Then these are sent to the add-on, which applies them at once."""
+    client = entry.runtime_data.client
+    o = dict(entry.options)
+    if not o.get("addon_settings_adopted"):
+        try:
+            got = await client.get_settings()
+        except AddonError:
+            return  # an older add-on (no settings yet) or not answering: tried again when it's back
+        # its old add-on options - or, if it was already set from here (a reinstall), those settings: taken as they are
+        o.update({k: got["settings"].get(k, v) for k, v in ADDON_SETTINGS.items()})
+        o["addon_settings_adopted"] = True
+        hass.config_entries.async_update_entry(entry, options=o)
+    try:
+        await client.put_settings({k: o.get(k, v) for k, v in ADDON_SETTINGS.items()})
+    except AddonError as err:
+        _LOGGER.warning("EufyNest: the app didn't take the settings: %s", err)
+    _faces_issue(hass, entry)
+
+
 async def send_plates(entry: EufyNestConfigEntry) -> None:
     try:
         await entry.runtime_data.client.call("set_plates", enabled=bool(entry.options.get("plates")))
@@ -269,6 +294,7 @@ async def send_faces(entry: EufyNestConfigEntry) -> None:
 
 
 async def _options_changed(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
+    await sync_settings(hass, entry)
     _faces_issue(hass, entry)
     await send_faces(entry)
     await send_plates(entry)

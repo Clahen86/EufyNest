@@ -58,6 +58,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: The integration into the add-on's build (it installs it when Home Assistant hasn't got it)
+        run: rm -rf eufy_nest/integration && cp -r custom_components/eufy_nest eufy_nest/integration && find eufy_nest/integration -name __pycache__ -prune -exec rm -rf {} +
       - uses: docker/build-push-action@v6
         with:
           context: eufy_nest

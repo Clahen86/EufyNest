@@ -1,0 +1,127 @@
+"use strict";
+/**
+ * Everything after the login, built once - and changed at once when Home Assistant's EufyNest integration sends new
+ * settings (apply), without a restart: clips and detection are switched on and off, limits changed, the RTSP server for
+ * Frigate started or stopped.
+ */
+const path = require("node:path");
+const { Watchdog } = require("./watchdog");
+const { Live } = require("./live");
+const { Visits } = require("./visits");
+const { ClipQueue, ClipStore } = require("./clips");
+const { ClipFetcher, ClipMethods } = require("./fetch");
+const { Pipeline } = require("./pipeline");
+const { Detector } = require("./detect");
+const { Faces } = require("./faces");
+const { FaceBank } = require("./facebank");
+const { Rtsp } = require("./rtsp");
+
+class Runtime {
+  /**
+   * @param {object} bridge  the Eufy bridge
+   * @param {object} opts    dataDir, settings (Settings), makeDetector / makeRtsp (tests), log
+   */
+  constructor(bridge, { dataDir, settings, makeDetector = null, makeRtsp = null, log = console.log } = {}) {
+    this.bridge = bridge;
+    this.dataDir = dataDir;
+    this.settings = settings;
+    this.log = log;
+    this.makeRtsp = makeRtsp || ((dir) => new Rtsp({ dir }));
+    const s = settings.get();
+    this.s = s;
+    this.watchdog = new Watchdog(bridge, { probeMs: s.check_minutes * 60e3 }).attach(bridge);
+    this.live = new Live(bridge, { maxSeconds: s.live_max_seconds, keepReady: s.keep_ready });
+    bridge.on("device", () => this.live.keepUpdate());
+    this.visits = new Visits({ gapMs: s.visit_gap_seconds * 1000, info: (sn) => bridge.device(sn) });
+    this.store = new ClipStore(path.join(dataDir, "clips"), { hours: s.clip_hours, maxMb: s.clip_max_mb });
+    this.methods = new ClipMethods(dataDir);
+    // the queue and the detector always exist - switched on and off (no rewiring when a setting changes)
+    this.queue = new ClipQueue(new ClipFetcher(bridge, this.live, { methods: this.methods }), this.store);
+    this.queue.enabled = s.clips;
+    this.queue.on("clip", (c) => log(`clip ${c.id}: ${Math.round(c.bytes / 1024)} kB, ${c.seconds} s`));
+    this.queue.on("missing", (j) => log(`no clip on the HomeBase for a camera ending ${j.sn.slice(-4)}`));
+    this.queue.on("failed", (j, e) => log(`clip ${j.sn.slice(-4)} failed: ${e && e.message}`));
+    this.detector = makeDetector ? makeDetector() : new Detector({ model: process.env.MODEL || "/app/model/ssd_mobilenet_v1_12.onnx" });
+    this.faces = new Faces({ store: this.store, printer: (f) => (this.detectOn ? this.detector.faceprint(f) : null), bank: new FaceBank(dataDir) });
+    this.pipeline = new Pipeline({ bridge, visits: this.visits, queue: this.queue, store: this.store, detector: this.detector, faces: this.faces });
+    this.queue.afterSave = (clip, file) => (this.detectOn ? this.pipeline._detect(clip, file) : null);
+    this.rtsp = null;
+    this.queue.on("clip", (c) => {
+      // Frigate: a battery/solar camera's clip, played once into its path - never a live stream for those
+      if (!this.rtsp) return;
+      const d = bridge.device(c.sn);
+      if (d && !(d.power === "mains" && this.live.shouldKeep(c.sn))) this.rtsp.replay(c.sn, this.store.file(c.id));
+    });
+    bridge.on("device", () => this._rtspRefresh());
+    this.apply(s, true);
+  }
+
+  get detectOn() { return !!(this.s.clips && this.s.detect); }
+
+  /** What the add-on can do now - for the integration (it offers only what works). */
+  capabilities() {
+    return { clips: !!this.s.clips, detect: this.detectOn, face_builtin: this.detectOn, face_crops: this.detectOn,
+             plates: this.detectOn, rtsp: !!this.rtsp };
+  }
+
+  /** New settings, applied at once. */
+  apply(s, first = false) {
+    const was = this.s;
+    this.s = { ...s };
+    this.queue.enabled = !!s.clips;
+    this.store.hours = s.clip_hours;
+    this.store.maxBytes = s.clip_max_mb * 1024 * 1024;
+    this.visits.gapMs = s.visit_gap_seconds * 1000;
+    this.live.maxSeconds = s.live_max_seconds;
+    if (this.bridge.client && this.bridge.client.setCameraMaxLivestreamDuration) this.bridge.client.setCameraMaxLivestreamDuration(s.live_max_seconds);
+    this.live.keepReady = !!s.keep_ready;
+    this.live.keepUpdate();
+    if (!first && was.check_minutes !== s.check_minutes) {
+      this.watchdog.probeMs = s.check_minutes * 60e3;
+      this.watchdog.stop();
+      this.watchdog.start();
+    }
+    if (!this.detectOn) {
+      this.pipeline.plates = false;
+      if (!first) this.detector.stop();  // its worker goes; started again the next time it's needed
+    }
+    if (s.frigate && !this.rtsp) this._rtspStart();
+    if (!s.frigate && this.rtsp) this._rtspStop();
+    if (!first) this.store.prune();
+    if (!first) this.log(`settings from Home Assistant: clips ${s.clips ? "on" : "off"}, detection ${this.detectOn ? "on" : "off"}, Frigate ${s.frigate ? "on" : "off"}`);
+  }
+
+  _rtspStart() {
+    this.rtsp = this.makeRtsp(this.dataDir);
+    this.live.keepSink = (sn) => { const d = this.bridge.device(sn); return d && !d.rtsp_url && this.rtsp ? this.rtsp.pushSink(sn) : null; };
+    this._rtspKey = "";
+    this._rtspRefresh();
+    if (this.rtsp.creds && this.rtsp.creds.fresh) {
+      this.log(`Frigate: RTSP on port 8554, user ${this.rtsp.creds.read.user}, password ${this.rtsp.creds.read.pass} (shown once - also in Home Assistant: eufy_nest.frigate_config)`);
+    }
+  }
+
+  _rtspStop() {
+    this.rtsp.stop();
+    this.rtsp = null;
+    this.live.keepSink = null;
+  }
+
+  _rtspRefresh() {
+    if (!this.rtsp) return;
+    const cams = [...this.bridge.devices.keys()].map((sn) => this.bridge.device(sn)).filter((d) => d && d.camera).map((d) => ({
+      sn: d.sn, name: d.name, pull: d.power === "mains" && this.live.shouldKeep(d.sn) && d.rtsp_url ? d.rtsp_url : null }));
+    const key = JSON.stringify(cams);
+    if (key === this._rtspKey) return;
+    this._rtspKey = key;
+    this.rtsp.setCameras(cams);
+    this.rtsp.start();
+  }
+
+  stop() {
+    this.live.stopAll(); this.watchdog.stop(); this.pipeline.stop(); if (this.rtsp) this.rtsp.stop(); this.detector.stop();
+    this.visits.stop(); this.queue.stop();
+  }
+}
+
+module.exports = { Runtime };

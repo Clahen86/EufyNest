@@ -10,33 +10,36 @@ configuration:
   device_name:
     name: Enhedsnavn
     description: Det navn, den står med under Eufy-kontoens betroede enheder.
-  check_minutes:
-    name: Tjek forbindelsen hvert (minutter)
-    description: Et lille spørgsmål, HomeBase'en skal svare på - det vækker aldrig et kamera. Standard 10.
-  live_max_seconds:
-    name: Livevideo højst (sekunder)
-    description: Livevideo stopper altid efter dette, så et batterikamera ikke tømmes. Standard 120 (2 minutter), højst 300.
-  clips:
-    name: Hent klip efter hændelser
-    description: Klippet, kameraet optog, hentes fra HomeBase'en efter hver hændelse - intet kamera vækkes. Slået fra er det kun kameraerne.
-  keep_ready:
-    name: Hold streamen klar
-    description: For kameraer på fast strøm med "Altid live" slået til - streamen holdes kørende for andre (senere Frigate) og startes igen af sig selv. Aldrig et batteri- eller solkamera. Slået fra som standard - så kører intet, når ingen kigger. Ikke prøvet på kameraer med fast strøm.
-  detect:
-    name: Genkend person, bil og dyr
-    description: På hvert hentet klip (kræver "Hent klip") ser en lille model i add-on'en på nogle få billeder - med laveste prioritet, én tråd, og den springes over, når CPU'en har travlt. Slået fra som standard.
-  frigate:
-    name: RTSP til Frigate
-    description: En lille RTSP-server (port 8554, altid med login) - kameraer på fast strøm live, når de holdes klar, og batteri- og solkameraers klip spillet ind efter hvert besøg. Slået fra som standard. Se dokumentationen.
-  clip_hours:
-    name: Gem klip (timer)
-    description: Derefter slettes de. 0 - slettes lige efter, de er åbnet. Standard 24.
-  clip_max_mb:
-    name: Højst (MB)
-    description: Klip fylder aldrig mere end dette - de ældste slettes først. Standard 500.
-  visit_gap_seconds:
-    name: Ét besøg (sekunder mellem hændelser)
-    description: Hændelser fra alle kameraer så tæt på hinanden er ét besøg med én besked. Standard 90.
+  install_integration:
+    name: Installér integrationen
+    description: Lægger EufyNests integration ind i Home Assistant, hvis den mangler (og opdaterer sin egen kopi). En kopi fra HACS eller lagt ind i hånden røres aldrig.
   station_ips:
     name: HomeBase-adresse
     description: Kun hvis HomeBase'en ikke findes af sig selv - dens serienummer og IP-adresse.
+  check_minutes:
+    name: Tjek forbindelsen hvert – flyttet
+    description: 'Bruges ikke længere (flyttet til integrationen: Indstillinger → Enheder & tjenester → EufyNest → Konfigurer).'
+  live_max_seconds:
+    name: Livevideo højst – flyttet
+    description: 'Bruges ikke længere (flyttet til integrationen: Indstillinger → Enheder & tjenester → EufyNest → Konfigurer).'
+  clips:
+    name: Hent klip efter hændelser – flyttet
+    description: 'Bruges ikke længere (flyttet til integrationen: Indstillinger → Enheder & tjenester → EufyNest → Konfigurer).'
+  keep_ready:
+    name: Hold streamen klar – flyttet
+    description: 'Bruges ikke længere (flyttet til integrationen: Indstillinger → Enheder & tjenester → EufyNest → Konfigurer).'
+  detect:
+    name: Genkend person, bil og dyr – flyttet
+    description: 'Bruges ikke længere (flyttet til integrationen: Indstillinger → Enheder & tjenester → EufyNest → Konfigurer).'
+  frigate:
+    name: RTSP til Frigate – flyttet
+    description: 'Bruges ikke længere (flyttet til integrationen: Indstillinger → Enheder & tjenester → EufyNest → Konfigurer).'
+  clip_hours:
+    name: Gem klip – flyttet
+    description: 'Bruges ikke længere (flyttet til integrationen: Indstillinger → Enheder & tjenester → EufyNest → Konfigurer).'
+  clip_max_mb:
+    name: Højst – flyttet
+    description: 'Bruges ikke længere (flyttet til integrationen: Indstillinger → Enheder & tjenester → EufyNest → Konfigurer).'
+  visit_gap_seconds:
+    name: Ét besøg – flyttet
+    description: 'Bruges ikke længere (flyttet til integrationen: Indstillinger → Enheder & tjenester → EufyNest → Konfigurer).'

@@ -56,13 +56,15 @@ EufyNest is just your cameras in Home Assistant.
 
 1. Add this repository to Home Assistant's app store: *Settings → Apps → App store → ⋮ → Repositories* →
    `https://github.com/Clahen86/EufyNest`
-2. Install **EufyNest**, fill in the Eufy account under *Configuration* and start it.
+2. Install **EufyNest**, fill in the Eufy login under *Configuration* and start it.
    Best a **separate Eufy account** that your HomeBase is shared with - using your own account would log out the Eufy app on
    your phone.
-3. Install the integration from HACS: *HACS → ⋮ → Custom repositories* → `https://github.com/Clahen86/EufyNest`,
-   type *Integration* → download **EufyNest** → restart Home Assistant.
-4. Home Assistant finds it under *Devices & services*. If Eufy asks for a code (sent by e-mail) or a picture code, the form
-   asks for it there.
-5. Add the card: *Edit dashboard → Add card → EufyNest camera*.
+3. The app puts its integration into Home Assistant by itself - **restart Home Assistant** when it says so. (Or install the
+   integration from HACS - both work.)
+4. *Devices & services* shows **EufyNest found**. If Eufy asks for a code (sent by e-mail) or a picture code, the form asks
+   for it there.
+5. Everything else - clips, detection, faces, plates, notifications, Frigate - is set in one place: *Devices & services →
+   EufyNest → Configure*.
+6. Add the card: *Edit dashboard → Add card → EufyNest camera*.
 
 Using another Eufy integration today? Both can run side by side while you try it - with the separate account.

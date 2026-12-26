@@ -231,7 +231,7 @@
     "step": {
       "init": {
         "title": "Notifications",
-        "description": "One notification per visit, with the picture, the cameras in order and a link to the clip - updated when more happens, not sent again. Pick no phone for no notifications. Car and animal need the add-on's detection.",
+        "description": "One notification per visit, with the picture, the cameras in order and a link to the clip - updated when more happens, not sent again. Pick no phone for no notifications. Car and animal need the add-on's detection.\n\nTurning faces or plates on also turns the app's clips and detection on (they work on the clips).",
         "data": {
           "notify": "Phones",
           "notify_on": "Notify on",
@@ -249,7 +249,32 @@
           "motorapi_key": "MotorAPI.dk key (car lookup, Denmark)",
           "vegvesen_key": "Statens vegvesen key (car lookup, Norway)",
           "dvla_key": "DVLA VES key (car lookup, UK)",
-          "frigate_findings": "Use Frigate's findings (labels, faces, plates)"
+          "frigate_findings": "Use Frigate's findings (labels, faces, plates)",
+          "app": "Clips and detection (the app)",
+          "live": "Live and Frigate (the app)"
+        },
+        "sections": {
+          "app": {
+            "name": "Clips and detection (the app)",
+            "description": "What the EufyNest app does after an event.",
+            "data": {
+              "clips": "Fetch clips after events",
+              "detect": "Recognise person, car and animal",
+              "clip_hours": "Keep clips (hours, 0 = until opened)",
+              "clip_max_mb": "Clips at most (MB)",
+              "visit_gap_seconds": "One visit: seconds between events"
+            }
+          },
+          "live": {
+            "name": "Live and Frigate (the app)",
+            "description": "Live video and the RTSP server for Frigate.",
+            "data": {
+              "keep_ready": "Keep mains cameras' stream ready",
+              "frigate": "RTSP for Frigate",
+              "live_max_seconds": "Live video at most (seconds)",
+              "check_minutes": "Check the connection every (minutes)"
+            }
+          }
         }
       },
       "presence": {

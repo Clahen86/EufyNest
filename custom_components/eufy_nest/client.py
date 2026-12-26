@@ -152,6 +152,8 @@ class AddonClient:
             if len(self.visits) > 30:
                 for old in sorted(self.visits, key=lambda k: self.visits[k].get("start") or 0)[:-30]:
                     self.visits.pop(old, None)
+        elif ev == "settings" and d.get("capabilities") is not None:
+            self.capabilities = dict(d["capabilities"])
         elif ev == "clip" and d.get("clip_methods"):
             self.clip_methods = dict(d["clip_methods"])
         elif ev == "detected" and d.get("stats"):
@@ -175,6 +177,26 @@ class AddonClient:
         if range_header:
             headers["Range"] = range_header
         return await self.session.get(f"{self.base}/{kind}/{ident}.{ext}", headers=headers, timeout=aiohttp.ClientTimeout(total=60))
+
+    async def get_settings(self) -> dict[str, Any]:
+        """The add-on's feature settings, and whether the integration has sent any yet ({settings, saved, from_options})."""
+        async with self.session.get(f"{self.base}/settings", headers=self.headers, timeout=aiohttp.ClientTimeout(total=10)) as r:
+            if r.status != 200:
+                raise AddonError(f"settings: {r.status}")
+            return await r.json()
+
+    async def put_settings(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """New feature settings to the add-on - it keeps them and applies them at once."""
+        try:
+            async with self.session.put(f"{self.base}/settings", headers=self.headers, json=settings,
+                                        timeout=aiohttp.ClientTimeout(total=15)) as r:
+                body = await r.json(content_type=None)
+                if r.status != 200:
+                    raise AddonError(str((body or {}).get("error") or r.status))
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise AddonError(str(err)) from err
+        self.capabilities = dict(body.get("capabilities") or self.capabilities)
+        return body
 
     def live_url(self, sn: str) -> str:
         """For Home Assistant's stream: the add-on starts the camera when this is opened, stops it when it's left."""
