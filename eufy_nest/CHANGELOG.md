@@ -6,6 +6,9 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.12.2 – 2026-12-26
+- Live on the EufyNest page waits for a battery camera to wake (it said "the camera didn't answer" after a moment)
+
 ## 0.12.1 – 2026-12-26
 - Clips are found on a HomeBase 3 again: the HomeBase writes its clip times in local time, and the app read them as UTC – every clip came out an hour off its event (in Denmark) and none was fetched. Now read in Home Assistant's time zone, summer and winter
 - Live on EufyNest's page uses Home Assistant's own camera stream, like the dashboard card (the old way broke over the sidebar and the phone app). Opened outside Home Assistant, the page says to open live from the card instead of waiting

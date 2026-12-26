@@ -74,7 +74,21 @@ class LiveSession {
 }
 
 /** Plays an HLS address in a <video>: natively (iPhone, Safari) or with hls.js (bundled, loaded the first time). -> stop() */
+/** Home Assistant answers 404 on a stream's playlist until the camera's first pictures are there - a battery camera takes
+ * ~10 s to wake. Its own player waits for it; so does this one (it gave up at the first 404: "the camera didn't answer"). */
+async function waitForPlaylist(url, fetchFn = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 40) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const r = await fetchFn(url, { cache: "no-store" });
+      if (r.ok) return true;
+    } catch (_e) { /* not yet */ }
+    await sleep(1000);
+  }
+  throw new Error("timeout");
+}
+
 async function playHls(video, url, loadScript) {
+  await waitForPlaylist(url);
   if (video.canPlayType("application/vnd.apple.mpegurl")) {
     video.src = url;
     await video.play().catch(() => {});
@@ -82,7 +96,8 @@ async function playHls(video, url, loadScript) {
   }
   if (!window.Hls) await loadScript("hls.light.min.js");
   if (!window.Hls || !window.Hls.isSupported()) throw new Error("this browser can't play the stream");
-  const hls = new window.Hls({ lowLatencyMode: true, backBufferLength: 10 });
+  const hls = new window.Hls({ lowLatencyMode: true, backBufferLength: 10, manifestLoadingMaxRetry: 10, manifestLoadingRetryDelay: 1000,
+                               levelLoadingMaxRetry: 10, fragLoadingMaxRetry: 10 });
   await new Promise((ok, fail) => {
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => ok());
     hls.on(window.Hls.Events.ERROR, (_e, d) => { if (d && d.fatal) fail(new Error(d.details || "stream error")); });
@@ -93,4 +108,4 @@ async function playHls(video, url, loadScript) {
   return () => { hls.destroy(); video.pause(); video.removeAttribute("src"); video.load(); };
 }
 
-if (typeof module !== "undefined") module.exports = { LiveSession, parentHass, cameraEntity };
+if (typeof module !== "undefined") module.exports = { LiveSession, parentHass, cameraEntity, waitForPlaylist };

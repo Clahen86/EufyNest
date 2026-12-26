@@ -98,3 +98,12 @@ test("Home Assistant's connection from the parent window; the camera by its seri
   assert.equal(parentHass(self), null, "not inside Home Assistant");
   assert.equal(cameraEntity(hass, "T8600AAAA0003"), "camera.have");
 });
+
+test("the page waits while Home Assistant's playlist isn't ready (a battery camera waking)", async () => {
+  const { waitForPlaylist } = require("../ui/live");
+  let n = 0;
+  const fetchFn = async () => ({ ok: ++n >= 4 });
+  assert.equal(await waitForPlaylist("/api/hls/x/master_playlist.m3u8", fetchFn, async () => {}), true);
+  assert.equal(n, 4);
+  await assert.rejects(waitForPlaylist("/x", async () => ({ ok: false }), async () => {}, 3), /timeout/);
+});
