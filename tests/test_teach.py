@@ -94,7 +94,7 @@ async def test_ukendt_keeps_nothing(hass, addon):
     assert entry.runtime_data.teacher.counts == {}
 
 
-async def test_no_buttons_without_compreface_and_names_only_from_the_household(hass, addon):
+async def test_buttons_without_compreface_and_names_only_from_the_household(hass, addon):
     calls = async_mock_service(hass, "notify", "mobile_app_phone")
     with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
         await setup(hass, notify=["mobile_app_phone"], household=["Mor"], faces=True)
@@ -102,10 +102,34 @@ async def test_no_buttons_without_compreface_and_names_only_from_the_household(h
         a.push("visit", {"visit": unknown_visit()})
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
         await hass.async_block_till_done()
-        assert "actions" not in calls[-1].data["data"], "no CompreFace: nothing to teach"
+        assert "actions" in calls[-1].data["data"], "the built-in engine: buttons with faces on alone"
         hass.bus.async_fire("mobile_app_notification_action", {"action": "EUFYNEST_TEACH|20261226120000-9|Stranger"})
         await hass.async_block_till_done()
         assert not any(c == "teach_face" for c, _ in a.calls), "a name not in the household is never taught"
+
+
+async def test_no_buttons_when_only_compreface_and_it_isnt_set(hass, addon):
+    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+    with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
+        await setup(hass, notify=["mobile_app_phone"], household=["Mor"], faces=True, face_engines="compreface")
+        addon.instances[-1].push("visit", {"visit": unknown_visit()})
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+        await hass.async_block_till_done()
+        assert "actions" not in calls[-1].data["data"]
+
+
+async def test_forget_face_deletes_prints_and_count(hass, addon):
+    entry = await setup(hass, household=["Mor"], faces=True)
+    entry.runtime_data.teacher.counts["Mor"] = {"total": 3, "night": 1}
+    await hass.services.async_call(DOMAIN, "forget_face", {"name": "Mor"}, blocking=True)
+    assert ("forget_face", {"name": "Mor"}) in addon.instances[-1].calls
+    assert "Mor" not in entry.runtime_data.teacher.counts
+
+
+async def test_engines_reach_the_addon(hass, addon):
+    await setup(hass, faces=True, face_engines="both", builtin_threshold=0.45, compreface_url="http://cf:8000", compreface_key="k")
+    last = [args for c, args in addon.instances[-1].calls if c == "set_faces"][-1]
+    assert last["engines"] == "both" and last["builtin_threshold"] == 0.45
 
 
 async def test_count_on_the_person(hass, addon):

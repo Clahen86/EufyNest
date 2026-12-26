@@ -2,7 +2,9 @@
 /**
  * Faces - off unless turned on, and only on the cameras whose switch is on.
  *
- * Two sources: Eufy's own face recognition (the HomeBase's "familiar faces": a name on the person event, "Unknown"
+ * Three sources, whichever are there: Eufy's own (the name on the person event), the built-in one (YuNet + SFace in this
+ * add-on: only face prints - numbers - of the people you taught are kept, never a picture) and CompreFace (self-hosted).
+ * The original two: Eufy's own face recognition (the HomeBase's "familiar faces": a name on the person event, "Unknown"
  * otherwise) and, if set up, CompreFace (self-hosted): the person in the visit's best frames is cropped and sent to its
  * recognize endpoint - at most 3 per visit, the largest first. A face goes nowhere else, and is kept only as long as its
  * clip (it is deleted with it).
@@ -11,12 +13,14 @@
  * (Eufy's counts as 0.9). A match just under the threshold (within 0.1) is "maybe <name>". No name: unknown person.
  */
 const { spawn } = require("node:child_process");
+const { matchPrint, SAME } = require("./faceprint");
 const fs = require("node:fs");
 const os = require("node:os");
 
 const EUFY_CONFIDENCE = 0.9;
 const MAX_CROPS = 3;
 const MAYBE_BAND = 0.1;
+const MIN_FACE = 60;  // px wide in the 640 picture: smaller (far away, blurred at night) isn't recognised nor taught
 
 /** Eufy's person name: a real one, or null ("Unknown", empty). */
 function eufyName(n) {
@@ -35,10 +39,30 @@ function cfMatch(subjects, threshold) {
 }
 
 /**
- * The visit's people: [{name, source, confidence, maybe}] - one per name; unknown faces as {name: null}.
- * eufyNames: the names on the visit's person events; cf: CompreFace matches ({name, confidence, maybe} | null per crop).
+ * One face crop, two engines: the built-in and CompreFace ({name, confidence, maybe} | null each, undefined = didn't run).
+ * The same name: sure. Different: the more confident. Only one: that one (a maybe stays a maybe). Neither: unknown (null).
  */
-function combine(eufyNames, cf) {
+function cropResult(r) {
+  if (!r || (r.name !== undefined && r.confidence !== undefined)) return r || null;  // (one engine's match, as before)
+  const b = r.builtin, c = r.cf;
+  if (b === undefined && c === undefined) return undefined;
+  if (b && c) {
+    if (b.name === c.name) return { name: b.name, confidence: Math.max(b.confidence, c.confidence), maybe: false, source: "builtin+compreface" };
+    const win = b.confidence >= c.confidence ? { ...b, source: "builtin" } : { ...c, source: "compreface" };
+    return win;
+  }
+  if (b) return { ...b, source: "builtin" };
+  if (c) return { ...c, source: "compreface" };
+  return null;
+}
+
+/**
+ * The visit's people: [{name, source, confidence, maybe}] - one per name; unknown faces as {name: null}.
+ * eufyNames: the names on the visit's person events; crops: per face crop - a match, null (no one known), or
+ * {builtin, cf} with each engine's answer.
+ */
+function combine(eufyNames, crops) {
+  const cf = (crops || []).map(cropResult).filter((x) => x !== undefined);
   const people = new Map();
   const add = (p) => {
     const was = people.get(p.name);
@@ -54,7 +78,12 @@ function combine(eufyNames, cf) {
       if (m.maybe || m.confidence <= EUFY_CONFIDENCE) continue;
       people.delete(eufy[0]);
     }
-    add({ name: m.name, source: "compreface", confidence: Math.round(m.confidence * 100) / 100, maybe: m.maybe });
+    if (eufy.includes(m.name)) {  // Eufy and an engine agree: sure
+      people.set(m.name, { name: m.name, source: `eufy+${m.source || "compreface"}`,
+                           confidence: Math.round(Math.max(EUFY_CONFIDENCE, m.confidence) * 100) / 100, maybe: false });
+      continue;
+    }
+    add({ name: m.name, source: m.source || "compreface", confidence: Math.round(m.confidence * 100) / 100, maybe: m.maybe });
   }
   const out = [...people.values()];
   if (!out.length && (unknown || (eufyNames || []).length)) out.push({ name: null, source: unknown ? "compreface" : "eufy", confidence: 0, maybe: false });
@@ -70,25 +99,32 @@ class Faces {
   /**
    * @param {object} opts  store (ClipStore), ffmpeg, fetchFn (tests), cropFn (tests: (frameFile, box, out) -> bool)
    */
-  constructor({ store, ffmpeg = "ffmpeg", fetchFn = fetch, cropFn = null } = {}) {
+  constructor({ store, ffmpeg = "ffmpeg", fetchFn = fetch, cropFn = null, printer = null, bank = null } = {}) {
     this.store = store;
+    this.printer = printer;  // crop file -> {print, score, size} | null (the built-in engine: YuNet + SFace)
+    this.bank = bank;        // FaceBank: the taught people's prints
     this.ffmpeg = ffmpeg;
     this.fetch = fetchFn;
     this._crop = cropFn;
-    this.cfg = { enabled: false, url: null, key: null, threshold: 0.85, cameras: {} };  // from Home Assistant, never kept on disk
-    this.byVisit = new Map();  // visit -> {eufy: [names], sent: n, matches: [], crops: [files]}
+    this.cfg = { enabled: false, url: null, key: null, threshold: 0.85, cameras: {}, engines: "builtin", builtin_threshold: SAME };
+    this.byVisit = new Map();  // visit -> {eufy: [names], sent: n, matches: [], crops: [files], prints: [..]} - memory only
   }
 
   /** Home Assistant's settings: on/off, CompreFace (url + key), threshold, and which cameras may. */
   configure(c) {
     this.cfg = { enabled: !!c.enabled, url: c.url ? String(c.url).replace(/\/+$/, "") : null, key: c.key || null,
-                 threshold: Number(c.threshold) > 0 ? Number(c.threshold) : 0.85, cameras: { ...(c.cameras || {}) } };
+                 threshold: Number(c.threshold) > 0 ? Number(c.threshold) : 0.85, cameras: { ...(c.cameras || {}) },
+                 engines: ["builtin", "compreface", "both"].includes(c.engines) ? c.engines : (c.url && c.key ? "both" : "builtin"),
+                 builtin_threshold: Number(c.builtin_threshold) > 0 ? Number(c.builtin_threshold) : SAME };
   }
 
   allowed(sn) { return this.cfg.enabled && this.cfg.cameras[sn] !== false; }
 
+  useBuiltin() { return !!(this.printer && this.bank) && this.cfg.engines !== "compreface"; }
+  useCf() { return !!(this.cfg.url && this.cfg.key) && this.cfg.engines !== "builtin"; }
+
   _v(visit) {
-    if (!this.byVisit.has(visit)) this.byVisit.set(visit, { eufy: [], sent: 0, matches: [], crops: [] });
+    if (!this.byVisit.has(visit)) this.byVisit.set(visit, { eufy: [], sent: 0, matches: [], crops: [], prints: [] });
     if (this.byVisit.size > 50) this.byVisit.delete(this.byVisit.keys().next().value);
     return this.byVisit.get(visit);
   }
@@ -100,19 +136,31 @@ class Faces {
     return this.people(visit);
   }
 
-  /** After a clip's detection: its person crop to CompreFace (if set up), within the visit's MAX_CROPS. */
+  /** After a clip's detection: its person crop through the engines in use (built-in, CompreFace), within MAX_CROPS. */
   async clip(visit, sn, hits) {
-    if (!visit || !this.allowed(sn) || !this.cfg.url || !this.cfg.key) return null;
+    if (!visit || !this.allowed(sn) || !(this.useBuiltin() || this.useCf())) return null;
     const v = this._v(visit);
     for (const h of pickCrops(hits, MAX_CROPS - v.sent)) {
       const out = this.store.file(`${h.file}-face`, "jpg");
       if (!out || !(await this.crop(this.store.file(h.file, "jpg"), h.box, out))) continue;
       v.sent += 1;
       v.crops.push(`${h.file}-face`);
-      v.matches.push(await this.recognize(out));
+      const r = {};
+      if (this.useBuiltin()) {
+        const fp = await this.printer(out);
+        if (fp && fp.size >= MIN_FACE) {
+          v.prints.push(fp.print);  // (memory only - written to the bank only if someone names it: teach)
+          r.builtin = matchPrint(fp.print, this.bank.people, this.cfg.builtin_threshold);
+        }
+      }
+      if (this.useCf()) r.cf = await this.recognize(out);
+      if (r.builtin !== undefined || r.cf !== undefined) v.matches.push(r);
     }
     return this.people(visit);
   }
+
+  /** Forget a person in the built-in engine (their prints). */
+  forget(name) { return this.bank ? this.bank.remove(name) : false; }
 
   people(visit) {
     const v = this.byVisit.get(visit);
@@ -154,9 +202,10 @@ class Faces {
     }
   }
 
-  /** teach_face: the visit's best person crop added to the subject (made if missing). */
+  /** teach_face: the visit's best face taught to the built-in engine (its print) and to CompreFace when it's set up. */
   async teach(visit, name, bestHits) {
-    if (!this.cfg.url || !this.cfg.key) throw new Error("CompreFace isn't set up");
+    const builtin = !!(this.printer && this.bank), cf = !!(this.cfg.url && this.cfg.key);
+    if (!builtin && !cf) throw new Error("no face engine is set up");
     const v = this._v(visit);
     let file = v.crops[0] && this.store.file(v.crops[0], "jpg");
     if (!file || !fs.existsSync(file)) {
@@ -167,13 +216,23 @@ class Faces {
     }
     const subject = String(name).trim().slice(0, 60);
     if (!subject) throw new Error("no name");
+    const taught = { subject, builtin: false, compreface: false };
+    if (builtin) {
+      const fp = v.prints[0] ? { print: v.prints[0], size: MIN_FACE } : await this.printer(file);
+      if (fp && fp.size >= MIN_FACE) { this.bank.add(subject, fp.print); taught.builtin = true; }
+    }
+    if (!cf) {
+      if (!taught.builtin) throw new Error("no clear face in this visit");
+      return taught;
+    }
     await this._post("/api/v1/recognition/subjects", JSON.stringify({ subject }), { "content-type": "application/json" });  // (exists: fine)
     const form = new FormData();
     form.append("file", new Blob([fs.readFileSync(file)], { type: "image/jpeg" }), "face.jpg");
     const r = await this._post(`/api/v1/recognition/faces?subject=${encodeURIComponent(subject)}`, form);
-    if (r.status >= 300) throw new Error(`CompreFace: ${r.status}`);
-    return { subject };
+    if (r.status >= 300 && !taught.builtin) throw new Error(`CompreFace: ${r.status}`);
+    taught.compreface = r.status < 300;
+    return taught;
   }
 }
 
-module.exports = { Faces, combine, cfMatch, eufyName, pickCrops, EUFY_CONFIDENCE, MAX_CROPS };
+module.exports = { Faces, combine, cropResult, cfMatch, eufyName, pickCrops, EUFY_CONFIDENCE, MAX_CROPS, MIN_FACE };

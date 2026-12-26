@@ -13,6 +13,7 @@ const { ClipFetcher } = require("./fetch");
 const { Pipeline } = require("./pipeline");
 const { Detector } = require("./detect");
 const { Faces } = require("./faces");
+const { FaceBank } = require("./facebank");
 
 const DATA = process.env.DATA_DIR || "/data";
 const PORT = Number(process.env.PORT || 8765);
@@ -78,7 +79,8 @@ async function main() {
   if (o.detect && !queue) console.log("Detection needs \"Fetch clips\" on - it runs on the clips");
   // faces ride on the detection (they crop its person frames); Eufy's own names need nothing more. On only from Home
   // Assistant (set_faces), per camera
-  const faces = new Faces({ store });
+  // the built-in face engine rides on the detection's worker (YuNet + SFace); its prints of taught people live in /data
+  const faces = new Faces({ store, printer: detector ? (f) => detector.faceprint(f) : null, bank: new FaceBank(DATA) });
   const pipeline = new Pipeline({ bridge, visits, queue, store, detector, faces });
   store.prune();
   setInterval(() => store.prune(), 3600e3).unref();

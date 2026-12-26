@@ -40,12 +40,28 @@ The last picture of each camera, and - only with clips turned on - the clips and
 set and never more than the size cap.
 
 
+## Built-in face recognition
+
+With faces and detection on, the person crops of a visit (at most 3) go through two small models inside the add-on: **YuNet**
+finds the face and its eyes, nose and mouth; **SFace** turns the face into a print of 128 numbers. A print is compared with
+the prints of the people you taught (cosine similarity; SFace's own guidance is 0.363 for the same person - adjustable in the
+options, and a band just under it is "maybe"). Faces smaller than 60 pixels (far away, blurred at night) are skipped.
+
+Only the prints of people you named are kept, in the add-on's own folder (`faceprints.json`) - never a picture, and an
+unknown face's print is never kept. `eufy_nest.forget_face` deletes a person's prints. On a test machine a face took
+about 120 ms (the first one ~1 s, loading the model); the same person on two frames of a night clip came out 0.95 alike.
+Note: blurred night faces can look alike - another person may score high too - so check the first results and raise the
+threshold if a stranger is taken for someone.
+
 ## The detection model and its licence
 
 - Model: **SSD MobileNet v1** (COCO), from the ONNX Model Zoo - [MIT](https://github.com/onnx/models); the original model is
   TensorFlow's, Apache-2.0. Downloaded when the add-on image is built, from a pinned commit, checked by its SHA-256.
 - Runtime: **onnxruntime-web** (MIT), in WebAssembly - it runs on the add-on's Alpine image, where onnxruntime-node's
   ready-made binaries don't.
+- Faces: **YuNet 2023mar** (face detection, [MIT](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet))
+  and **SFace 2021dec** (face recognition, [Apache-2.0](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface)),
+  both from OpenCV Zoo - pinned to a commit and checked by SHA-256 when the image is built.
 - No Ultralytics/YOLOv5/v8 (AGPL) is used.
 
 

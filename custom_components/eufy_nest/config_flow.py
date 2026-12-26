@@ -150,6 +150,8 @@ class EufyNestOptions(OptionsFlow):
                     "notify_skip_known": bool(user_input.get("notify_skip_known")),
                     "faces": bool(user_input.get("faces")), "compreface_url": url, "compreface_key": key,
                     "face_threshold": float(user_input.get("face_threshold") or 0.85),
+                    "face_engines": user_input.get("face_engines") or ("both" if url and key else "builtin"),
+                    "builtin_threshold": float(user_input.get("builtin_threshold") or 0.363),
                     "presence": bool(user_input.get("presence")),
                     "household": [n.strip() for n in user_input.get("household") or [] if n and n.strip()],
                     "household_persons": list(user_input.get("household_persons") or [])}
@@ -171,6 +173,10 @@ class EufyNestOptions(OptionsFlow):
             vol.Optional("compreface_url", description={"suggested_value": o.get("compreface_url") or ""}): str,
             vol.Optional("compreface_key", description={"suggested_value": o.get("compreface_key") or ""}): str,
             vol.Optional("face_threshold", default=float(o.get("face_threshold") or 0.85)): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=0.99)),
+            # which face engines: the built-in one (default), CompreFace, or both (the default once CompreFace is set)
+            vol.Optional("face_engines", default=o.get("face_engines") or ("both" if o.get("compreface_url") else "builtin")): SelectSelector(
+                SelectSelectorConfig(options=["builtin", "compreface", "both"], mode=SelectSelectorMode.DROPDOWN, translation_key="face_engines")),
+            vol.Optional("builtin_threshold", default=float(o.get("builtin_threshold") or 0.363)): vol.All(vol.Coerce(float), vol.Range(min=0.2, max=0.9)),
             # home/away per known person, from the cameras only (needs faces): off by default
             vol.Optional("presence", default=bool(o.get("presence"))): bool,
             # the household's names, typed once (and/or Home Assistant's people): the "Det er …" buttons on a notification

@@ -1,7 +1,7 @@
 """Teaching faces from the notification - the user never opens CompreFace.
 
-A visit with an unknown or a "maybe" person (faces on, CompreFace set) gets buttons on its notification: "Det er <navn>" and
-"Ukendt". A name teaches that visit's best face to that person (teach_face) and the same notification says "Lært: Mor ✓".
+A visit with an unknown or a "maybe" person (faces on - the built-in engine needs nothing more) gets buttons on its notification: "Det er <navn>" and
+"Ukendt". A name teaches that visit's best face to that person (teach_face: the built-in engine, and CompreFace when set) and the same notification says "Lært: Mor ✓".
 "Ukendt" only clears the notification - nothing is taught or kept.
 
 Android shows at most 3 buttons: up to 2 names are all shown with "Ukendt"; with more names, the 2 most likely (the
@@ -137,6 +137,11 @@ class Teacher:
             msg += f" - {tx['more']}"
         await self.entry.runtime_data.notifier.replace(vid, msg)
         return True
+
+    def forget_person(self, name: str) -> None:
+        """forget_face: their count goes with their prints."""
+        if self.counts.pop(name, None) is not None:
+            self.store.async_delay_save(lambda: {"counts": self.counts}, 1)
 
     async def forget(self, vid: str) -> None:
         """'Ukendt': the notification goes - nothing is taught, nothing kept."""

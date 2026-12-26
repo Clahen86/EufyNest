@@ -1,5 +1,11 @@
 # Changelog – EufyNest
 
+## 0.7.0 – not released
+- Built-in face recognition (YuNet + SFace, in the add-on): no CompreFace needed. Only face prints - numbers - of the people you name are kept, never a picture; an unknown face's print is never kept
+- All three combined: Eufy's own names, the built-in engine and CompreFace - agreement is sure, disagreement goes to the most confident, all weak is "maybe". Pick the engines in the options (built-in by default, both once CompreFace is set)
+- Teaching (the notification's buttons, teach_face) teaches the built-in engine, and CompreFace too when it's set - so the buttons work without CompreFace
+- forget_face deletes a person's prints; faces too small to recognise (far away, blurred at night) are skipped
+
 ## 0.6.0 – not released
 - Home and away per known person, from the cameras only (off by default): you say what each camera sees - the door, or outside - and the order of the cameras, the person getting nearer or further, or a ring tells coming or going. A tracker per known person, made by itself, that you can add to a Home Assistant person
 - A "maybe" name or an unclear direction never changes anyone; away only after a seen leaving, never by a timeout

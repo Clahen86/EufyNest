@@ -25,8 +25,9 @@ class Detector {
    * @param {object} opts  model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy() -> bool, infer (tests: async (rgb, w, h) -> {classes, scores, boxes, num, ms})
    */
   constructor({ model = "/app/model/ssd_mobilenet_v1_12.onnx", ffmpeg = "ffmpeg", threads = 1, maxFrames = 8, limitMs = 20e3,
-                thresholds = THRESHOLDS, busy = cpuBusy, infer = null, frames = null } = {}) {
-    Object.assign(this, { model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy });
+                thresholds = THRESHOLDS, busy = cpuBusy, infer = null, frames = null,
+                yunet = "/app/model/face_detection_yunet_2023mar.onnx", sface = "/app/model/face_recognition_sface_2021dec.onnx" } = {}) {
+    Object.assign(this, { model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy, yunet, sface });
     this._infer = infer;
     this._frames = frames;  // (tests: async (file) -> [Buffer rgb])
     this.child = null;
@@ -118,6 +119,24 @@ class Detector {
     s.avg_ms = Math.round(s.avg_ms == null ? ms : s.avg_ms * 0.8 + ms * 0.2);
     s.per_frame_ms = hits.length ? Math.round(inferMs / hits.length) : s.per_frame_ms;
     return { labels: best(hits), frames: hits.length, ms, timeout, track };
+  }
+
+  /**
+   * Built-in faces: a person crop (a JPEG) -> {print (128 numbers), score, size, ms} of its largest face, or null when no
+   * face is found. Same low priority, same skip-when-busy and time limit as the detection.
+   */
+  async faceprint(cropFile) {
+    if (this.busy()) return null;
+    const rgb = await new Promise((ok) => {
+      const p = execFile(this.ffmpeg, ["-v", "error", "-i", cropFile, "-vf", "scale=640:640:force_original_aspect_ratio=decrease,pad=640:640",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: 640 * 640 * 3 + 1024 }, (err, out) => ok(err || out.length !== 640 * 640 * 3 ? null : out));
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    });
+    if (!rgb) return null;
+    await this._start();
+    const r = await this._ask({ cmd: "faceprint", rgb: rgb.toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads }, this.limitMs);
+    if (!r.ok || !r.faces) return null;
+    return { print: r.print, score: r.score, size: r.size, ms: r.ms };
   }
 
   stop() { if (this.child) { try { this.child.kill(); } catch (_e) { /* gone */ } this.child = null; } }

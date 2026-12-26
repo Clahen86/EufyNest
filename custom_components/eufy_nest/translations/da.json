@@ -165,6 +165,16 @@
           "description": "Hvem det er."
         }
       }
+    },
+    "forget_face": {
+      "name": "Glem et ansigt",
+      "description": "Sletter en persons indbyggede ansigtsaftryk (billeder i CompreFace bliver der).",
+      "fields": {
+        "name": {
+          "name": "Navn",
+          "description": "Hvem der skal glemmes."
+        }
+      }
     }
   },
   "options": {
@@ -182,7 +192,9 @@
           "face_threshold": "Grænse for lighed",
           "presence": "Hjemme/ude pr. kendt person (kun kameraer)",
           "household": "Husstandens navne (til 'Det er …'-knapperne)",
-          "household_persons": "Eller Home Assistants personer"
+          "household_persons": "Eller Home Assistants personer",
+          "face_engines": "Ansigtsmotorer",
+          "builtin_threshold": "Indbygget: grænse for lighed (SFace: 0,363)"
         }
       },
       "presence": {
@@ -210,6 +222,13 @@
         "door": "Ser døren (imod = kommer hjem)",
         "outside_in": "Ser udenfor (imod = kommer hjem)",
         "outside_out": "Ser udenfor (imod = går ud)"
+      }
+    },
+    "face_engines": {
+      "options": {
+        "builtin": "Indbygget",
+        "compreface": "CompreFace",
+        "both": "Begge"
       }
     }
   }

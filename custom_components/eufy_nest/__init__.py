@@ -71,6 +71,16 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 return
         raise HomeAssistantError("No such visit")
 
+    async def forget_face(call: ServiceCall) -> None:
+        """A person's built-in face prints deleted (and their teaching count)."""
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            try:
+                await entry.runtime_data.client.call("forget_face", name=call.data["name"])
+            except AddonError:
+                pass
+            entry.runtime_data.teacher.forget_person(call.data["name"])
+
+    hass.services.async_register(DOMAIN, "forget_face", forget_face, schema=vol.Schema({vol.Required("name"): cv.string}))
     hass.services.async_register(DOMAIN, "teach_face", teach_face,
                                  schema=vol.Schema({vol.Required("visit_id"): cv.string, vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=60))}))
 
@@ -120,7 +130,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     def buttons(visit: dict) -> list:
         """Teach-from-the-notification buttons: faces on, CompreFace set, an unknown or maybe face, and household names."""
         o = entry.options
-        if not (o.get("faces") and o.get("compreface_url") and o.get("compreface_key") and needs_teaching(visit)):
+        cf = bool(o.get("compreface_url") and o.get("compreface_key"))
+        # the built-in engine needs nothing more than faces on; CompreFace-only needs CompreFace
+        if not (o.get("faces") and needs_teaching(visit) and (o.get("face_engines") != "compreface" or cf)):
             return []
         return teach_actions(visit, teacher.household(), teacher.counts, hass.config.language)
 
@@ -176,7 +188,8 @@ async def send_faces(entry: EufyNestConfigEntry) -> None:
     ready = all(sn in client.face_cameras for sn in cams)
     try:
         await client.call("set_faces", enabled=bool(o.get("faces")) and ready, url=o.get("compreface_url") or None, key=o.get("compreface_key") or None,
-                          threshold=float(o.get("face_threshold") or 0.85), cameras=dict(client.face_cameras))
+                          threshold=float(o.get("face_threshold") or 0.85), cameras=dict(client.face_cameras),
+                          engines=o.get("face_engines") or None, builtin_threshold=float(o.get("builtin_threshold") or 0.363))
     except AddonError:
         pass  # told again when the add-on is back
 

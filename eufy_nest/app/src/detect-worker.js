@@ -7,23 +7,48 @@
 const fs = require("node:fs");
 
 let session = null;
+let modelFile = null;
 async function load(model, threads) {
   const ort = require("onnxruntime-web");
   ort.env.wasm.numThreads = threads || 1;
   ort.env.logLevel = "error";
-  session = await ort.InferenceSession.create(fs.readFileSync(model));
+  modelFile = model;  // each model is read the first time it is needed (faces don't need the object detector)
   return ort;
 }
 
 let ort = null;
+const faceModels = {};
+async function faceSession(name, file) {
+  if (!faceModels[name]) faceModels[name] = await ort.InferenceSession.create(fs.readFileSync(file));
+  return faceModels[name];
+}
+
 process.on("message", async (msg) => {
   try {
+    if (msg.cmd === "faceprint") {
+      // built-in faces: YuNet finds the face and its points, SFace makes its print - only numbers go back
+      const fp = require("./faceprint");
+      if (!ort) { ort = require("onnxruntime-web"); ort.env.wasm.numThreads = msg.threads || 1; ort.env.logLevel = "error"; }
+      const t0 = Date.now();
+      const rgb = Buffer.from(msg.rgb, "base64");
+      const yunet = await faceSession("yunet", msg.yunet);
+      const out = await yunet.run({ input: new ort.Tensor("float32", fp.yunetInput(rgb), [1, 3, fp.SIZE, fp.SIZE]) });
+      const faces = fp.decodeYunet(Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.data])), msg.minScore || 0.7);
+      if (!faces.length) { process.send({ id: msg.id, ok: true, faces: 0, ms: Date.now() - t0 }); return; }
+      const face = faces.sort((a, b) => b.box[2] * b.box[3] - a.box[2] * a.box[3])[0];  // the largest face
+      const sface = await faceSession("sface", msg.sface);
+      const emb = await sface.run({ data: new ort.Tensor("float32", fp.alignToSface(rgb, fp.SIZE, fp.SIZE, face.points), [1, 3, 112, 112]) });
+      process.send({ id: msg.id, ok: true, faces: faces.length, score: face.score, size: Math.round(face.box[2]), print: fp.normalize(emb.fc1.data),
+                     ms: Date.now() - t0 });
+      return;
+    }
     if (msg.cmd === "load") {
       ort = await load(msg.model, msg.threads);
       process.send({ id: msg.id, ok: true });
       return;
     }
     if (msg.cmd === "run") {
+      if (!session) session = await ort.InferenceSession.create(fs.readFileSync(modelFile));
       const buf = Buffer.from(msg.rgb, "base64");
       const t0 = Date.now();
       const out = await session.run({ inputs: new ort.Tensor("uint8", new Uint8Array(buf.buffer, buf.byteOffset, buf.length), [1, msg.h, msg.w, 3]) });

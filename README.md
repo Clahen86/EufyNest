@@ -32,7 +32,8 @@ the batteries.
   clip, by a small model inside the add-on (SSD MobileNet v1 - MIT/Apache-2.0), at the lowest priority. Notifications only
   for what you pick - by default a person or a ring - and none for a false alarm.
 
-- **Faces** (off by default): Eufy's own names, and your own CompreFace if you have one - "Mor ved Fordør", "Ukendt person
+- **Faces** (off by default): Eufy's own names, a built-in face recogniser (YuNet + SFace, keeps only number prints of the
+  people you name - never pictures), and your own CompreFace if you have one - "Mor ved Fordør", "Ukendt person
   ved Fordør" - with a switch per camera and no notification for known people if you like. Recognising strangers is
   personal data under the GDPR: see the add-on's documentation before turning it on.
 

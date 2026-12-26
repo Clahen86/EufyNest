@@ -1,0 +1,134 @@
+"use strict";
+/**
+ * Built-in face recognition, the maths: YuNet finds a face and its 5 points (eyes, nose, mouth corners) in a 640x640
+ * picture; the face is turned and scaled onto SFace's 112x112 template; SFace gives its print - 128 numbers. Two prints of
+ * the same person point the same way: their cosine similarity is high (SFace's own guidance: 0.363 or more is the same
+ * person). Only prints are ever kept, never a picture.
+ *
+ * Both models are OpenCV Zoo's: YuNet 2023mar (MIT), SFace 2021dec (Apache-2.0).
+ */
+const SIZE = 640;
+const STRIDES = [8, 16, 32];
+// SFace's template: where the 5 points sit in its 112x112 picture (OpenCV FaceRecognizerSF::alignCrop)
+const TEMPLATE = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
+const SAME = 0.363;     // cosine: the same person (SFace)
+const MAYBE_BAND = 0.07; // just under it: maybe
+
+/** An RGB picture (SIZE x SIZE, bytes) as YuNet's input: BGR, 0-255, channels first. */
+function yunetInput(rgb) {
+  const n = SIZE * SIZE, out = new Float32Array(3 * n);
+  for (let i = 0; i < n; i++) {
+    out[i] = rgb[3 * i + 2];
+    out[n + i] = rgb[3 * i + 1];
+    out[2 * n + i] = rgb[3 * i];
+  }
+  return out;
+}
+
+/** YuNet's outputs -> faces [{score, box: [x, y, w, h], points: [[x, y] x5]}] over `minScore`, after NMS. */
+function decodeYunet(out, minScore = 0.7, nmsIou = 0.3) {
+  const faces = [];
+  for (const s of STRIDES) {
+    const cols = SIZE / s, rows = SIZE / s;
+    const cls = out[`cls_${s}`], obj = out[`obj_${s}`], bbox = out[`bbox_${s}`], kps = out[`kps_${s}`];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        const score = Math.sqrt(Math.min(Math.max(cls[i], 0), 1) * Math.min(Math.max(obj[i], 0), 1));
+        if (score < minScore) continue;
+        const cx = (c + bbox[4 * i]) * s, cy = (r + bbox[4 * i + 1]) * s;
+        const w = Math.exp(bbox[4 * i + 2]) * s, h = Math.exp(bbox[4 * i + 3]) * s;
+        const points = [];
+        for (let k = 0; k < 5; k++) points.push([(kps[10 * i + 2 * k] + c) * s, (kps[10 * i + 2 * k + 1] + r) * s]);
+        faces.push({ score, box: [cx - w / 2, cy - h / 2, w, h], points });
+      }
+    }
+  }
+  return nms(faces, nmsIou);
+}
+
+function iou(a, b) {
+  const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+  const x2 = Math.min(a[0] + a[2], b[0] + b[2]), y2 = Math.min(a[1] + a[3], b[1] + b[3]);
+  const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  return inter / (a[2] * a[3] + b[2] * b[3] - inter || 1);
+}
+
+function nms(faces, thr) {
+  const out = [];
+  for (const f of faces.sort((a, b) => b.score - a.score)) if (!out.some((o) => iou(o.box, f.box) > thr)) out.push(f);
+  return out;
+}
+
+/** The similarity transform (rotation, scale, shift) that best puts `src` points onto `dst` (Umeyama, 2D). [a, b, tx, ty]: x' = a x - b y + tx, y' = b x + a y + ty. */
+function similarity(src, dst) {
+  const n = src.length;
+  let sx = 0, sy = 0, dx = 0, dy = 0;
+  for (let i = 0; i < n; i++) { sx += src[i][0]; sy += src[i][1]; dx += dst[i][0]; dy += dst[i][1]; }
+  sx /= n; sy /= n; dx /= n; dy /= n;
+  let num1 = 0, num2 = 0, den = 0;
+  for (let i = 0; i < n; i++) {
+    const x = src[i][0] - sx, y = src[i][1] - sy, u = dst[i][0] - dx, v = dst[i][1] - dy;
+    num1 += x * u + y * v;
+    num2 += x * v - y * u;
+    den += x * x + y * y;
+  }
+  const a = num1 / (den || 1), b = num2 / (den || 1);
+  return [a, b, dx - (a * sx - b * sy), dy - (b * sx + a * sy)];
+}
+
+/**
+ * The face turned onto SFace's 112x112 template, from the RGB picture (bilinear) -> SFace's input: RGB, channels first,
+ * (v - 127.5) / 128 - this ONNX file wants it normalised (0-255 gave the same face moved a little a similarity of 0.10;
+ * normalised, 0.95).
+ */
+function alignToSface(rgb, w, h, points) {
+  const [a, b, tx, ty] = similarity(TEMPLATE, points);  // template -> picture: for each output pixel, where to read
+  const out = new Float32Array(3 * 112 * 112), n = 112 * 112;
+  for (let y = 0; y < 112; y++) {
+    for (let x = 0; x < 112; x++) {
+      const px = a * x - b * y + tx, py = b * x + a * y + ty;
+      const x0 = Math.floor(px), y0 = Math.floor(py), fx = px - x0, fy = py - y0;
+      for (let ch = 0; ch < 3; ch++) {
+        const at = (xx, yy) => (xx < 0 || yy < 0 || xx >= w || yy >= h ? 0 : rgb[3 * (yy * w + xx) + ch]);
+        const v = at(x0, y0) * (1 - fx) * (1 - fy) + at(x0 + 1, y0) * fx * (1 - fy) + at(x0, y0 + 1) * (1 - fx) * fy + at(x0 + 1, y0 + 1) * fx * fy;
+        out[ch * n + y * 112 + x] = (v - 127.5) / 128;
+      }
+    }
+  }
+  return out;
+}
+
+function normalize(v) {
+  let s = 0;
+  for (const x of v) s += x * x;
+  s = Math.sqrt(s) || 1;
+  return Array.from(v, (x) => Math.round((x / s) * 1e5) / 1e5);
+}
+
+function cosine(a, b) {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+  return s;  // (both normalised)
+}
+
+/**
+ * A print against the known people: {name, cosine, confidence, maybe} or null. Confidence on the same 0..1 scale as the
+ * other engines: 0.5 at the threshold, rising to 1; a "maybe" is under 0.5.
+ */
+function matchPrint(print, bank, same = SAME, band = MAYBE_BAND) {
+  let best = null;
+  for (const [name, prints] of Object.entries(bank || {})) {
+    for (const p of prints) {
+      const c = cosine(print, p);
+      if (!best || c > best.cosine) best = { name, cosine: c };
+    }
+  }
+  if (!best) return null;
+  const conf = best.cosine >= same ? 0.5 + ((best.cosine - same) / (1 - same)) * 0.5 : 0.5 * Math.max(0, (best.cosine - (same - band)) / band);
+  if (best.cosine >= same) return { name: best.name, cosine: best.cosine, confidence: Math.round(conf * 100) / 100, maybe: false };
+  if (best.cosine >= same - band) return { name: best.name, cosine: best.cosine, confidence: Math.round(conf * 100) / 100, maybe: true };
+  return null;
+}
+
+module.exports = { SIZE, TEMPLATE, SAME, MAYBE_BAND, yunetInput, decodeYunet, nms, similarity, alignToSface, normalize, cosine, matchPrint };

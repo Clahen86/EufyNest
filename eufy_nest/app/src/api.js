@@ -8,7 +8,8 @@
  *   GET  /visit/<id>.jpg         a visit's best picture
  *   WS   /ws                     {id, cmd, ...} -> {id, ok, result|error}; events pushed as {event, ...}
  * Commands: state, login {code|captcha}, set_guard_mode {sn, mode}, set_always_live {sn, on}, live_start {sn}, live_stop {sn},
- *           set_faces {enabled, url, key, threshold, cameras}, teach_face {visit, name}, health
+ *           set_faces {enabled, url, key, threshold, cameras, engines, builtin_threshold}, teach_face {visit, name},
+ *           forget_face {name}, health
  */
 const http = require("node:http");
 const fs = require("node:fs");
@@ -152,7 +153,9 @@ class Api {
     switch (msg.cmd) {
       case "state":
         return { ...this.bridge.state(), health: this.watchdog ? this.watchdog.all() : {}, version: this.version, live_max: this.liveMax,
-                 visits: this.visits ? this.visits.list() : [], features: { clips: !!this.queue, keep_ready: !!this.live.keepReady, detect: !!this.detector, faces: !!this.faces },
+                 visits: this.visits ? this.visits.list() : [], features: { clips: !!this.queue, keep_ready: !!this.live.keepReady, detect: !!this.detector, faces: !!this.faces,
+                             builtin_faces: !!(this.faces && this.faces.printer) },
+                 known_faces: this.faces && this.faces.bank ? this.faces.bank.names() : {},
                  detect: this.detector ? this.detector.stats : null };
       case "health":
         return this.watchdog ? this.watchdog.all() : {};
@@ -172,6 +175,10 @@ class Api {
         if (!this.faces) return { faces: false };
         this.faces.configure(msg);
         return { faces: this.faces.cfg.enabled, compreface: !!(this.faces.cfg.url && this.faces.cfg.key) };
+      case "forget_face":
+        // a person's built-in face prints deleted (their CompreFace pictures stay in CompreFace)
+        if (!this.faces) return { forgotten: false };
+        return { forgotten: this.faces.forget(String(msg.name || "")) };
       case "teach_face": {
         if (!this.faces) throw new Error("faces need the clips and detection");
         const raw = this.visits && this.visits.raw(String(msg.visit || ""));

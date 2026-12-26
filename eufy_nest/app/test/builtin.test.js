@@ -1,0 +1,131 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { FaceBank } = require("../src/facebank");
+const { matchPrint, normalize, SAME } = require("../src/faceprint");
+const { Faces, combine, cropResult } = require("../src/faces");
+const { ClipStore } = require("../src/clips");
+
+// a print pointing mostly one way: alike prints have a high cosine
+const print = (seed, noise = 0) => normalize(Array.from({ length: 128 }, (_v, i) => Math.sin(seed * 7 + i) + noise * Math.cos(i * 3 + seed)));
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "en-bank-"));
+
+test("the bank keeps numbers only, per person; one person can be deleted", () => {
+  const dir = tmp();
+  const bank = new FaceBank(dir);
+  bank.add("Alpha", print(1));
+  bank.add("Alpha", print(1, 0.1));
+  bank.add("Beta", print(2));
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, "faceprints.json"), "utf8"));
+  assert.deepEqual(Object.keys(saved.people).sort(), ["Alpha", "Beta"]);
+  assert.ok(saved.people.Alpha.every((p) => p.length === 128 && p.every((x) => typeof x === "number")), "only numbers");
+  assert.deepEqual(fs.readdirSync(dir), ["faceprints.json"], "no picture is ever written");
+  assert.throws(() => bank.add("Gamma", "not a print"), /bad print/);
+  assert.equal(new FaceBank(dir).names().Alpha, 2, "kept across restarts");
+  assert.equal(bank.remove("Alpha"), true);
+  assert.deepEqual(Object.keys(new FaceBank(dir).people), ["Beta"]);
+});
+
+test("matching: over SFace's threshold sure, just under it maybe, further under nothing", () => {
+  const bank = { Alpha: [print(1)], Beta: [print(2)] };
+  const sure = matchPrint(print(1, 0.05), bank);
+  assert.equal(sure.name, "Alpha");
+  assert.equal(sure.maybe, false);
+  assert.ok(sure.confidence >= 0.5);
+  // a print with a chosen cosine to Alpha's
+  const at = (c) => { const a = print(1), o = normalize(Array.from({ length: 128 }, (_v, i) => (i % 2 ? 1 : -1) * Math.cos(i))); const p = a.map((x, i) => c * x + Math.sqrt(1 - c * c) * o[i]); return normalize(p); };
+  const near = matchPrint(at(SAME - 0.03), { Alpha: [print(1)] });
+  assert.equal(near && near.maybe, true, "just under: maybe");
+  assert.equal(matchPrint(at(0.1), { Alpha: [print(1)] }), null, "far under: nobody");
+  assert.equal(matchPrint(print(3), {}), null, "nobody taught");
+});
+
+test("three engines combined: agreement is sure, disagreement the most confident, all weak maybe", () => {
+  const m = (name, confidence, maybe = false) => ({ name, confidence, maybe });
+  // built-in and CompreFace agree
+  assert.deepEqual(cropResult({ builtin: m("A", 0.6), cf: m("A", 0.9) }), { name: "A", confidence: 0.9, maybe: false, source: "builtin+compreface" });
+  assert.equal(cropResult({ builtin: m("A", 0.4, true), cf: m("A", 0.8, true) }).maybe, false, "two weak that agree: sure");
+  // disagree: the more confident
+  assert.equal(cropResult({ builtin: m("A", 0.7), cf: m("B", 0.95) }).name, "B");
+  assert.equal(cropResult({ builtin: m("A", 0.97), cf: m("B", 0.9) }).name, "A");
+  // only one engine, or none
+  assert.equal(cropResult({ builtin: m("A", 0.3, true) }).maybe, true, "all weak: maybe");
+  assert.equal(cropResult({ builtin: null, cf: null }), null, "a face nobody knows: unknown");
+  assert.equal(cropResult({}), undefined, "no engine ran: nothing");
+  // with Eufy (0.9)
+  assert.deepEqual(combine(["A"], [{ builtin: m("A", 0.6) }]).map((p) => [p.name, p.maybe, p.source]), [["A", false, "eufy+builtin"]]);
+  assert.deepEqual(combine(["A"], [{ builtin: m("B", 0.95) }]).map((p) => p.name), ["B"], "built-in surer than Eufy's 0.9");
+  assert.deepEqual(combine(["A"], [{ builtin: m("B", 0.7) }]).map((p) => p.name), ["A"]);
+  assert.deepEqual(combine(["Unknown"], [{ builtin: null }]).map((p) => p.name), [null]);
+  assert.equal(combine([], [{ builtin: m("A", 0.3, true) }])[0].maybe, true);
+});
+
+function setup({ cf = false, printer } = {}) {
+  const dir = tmp();
+  const store = new ClipStore(dir);
+  fs.writeFileSync(store.file("v1-0002-1"), "mp4");
+  fs.writeFileSync(store.file("v1-0002-1-person", "jpg"), "jpg");
+  const sent = [];
+  const fetchFn = async (url, opts) => { sent.push({ url, opts }); return { status: 200, json: async () => ({ result: [{ subjects: [] }] }) }; };
+  const bank = new FaceBank(dir);
+  const faces = new Faces({ store, fetchFn, bank, printer: printer || (async () => ({ print: print(1), score: 0.9, size: 100 })),
+                            cropFn: async (_f, _b, out) => { fs.writeFileSync(out, "crop"); return true; } });
+  faces.configure({ enabled: true, ...(cf ? { url: "http://cf:8000", key: "k" } : {}) });
+  return { dir, store, faces, bank, sent };
+}
+const HIT = { area: 0.04, box: [0.3, 0.4, 0.8, 0.5], file: "v1-0002-1-person" };
+
+test("built-in on a visit: an unknown face's print isn't kept; teaching writes it to the bank", async () => {
+  const s = setup();
+  const people = await s.faces.clip("v1", "CAM1", [HIT]);
+  assert.deepEqual(people.map((p) => p.name), [null], "nobody taught yet: unknown person");
+  assert.deepEqual(s.bank.names(), {}, "the unknown face's print is not stored");
+  const r = await s.faces.teach("v1", "Alpha", [HIT]);
+  assert.equal(r.builtin, true);
+  assert.equal(r.compreface, false, "no CompreFace: built-in only");
+  assert.deepEqual(s.bank.names(), { Alpha: 1 });
+  const again = await s.faces.clip("v2", "CAM1", [HIT]);
+  assert.equal(again[0].name, "Alpha", "known the next time");
+  assert.equal(s.sent.length, 0, "nothing sent anywhere");
+});
+
+test("teach goes to both when CompreFace is set", async () => {
+  const s = setup({ cf: true });
+  await s.faces.clip("v1", "CAM1", [HIT]);
+  s.sent.length = 0;
+  const r = await s.faces.teach("v1", "Alpha", [HIT]);
+  assert.equal(r.builtin, true);
+  assert.equal(r.compreface, true);
+  assert.ok(s.sent.some((x) => /recognition\/faces\?subject=Alpha$/.test(x.url)));
+  assert.deepEqual(s.bank.names(), { Alpha: 1 });
+});
+
+test("a face too small (far away, blurred at night) is neither matched nor taught", async () => {
+  const s = setup({ printer: async () => ({ print: print(1), score: 0.9, size: 30 }) });
+  s.bank.add("Alpha", print(1));
+  const people = await s.faces.clip("v1", "CAM1", [HIT]);
+  assert.deepEqual(people, [], "no clear face: nobody");
+  await assert.rejects(s.faces.teach("v1", "Beta", [HIT]), /no clear face/);
+});
+
+test("engines option: CompreFace only never runs the built-in one", async () => {
+  let ran = 0;
+  const s = setup({ cf: true, printer: async () => { ran += 1; return null; } });
+  s.faces.configure({ enabled: true, url: "http://cf:8000", key: "k", engines: "compreface" });
+  await s.faces.clip("v1", "CAM1", [HIT]);
+  assert.equal(ran, 0);
+  s.faces.configure({ enabled: true });
+  assert.equal(s.faces.cfg.engines, "builtin", "without CompreFace: built-in by default");
+  s.faces.configure({ enabled: true, url: "http://cf:8000", key: "k" });
+  assert.equal(s.faces.cfg.engines, "both", "with CompreFace: both by default");
+});
+
+test("forget a person: their prints are gone", () => {
+  const s = setup();
+  s.bank.add("Alpha", print(1));
+  assert.equal(s.faces.forget("Alpha"), true);
+  assert.deepEqual(s.bank.names(), {});
+});

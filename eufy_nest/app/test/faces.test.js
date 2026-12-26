@@ -18,7 +18,7 @@ test("combine: Eufy's name first; CompreFace when Eufy has none; both - the high
   // nothing from Eufy, CompreFace knows
   assert.deepEqual(combine([], [strong("Beta")]).map((p) => p.name), ["Beta"]);
   // both, the same
-  assert.deepEqual(combine(["Alpha"], [strong("Alpha", 0.97)]).map((p) => [p.name, p.source]), [["Alpha", "compreface"]]);
+  assert.deepEqual(combine(["Alpha"], [strong("Alpha", 0.97)]).map((p) => [p.name, p.source, p.maybe]), [["Alpha", "eufy+compreface", false]]);
   // both, disagree: CompreFace higher than Eufy's 0.9 wins
   assert.deepEqual(combine(["Alpha"], [strong("Beta", 0.95)]).map((p) => p.name), ["Beta"]);
   // both, disagree: CompreFace lower than 0.9 - Eufy wins
@@ -114,5 +114,5 @@ test("teach_face: the subject is made, then the visit's crop added to it", async
   assert.match(s.sent[0].url, /\/api\/v1\/recognition\/subjects$/);
   assert.equal(JSON.parse(s.sent[0].opts.body).subject, "Gamma");
   assert.match(s.sent[1].url, /\/api\/v1\/recognition\/faces\?subject=Gamma$/);
-  await assert.rejects(setup({ enabled: true }).faces.teach("v1", "X", [HIT]), /isn't set up/);
+  await assert.rejects(setup({ enabled: true }).faces.teach("v1", "X", [HIT]), /no face engine/);
 });

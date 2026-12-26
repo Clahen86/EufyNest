@@ -165,6 +165,16 @@
           "description": "Who it is."
         }
       }
+    },
+    "forget_face": {
+      "name": "Forget a face",
+      "description": "Deletes a person's built-in face prints (their pictures in CompreFace stay there).",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Who to forget."
+        }
+      }
     }
   },
   "options": {
@@ -182,7 +192,9 @@
           "face_threshold": "Similarity threshold",
           "presence": "Home/away per known person (cameras only)",
           "household": "The household's names (for the 'It's …' buttons)",
-          "household_persons": "Or Home Assistant's people"
+          "household_persons": "Or Home Assistant's people",
+          "face_engines": "Face engines",
+          "builtin_threshold": "Built-in: similarity threshold (SFace: 0.363)"
         }
       },
       "presence": {
@@ -210,6 +222,13 @@
         "door": "Watches the door (towards = arriving)",
         "outside_in": "Watches outside (towards = arriving)",
         "outside_out": "Watches outside (towards = leaving)"
+      }
+    },
+    "face_engines": {
+      "options": {
+        "builtin": "Built-in",
+        "compreface": "CompreFace",
+        "both": "Both"
       }
     }
   }

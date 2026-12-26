@@ -26,3 +26,9 @@ teach_face:
       required: true
       selector:
         text:
+forget_face:
+  fields:
+    name:
+      required: true
+      selector:
+        text:
