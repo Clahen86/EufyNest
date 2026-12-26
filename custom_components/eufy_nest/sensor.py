@@ -27,6 +27,7 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
     out += [EufyNestHealth(entry, sn) for sn in client.stations]
     out += [EufyNestLastVisit(entry, sn) for sn in client.stations]
     out += [EufyNestDetectTime(entry, sn) for sn in client.stations]
+    out += [EufyNestClipMethod(entry, sn) for sn in client.stations]
     add(out)
 
 
@@ -174,3 +175,28 @@ class EufyNestDetectTime(EufyNestEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any] | None:
         d = self.client.detect or {}
         return {k: d.get(k) for k in ("avg_ms", "per_frame_ms", "clips", "frames", "skipped", "last_skip")} if d else None
+
+
+class EufyNestClipMethod(EufyNestEntity, SensorEntity):
+    """Klip-metode / Clip method: how this station's clips are found - its database (HomeBase 3), Eufy's event list
+    (HomeBase 1/2, a camera without a HomeBase) or none yet. For testers to report."""
+
+    _attr_translation_key = "clip_method"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["database", "events", "none"]
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry, sn: str) -> None:
+        super().__init__(entry, sn, "clip_method", station=True)
+
+    @callback
+    def _changed(self, kind: str, data: dict[str, Any]) -> None:
+        if kind == "clip":
+            self.async_write_ha_state()
+            return
+        super()._changed(kind, data)
+
+    @property
+    def native_value(self) -> str:
+        m = self.client.clip_methods.get(self.sn)
+        return m if m in ("database", "events") else "none"

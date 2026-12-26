@@ -192,6 +192,11 @@ class Bridge extends EventEmitter {
   probe(sn, answerMs = 30e3) {
     const s = (this.stationsMap.get(sn) || {}).obj;
     if (!s) return Promise.resolve(false);
+    // a camera that is its own station (no HomeBase) has no database to ask: its link is the answer - asked anyway it
+    // threw, and the watchdog took a healthy camera for a dead one
+    if (typeof s.hasCommand === "function" && !s.hasCommand("stationDatabaseQueryLatestInfo")) {
+      try { return Promise.resolve(!!s.isConnected()); } catch (_e) { return Promise.resolve(false); }
+    }
     return new Promise((resolve) => {
       const t = setTimeout(() => { this._probes.delete(sn); resolve(false); }, answerMs);
       this._probes.set(sn, (v) => { clearTimeout(t); resolve(v); });
@@ -215,6 +220,38 @@ class Bridge extends EventEmitter {
       try { s.databaseQueryByDate([deviceSn], new Date(from), new Date(to)); }
       catch (_e) { clearTimeout(t); this._queries.delete(stationSn); resolve([]); }
     });
+  }
+
+  /** Whether this camera's station has the database (HomeBase 3, HomeBase 1/2, HomeBase mini) - a standalone camera hasn't. */
+  hasDatabase(deviceSn) {
+    const d = (this.devices.get(deviceSn) || {}).obj;
+    const s = d && d.getStationSerial ? (this.stationsMap.get(d.getStationSerial()) || {}).obj : null;
+    if (!s || typeof s.hasCommand !== "function") return true;  // (not known: tried)
+    return s.hasCommand("stationDatabaseQueryByDate");
+  }
+
+  stationOf(deviceSn) {
+    const d = (this.devices.get(deviceSn) || {}).obj;
+    return d && d.getStationSerial ? d.getStationSerial() : null;
+  }
+
+  /**
+   * The clips Eufy's event list has for one camera between two times (its cloud API, getVideoEvents): it lists the clips
+   * kept on a HomeBase 1/2 or on a standalone camera's own storage too, with their storage_path and cipher_id.
+   * Rows in the same shape as the database's. Only clips kept locally (a storage_path) can be fetched over P2P.
+   */
+  async eventClips(deviceSn, from, to) {
+    const api = this.client && this.client.getApi ? this.client.getApi() : null;
+    if (!api || typeof api.getVideoEvents !== "function") return [];
+    const ms = (t) => { const n = Number(t) || 0; return n < 1e12 ? n * 1000 : n; };
+    try {
+      const rows = await api.getVideoEvents(new Date(from - 60e3), new Date(to + 60e3), { deviceSN: deviceSn, stationSN: this.stationOf(deviceSn) || "" }, 20);
+      return (rows || []).filter((r) => r && (r.storage_path || r.hevc_storage_path) && (!r.device_sn || r.device_sn === deviceSn))
+        .map((r) => ({ device_sn: deviceSn, start_time: new Date(ms(r.start_time)).toISOString(), end_time: new Date(ms(r.end_time)).toISOString(),
+                       storage_path: r.storage_path || r.hevc_storage_path, cipher_id: Number(r.cipher_id) || 0 }));
+    } catch (_e) {
+      return [];
+    }
   }
 
   /** Download one recorded clip from the HomeBase: resolves {meta, video, audio, finished} once it starts. */

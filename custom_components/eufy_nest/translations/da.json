@@ -89,6 +89,14 @@
       },
       "detect_time": {
         "name": "Genkendelse tid"
+      },
+      "clip_method": {
+        "name": "Klip-metode",
+        "state": {
+          "database": "Stationens database",
+          "events": "Eufys hændelsesliste",
+          "none": "Ingen endnu"
+        }
       }
     },
     "event": {

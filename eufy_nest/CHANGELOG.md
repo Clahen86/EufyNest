@@ -6,6 +6,11 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.9.0 – not released
+- Clips for HomeBase 1/2 and for cameras without a HomeBase (they're their own station): when the station has no database to ask, Eufy's event list is used to find the clip, which is then fetched from the station or the camera's own storage. Each station's way is learnt and kept; the other is tried when it finds nothing. Untested - testers wanted
+- A "Clip method" diagnostic per station (station database / Eufy's event list / none yet), and a log line saying which way was used
+- A camera without a HomeBase is no longer taken for a dead connection (it has no database for the connection check)
+
 ## 0.8.0 – not released
 - Number plates (off by default, needs detection): read on the cars the detection finds - PaddleOCR's text detector and fast-plate-ocr's reader, on the car's best frames, the most common read wins
 - A new car gets one notification with its picture: "Ny bil: AB 12 345 – vil du gemme den?" - save it as a household member's car, type a name in the notification, or "Nej tak" (forgotten, and not asked again for a day)

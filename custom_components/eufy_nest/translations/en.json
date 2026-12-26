@@ -89,6 +89,14 @@
       },
       "detect_time": {
         "name": "Detection time"
+      },
+      "clip_method": {
+        "name": "Clip method",
+        "state": {
+          "database": "Station database",
+          "events": "Eufy's event list",
+          "none": "None yet"
+        }
       }
     },
     "event": {

@@ -31,8 +31,9 @@ const SN = /^[A-Za-z0-9]{6,32}$/;
 
 class Api {
   constructor({ bridge, live, watchdog, token, version = "dev", liveMax = 120, visits = null, store = null, queue = null, detector = null,
-                faces = null, pipeline = null }) {
+                faces = null, pipeline = null, methods = null }) {
     this.pipeline = pipeline;
+    this.methods = methods;
     this.detector = detector;
     this.faces = faces;
     this.bridge = bridge;
@@ -65,7 +66,8 @@ class Api {
     bridge.on("connected", (c) => push("connected", { connected: c }));
     if (watchdog) watchdog.on("status", (sn, st) => push("health", { sn, health: st }));
     if (visits) visits.on("visit", (v) => push("visit", { visit: v }));
-    if (queue) queue.on("clip", (c) => push("clip", { clip: c }));
+    if (queue) queue.on("clip", (c) => push("clip", { clip: c,
+      clip_methods: Object.fromEntries(this.bridge.stations().map((sn) => [sn, this.methods ? this.methods.of(sn) : "none"])) }));
   }
 
   listen(port, host = "0.0.0.0") {
@@ -157,6 +159,8 @@ class Api {
                  visits: this.visits ? this.visits.list() : [], features: { clips: !!this.queue, keep_ready: !!this.live.keepReady, detect: !!this.detector, faces: !!this.faces,
                              builtin_faces: !!(this.faces && this.faces.printer), plates: !!(this.pipeline && this.pipeline.plates) },
                  known_faces: this.faces && this.faces.bank ? this.faces.bank.names() : {},
+                 // per station: how its clips are found - "database", "events" (Eufy's event list) or "none" yet
+                 clip_methods: Object.fromEntries(this.bridge.stations().map((sn) => [sn, this.methods ? this.methods.of(sn) : "none"])),
                  detect: this.detector ? this.detector.stats : null };
       case "health":
         return this.watchdog ? this.watchdog.all() : {};

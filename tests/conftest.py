@@ -50,6 +50,8 @@ class FakeAddon:
         self.always_live: dict[str, bool] = {}
         self.detect = None
         self.face_cameras: dict[str, bool] = {}
+        self.clip_methods: dict[str, str] = {}
+        self.plates = None
         self._listeners = []
         FakeAddon.instances.append(self)
 

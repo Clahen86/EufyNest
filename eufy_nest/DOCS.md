@@ -13,6 +13,11 @@ Eufy cameras, doorbells and HomeBase in Home Assistant. Not made by or affiliate
 - **HomeBase address**: only if the HomeBase isn't found by itself.
 - **Fetch clips after events** (off by default): after each motion, person or ring the clip the camera recorded is fetched
   from the HomeBase - no camera is woken, no live video is started for it. One at a time, in the background.
+  How a clip is found depends on the station: a **HomeBase 3** is asked its own database; a **HomeBase 1/2** or a
+  **camera without a HomeBase** (a SoloCam, doorbell or indoor camera on its own Wi-Fi - it is its own station) is found
+  through Eufy's event list and fetched from the station or the camera's own storage. EufyNest learns which way works for
+  each station and shows it as the diagnostic *Clip method*. *HomeBase 1/2 and cameras without a HomeBase are untested -
+  if you have one, please tell how it went (an issue with the Clip method and the add-on's log).*
 - **Keep clips**: hours before they're deleted (default 24; 0 = right after they're opened).
 - **At most (MB)**: clips never take more than this; the oldest go first (default 500).
 - **One visit**: events from all cameras this many seconds apart are one visit, with one notification (default 90).

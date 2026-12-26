@@ -19,6 +19,7 @@ class FakeDevice {
       picture: { data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), type: { ext: "jpg", mime: "image/jpeg" } }, motionZone: "lots" };
   }
   getSerial() { return this.sn; }
+  getStationSerial() { return this.props.stationSerialNumber; }
   getProperties() { return this.props; }
   getPropertyValue(n) { return this.props[n]; }
   isCamera() { return true; }

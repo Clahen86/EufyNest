@@ -24,7 +24,8 @@ the batteries.
 
 - **Clips and visits** (turn on when you want them): the clip of each event fetched from the HomeBase - no camera woken -
   and everything the cameras see close together as one visit, with **one notification per visit** that is updated
-  instead of sent again. Clips are deleted after 24 hours and never take more than 500 MB.
+  instead of sent again. Clips are deleted after 24 hours and never take more than 500 MB. Works with HomeBase 3; HomeBase
+  1/2 and cameras without a HomeBase are supported through Eufy's event list but untested - **testers wanted**.
 
 - **Cameras on mains power always live** (an *Always live* switch per camera, on by itself only for mains cameras): live
   in the grid by itself while on screen, no time limit, straight from the camera's own RTSP when it has it. Battery and

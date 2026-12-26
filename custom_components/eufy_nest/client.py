@@ -37,6 +37,7 @@ class AddonClient:
         self.detect: dict[str, Any] | None = None  # the add-on's detection stats (None: detection off)
         self.face_cameras: dict[str, bool] = {}  # sn -> Home Assistant's "face recognition" switch
         self.plates = None  # plates.Plates: the saved cars (set by the integration)
+        self.clip_methods: dict[str, str] = {}  # station -> "database" / "events" / "none": how its clips are found
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._ids = itertools.count(1)
         self._wait: dict[int, asyncio.Future] = {}
@@ -81,6 +82,7 @@ class AddonClient:
         self.visits = {v["id"]: v for v in st.get("visits") or []}
         self.features = dict(st.get("features") or {})
         self.detect = st.get("detect")
+        self.clip_methods = dict(st.get("clip_methods") or {})
 
     async def call(self, cmd: str, **args: Any) -> dict[str, Any]:
         if not self._ws or self._ws.closed:
@@ -148,6 +150,8 @@ class AddonClient:
             if len(self.visits) > 30:
                 for old in sorted(self.visits, key=lambda k: self.visits[k].get("start") or 0)[:-30]:
                     self.visits.pop(old, None)
+        elif ev == "clip" and d.get("clip_methods"):
+            self.clip_methods = dict(d["clip_methods"])
         elif ev == "detected" and d.get("stats"):
             self.detect = d["stats"]
         elif ev == "snapshot" and d.get("sn") in self.devices:

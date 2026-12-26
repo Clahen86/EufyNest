@@ -78,3 +78,14 @@ async def test_live_buttons_reach_the_addon(hass, addon):
     await hass.services.async_call(DOMAIN, "stop_live", {"entity_id": cam}, blocking=True)
     calls = addon.instances[-1].calls
     assert ("live_start", {"sn": CAM}) in calls and ("live_stop", {"sn": CAM}) in calls
+
+
+async def test_clip_method_sensor(hass, addon):
+    await setup(hass)
+    eid = find(hass, "sensor", f"{STATION}_clip_method")
+    assert hass.states.get(eid).state == "none"
+    a = addon.instances[-1]
+    a.clip_methods = {STATION: "events"}
+    a.push("clip", {"clip": {"id": "c1"}, "clip_methods": {STATION: "events"}})
+    await hass.async_block_till_done()
+    assert hass.states.get(eid).state == "events"

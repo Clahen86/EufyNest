@@ -5,6 +5,14 @@
  */
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
+const path = require("node:path");
+
+function pick(rows, from, to) {
+  const hits = (rows || []).filter((r) => r.storage_path && toMs(r.end_time) >= from && toMs(r.start_time) <= to);
+  if (!hits.length) return null;
+  const mid = (from + to) / 2;
+  return hits.sort((a, b) => Math.abs(toMs(a.start_time) - mid) - Math.abs(toMs(b.start_time) - mid))[0];
+}
 
 function toMs(v) {
   if (v instanceof Date) return v.getTime();
@@ -12,25 +20,64 @@ function toMs(v) {
   return Number.isFinite(t) ? t : Number(v) || 0;
 }
 
+/**
+ * Which way finds a station's clips, learnt per station and kept in /data: "database" (HomeBase 3 and other stations with
+ * one) or "events" (Eufy's event list - HomeBase 1/2 and cameras that are their own station). The one that worked is tried
+ * first; when it finds nothing, the other is tried too; "none" when neither ever did.
+ */
+const METHODS = ["database", "events"];
+
+class ClipMethods {
+  constructor(dir) {
+    this.file = dir ? path.join(dir, "clipmethods.json") : null;
+    this.by = {};
+    try { this.by = this.file ? JSON.parse(fs.readFileSync(this.file, "utf8")) : {}; } catch (_e) { this.by = {}; }
+  }
+
+  order(station) {
+    const known = this.by[station];
+    return known && METHODS.includes(known) ? [known, ...METHODS.filter((m) => m !== known)] : [...METHODS];
+  }
+
+  worked(station, method) {
+    if (!station || this.by[station] === method) return;
+    this.by[station] = method;
+    if (this.file) {
+      try { fs.writeFileSync(`${this.file}.tmp`, JSON.stringify(this.by)); fs.renameSync(`${this.file}.tmp`, this.file); } catch (_e) { /* memory */ }
+    }
+  }
+
+  of(station) { return this.by[station] || "none"; }
+}
+
 class ClipFetcher {
-  constructor(bridge, live, { ffmpeg = "ffmpeg", spawnFn = spawn, downloadMs = 120e3 } = {}) {
+  constructor(bridge, live, { ffmpeg = "ffmpeg", spawnFn = spawn, downloadMs = 120e3, methods = null } = {}) {
     this.bridge = bridge;
     this.live = live;
     this.ffmpeg = ffmpeg;
     this.spawn = spawnFn;
     this.downloadMs = downloadMs;
+    this.methods = methods || new ClipMethods(null);
   }
 
   /** A live stream on the camera: the download waits (the HomeBase sends one stream per camera). */
   busy(sn) { return !!(this.live && this.live.running().includes(sn)); }
 
-  /** The HomeBase's clip of this event: the one overlapping [from, to], the closest start first. */
+  /** The event's clip: the one overlapping [from, to], the closest start first - by the station's way, then the other. */
   async find(sn, from, to) {
-    const rows = await this.bridge.queryClips(sn, from, to);
-    const hits = rows.filter((r) => r.storage_path && toMs(r.end_time) >= from && toMs(r.start_time) <= to);
-    if (!hits.length) return null;
-    const mid = (from + to) / 2;
-    return hits.sort((a, b) => Math.abs(toMs(a.start_time) - mid) - Math.abs(toMs(b.start_time) - mid))[0];
+    const station = (this.bridge.stationOf && this.bridge.stationOf(sn)) || sn;
+    for (const method of this.methods.order(station)) {
+      if (method === "database" && this.bridge.hasDatabase && !this.bridge.hasDatabase(sn)) continue;  // (a standalone camera)
+      const rows = method === "database" ? await this.bridge.queryClips(sn, from, to)
+        : (this.bridge.eventClips ? await this.bridge.eventClips(sn, from, to) : []);
+      const hit = pick(rows, from, to);
+      if (hit) {
+        this.methods.worked(station, method);
+        console.log(`clip found for a camera ending ${String(sn).slice(-4)} via ${method === "database" ? "the station's database" : "Eufy's event list"}`);
+        return hit;
+      }
+    }
+    return null;
   }
 
   async save(sn, row, file) {
@@ -70,4 +117,4 @@ class ClipFetcher {
   }
 }
 
-module.exports = { ClipFetcher, toMs };
+module.exports = { ClipFetcher, ClipMethods, toMs, METHODS };
