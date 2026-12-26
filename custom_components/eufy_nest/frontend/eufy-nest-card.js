@@ -48,6 +48,8 @@ class EufyNestCard extends HTMLElement {
     this._io = new IntersectionObserver((entries) => {
       this._inView = entries.some((e) => e.isIntersecting && e.intersectionRatio > 0.2);
       if (!this._inView) this._stopLive();
+      // opened from the grid: live by itself once it is really on screen - once (stopped by hand or by time: stays off)
+      else if (this._config.autostart && !this._autoDone && this._hass) { this._autoDone = true; this._startLive(); }
     }, { threshold: [0, 0.2, 0.5] });
     this._io.observe(this);
     this._vis = () => { if (document.visibilityState !== "visible") this._stopLive(); };
@@ -216,7 +218,7 @@ class EufyNestGrid extends HTMLElement {
     this._sel = entity;
     if (entity) {
       const c = document.createElement("eufy-nest-camera");
-      c.setConfig({ entity });
+      c.setConfig({ entity, autostart: true, max_live: this._config.max_live || 60 });
       c.hass = this._hass;
       box.appendChild(c);
       this._big = c;
