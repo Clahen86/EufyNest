@@ -6,17 +6,17 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
-## 0.10.0 – not released
+## 0.10.0 – 2026-12-26
 - Frigate (off by default): an RTSP server in the add-on (MediaMTX, port 8554, always with a login). Mains cameras kept ready are live on it; a battery or solar camera's clip is played in after each visit - Frigate sees the whole event, a few seconds late, and never a live battery camera
 - eufy_nest.frigate_config gives ready Frigate YAML for the cameras (live or replayed, retries, recording) to copy
 - "Use Frigate's findings" (option, off by default): Frigate's labels, faces and plates join the visit beside EufyNest's own; the most confident wins. Not needed - without Frigate everything works as before
 
-## 0.9.0 – not released
+## 0.9.0 – 2026-12-26
 - Clips for HomeBase 1/2 and for cameras without a HomeBase (they're their own station): when the station has no database to ask, Eufy's event list is used to find the clip, which is then fetched from the station or the camera's own storage. Each station's way is learnt and kept; the other is tried when it finds nothing. Untested - testers wanted
 - A "Clip method" diagnostic per station (station database / Eufy's event list / none yet), and a log line saying which way was used
 - A camera without a HomeBase is no longer taken for a dead connection (it has no database for the connection check)
 
-## 0.8.0 – not released
+## 0.8.0 – 2026-12-26
 - Number plates (off by default, needs detection): read on the cars the detection finds - PaddleOCR's text detector and fast-plate-ocr's reader, on the car's best frames, the most common read wins
 - A new car gets one notification with its picture: "Ny bil: AB 12 345 – vil du gemme den?" - save it as a household member's car, type a name in the notification, or "Nej tak" (forgotten, and not asked again for a day)
 - A saved car is looked up once in your country (Denmark MotorAPI.dk, the Netherlands RDW, Norway Statens vegvesen, UK DVLA - your own key, checked in the options) and shown as "Mors bil (hvid Tesla Model 3)" - your name always first
