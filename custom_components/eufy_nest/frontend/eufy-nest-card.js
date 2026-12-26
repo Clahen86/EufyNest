@@ -1,11 +1,12 @@
-/* EufyNest card: one camera - its last picture, battery, last event and a Live button.
+/* EufyNest card: without "entity" every EufyNest camera in a grid (tap one for it big, with Live); with "entity" one
+ * camera - its last picture, battery, last event and a Live button.
  * A battery camera's live video runs only while this card is really on screen (IntersectionObserver + the page being
  * visible) and at most 60 seconds: out of sight it stops at once, so the camera goes back to sleep. */
 const T = {
-  da: { live: "Live", stop: "Stop", battery: "Batteri", last: "Seneste", motion: "bevægelse", person: "person", ring: "ringede",
+  da: { all: "Kameraer", close: "Luk", live: "Live", stop: "Stop", battery: "Batteri", last: "Seneste", motion: "bevægelse", person: "person", ring: "ringede",
         pet: "dyr", vehicle: "bil", never: "Ingen hændelser endnu", offline: "Offline", lowOff: "Offline – lavt batteri", charging: "lader", ago: "siden",
         s: "sek.", m: "min.", h: "t.", d: "d." },
-  en: { live: "Live", stop: "Stop", battery: "Battery", last: "Last", motion: "motion", person: "person", ring: "rang",
+  en: { all: "Cameras", close: "Close", live: "Live", stop: "Stop", battery: "Battery", last: "Last", motion: "motion", person: "person", ring: "rang",
         pet: "pet", vehicle: "vehicle", never: "No events yet", offline: "Offline", lowOff: "Offline – low battery", charging: "charging", ago: "ago",
         s: "s", m: "min", h: "h", d: "d" },
 };
@@ -18,9 +19,8 @@ class EufyNestCard extends HTMLElement {
     this._live = false;
   }
 
-  static getStubConfig(hass) {
-    const cam = Object.keys(hass.states).find((e) => e.startsWith("camera.") && "battery_powered" in (hass.states[e].attributes || {}));
-    return { entity: cam || "camera." };
+  static getStubConfig() {
+    return {};  // every camera, found by itself
   }
 
   getCardSize() { return 5; }
@@ -142,6 +142,119 @@ class EufyNestCard extends HTMLElement {
   }
 }
 
-customElements.define("eufy-nest-card", EufyNestCard);
+customElements.define("eufy-nest-camera", EufyNestCard);
+
+/* Every camera: their last pictures only (no camera is woken by the grid) - the one tapped opens big with Live. */
+class EufyNestGrid extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...(config || {}) };
+    if (this._config.entity) {
+      // one camera: the camera card itself
+      this._one = document.createElement("eufy-nest-camera");
+      this._one.setConfig(this._config);
+    }
+  }
+
+  static getStubConfig() { return {}; }
+
+  getCardSize() { return this._one ? 5 : 6; }
+
+  get t() { return T[(this._hass && this._hass.language || "en").slice(0, 2)] || T.en; }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._one) {
+      if (!this._one.isConnected) { this.innerHTML = ""; this.appendChild(this._one); }
+      this._one.hass = hass;
+      return;
+    }
+    if (!this._root) this._build();
+    this._render();
+    if (this._big) this._big.hass = hass;
+  }
+
+  _cams() {
+    if (Array.isArray(this._config.entities) && this._config.entities.length) return this._config.entities.filter((e) => this._hass.states[e]);
+    const reg = this._hass.entities || {};
+    return Object.keys(this._hass.states).filter((e) => e.startsWith("camera.") && (reg[e] ? reg[e].platform === "eufy_nest"
+      : "snapshot_at" in (this._hass.states[e].attributes || {}))).sort((a, b) =>
+      (this._hass.states[a].attributes.friendly_name || a).localeCompare(this._hass.states[b].attributes.friendly_name || b));
+  }
+
+  _build() {
+    this._root = this.attachShadow({ mode: "open" });
+    this._root.innerHTML = `<style>
+      ha-card{overflow:hidden;padding:10px}
+      .head{display:flex;align-items:center;justify-content:space-between;padding:2px 4px 10px;font-weight:600;font-size:16px}
+      .head button{border:0;border-radius:16px;padding:6px 14px;font-weight:600;cursor:pointer;background:var(--secondary-background-color);color:var(--primary-text-color)}
+      .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+      .tile{position:relative;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:#111;cursor:pointer;border:0;padding:0}
+      .tile img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+      .tile .n{position:absolute;left:0;right:0;bottom:0;padding:16px 8px 6px;color:#fff;font-size:13px;font-weight:600;text-align:left;
+               background:linear-gradient(transparent,rgba(0,0,0,.7))}
+      .tile .n small{display:block;font-weight:400;opacity:.85;font-size:11px}
+      .tile .b{position:absolute;top:6px;right:6px;background:rgba(0,0,0,.55);color:#fff;border-radius:10px;padding:1px 7px;font-size:11px}
+      .tile .b.low{background:var(--error-color,#c62828)}
+      .tile.off img{filter:grayscale(1) brightness(.5)}
+      .big{margin-bottom:10px}
+    </style><ha-card><div class="head"><span class="title"></span><button class="close" hidden></button></div>
+    <div class="big"></div><div class="grid"></div></ha-card>`;
+    this._root.querySelector(".close").addEventListener("click", () => this._open(null));
+  }
+
+  _open(entity) {
+    const box = this._root.querySelector(".big");
+    box.innerHTML = "";
+    this._big = null;
+    this._sel = entity;
+    if (entity) {
+      const c = document.createElement("eufy-nest-camera");
+      c.setConfig({ entity });
+      c.hass = this._hass;
+      box.appendChild(c);
+      this._big = c;
+    }
+    this._render();
+  }
+
+  _render() {
+    const t = this.t, r = this._root, cams = this._cams();
+    r.querySelector(".title").textContent = this._config.title || t.all;
+    const close = r.querySelector(".close");
+    close.hidden = !this._sel;
+    close.textContent = t.close;
+    const grid = r.querySelector(".grid");
+    const key = cams.join(",");
+    if (grid.dataset.key !== key) {
+      grid.dataset.key = key;
+      grid.innerHTML = cams.map((e) => `<button class="tile" data-e="${e}"><img alt=""><span class="b" hidden></span><span class="n"></span></button>`).join("");
+      grid.querySelectorAll(".tile").forEach((b) => b.addEventListener("click", () => this._open(this._sel === b.dataset.e ? null : b.dataset.e)));
+    }
+    grid.querySelectorAll(".tile").forEach((b) => {
+      const st = this._hass.states[b.dataset.e];
+      if (!st) return;
+      const a = st.attributes || {};
+      const img = b.querySelector("img");
+      const src = a.entity_picture ? `${a.entity_picture}&s=${a.snapshot_at || ""}` : "";
+      if (src && img.dataset.src !== src) { img.dataset.src = src; img.src = src; }  // a new picture only after an event
+      const when = a.last_event_at || a.snapshot_at;
+      b.querySelector(".n").innerHTML = "";
+      const name = document.createElement("span");
+      name.textContent = a.friendly_name || b.dataset.e;
+      const sub = document.createElement("small");
+      sub.textContent = st.state === "unavailable" ? t.offline : when ? `${a.last_event ? `${t[a.last_event] || a.last_event} · ` : ""}${EufyNestCard.prototype._ago.call(this, when)} ${t.ago}` : t.never;
+      b.querySelector(".n").append(name, sub);
+      const bat = b.querySelector(".b");
+      bat.hidden = !(a.battery_powered && a.battery != null);
+      bat.textContent = `${a.battery}%`;
+      bat.classList.toggle("low", Number(a.battery) <= 20);
+      b.classList.toggle("off", st.state === "unavailable");
+      b.style.outline = this._sel === b.dataset.e ? "2px solid var(--primary-color)" : "";
+    });
+  }
+}
+
+customElements.define("eufy-nest-card", EufyNestGrid);
 window.customCards = window.customCards || [];
-window.customCards.push({ type: "eufy-nest-card", name: "EufyNest camera", description: "Last picture, battery and live only while you watch" });
+window.customCards.push({ type: "eufy-nest-card", name: "EufyNest cameras",
+  description: "Every camera's last picture - tap one for it big, with live only while you watch. Pick one camera with entity:" });
