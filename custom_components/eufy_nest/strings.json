@@ -180,7 +180,9 @@
           "compreface_url": "CompreFace address (optional)",
           "compreface_key": "CompreFace recognition key",
           "face_threshold": "Similarity threshold",
-          "presence": "Home/away per known person (cameras only)"
+          "presence": "Home/away per known person (cameras only)",
+          "household": "The household's names (for the 'It's …' buttons)",
+          "household_persons": "Or Home Assistant's people"
         }
       },
       "presence": {

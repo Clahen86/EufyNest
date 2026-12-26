@@ -1,0 +1,143 @@
+"""Teaching faces from the notification - the user never opens CompreFace.
+
+A visit with an unknown or a "maybe" person (faces on, CompreFace set) gets buttons on its notification: "Det er <navn>" and
+"Ukendt". A name teaches that visit's best face to that person (teach_face) and the same notification says "Lært: Mor ✓".
+"Ukendt" only clears the notification - nothing is taught or kept.
+
+Android shows at most 3 buttons: up to 2 names are all shown with "Ukendt"; with more names, the 2 most likely (the
+"maybe" guess first, then whoever is taught most) and "Andre…", which opens EufyNest in Home Assistant (there the
+notification can be swiped away for "Ukendt").
+
+A small count per person - pictures taught, and how many at night - so it can say when a few more would help (about 5, and
+at least one at night: the cameras see in black and white then).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+import logging
+from typing import Any
+
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .client import AddonError
+from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
+TEACH, UNKNOWN = "EUFYNEST_TEACH", "EUFYNEST_UNKNOWN"
+ENOUGH, ENOUGH_NIGHT = 5, 1
+MAX_ACTIONS = 3  # Android's limit
+OTHERS_URI = f"/config/integrations/integration/{DOMAIN}"
+
+TEXT = {
+    "da": {"is": "Det er {name}", "unknown": "Ukendt", "others": "Andre…", "learnt": "Lært: {name} ✓",
+           "count": "lært {n} billeder ({night} om natten)", "more": "flere billeder hjælper - også om natten"},
+    "en": {"is": "It's {name}", "unknown": "Unknown", "others": "Others…", "learnt": "Learnt: {name} ✓",
+           "count": "learnt {n} pictures ({night} at night)", "more": "more pictures help - also at night"},
+}
+
+
+def t(lang: str | None) -> dict[str, str]:
+    return TEXT.get((lang or "en")[:2], TEXT["en"])
+
+
+def is_night(when: datetime) -> bool:
+    """Night by the clock (20-07): the cameras film in black and white with infrared then."""
+    h = dt_util.as_local(when).hour
+    return h >= 20 or h < 7
+
+
+def needs_teaching(visit: dict[str, Any]) -> bool:
+    people = visit.get("people") or []
+    return any(not p.get("name") or p.get("maybe") for p in people)
+
+
+def actions(visit: dict[str, Any], household: list[str], counts: dict[str, dict[str, int]], lang: str | None) -> list[dict[str, str]]:
+    """The notification's buttons for a visit with an unknown or maybe person - never more than Android's 3."""
+    tx = t(lang)
+    vid = visit["id"]
+    guesses = [p["name"] for p in visit.get("people") or [] if p.get("maybe") and p.get("name") in household]
+    ranked = guesses + sorted((n for n in household if n not in guesses), key=lambda n: (-(counts.get(n) or {}).get("total", 0), n))
+    if not ranked:
+        return []
+    out = []
+    if len(ranked) <= MAX_ACTIONS - 1:
+        out = [{"action": f"{TEACH}|{vid}|{n}", "title": tx["is"].format(name=n)} for n in ranked]
+        out.append({"action": f"{UNKNOWN}|{vid}", "title": tx["unknown"]})
+    else:
+        out = [{"action": f"{TEACH}|{vid}|{n}", "title": tx["is"].format(name=n)} for n in ranked[:MAX_ACTIONS - 1]]
+        out.append({"action": "URI", "title": tx["others"], "uri": OTHERS_URI})
+    return out[:MAX_ACTIONS]
+
+
+def count_text(c: dict[str, int] | None, lang: str | None) -> str:
+    c = c or {}
+    return t(lang)["count"].format(n=c.get("total", 0), night=c.get("night", 0))
+
+
+def wants_more(c: dict[str, int] | None) -> bool:
+    c = c or {}
+    return c.get("total", 0) < ENOUGH or c.get("night", 0) < ENOUGH_NIGHT
+
+
+class Teacher:
+    """The buttons' answers: teach (and count), or forget. One per config entry."""
+
+    def __init__(self, hass: HomeAssistant, entry) -> None:
+        self.hass, self.entry = hass, entry
+        self.store = Store(hass, 1, f"{DOMAIN}.taught_{entry.entry_id}")
+        self.counts: dict[str, dict[str, int]] = {}
+
+    async def load(self) -> None:
+        self.counts = dict((await self.store.async_load() or {}).get("counts") or {})
+
+    def household(self) -> list[str]:
+        """The household's names: typed in the options, and the names of the Home Assistant people linked there."""
+        o = self.entry.options
+        names = [n.strip() for n in o.get("household") or [] if n and n.strip()]
+        for eid in o.get("household_persons") or []:
+            st = self.hass.states.get(eid)
+            n = (st.attributes.get("friendly_name") if st else None) or eid.split(".", 1)[-1].replace("_", " ").title()
+            if n not in names:
+                names.append(n)
+        return names
+
+    @callback
+    def listen(self) -> None:
+        self.entry.async_on_unload(self.hass.bus.async_listen("mobile_app_notification_action", self._event))
+
+    async def _event(self, event: Event) -> None:
+        action = str(event.data.get("action") or "")
+        if action.startswith(f"{TEACH}|"):
+            _, vid, name = action.split("|", 2)
+            await self.teach(vid, name)
+        elif action.startswith(f"{UNKNOWN}|"):
+            await self.forget(action.split("|", 1)[1])
+
+    async def teach(self, vid: str, name: str) -> bool:
+        client = self.entry.runtime_data.client
+        visit = client.visits.get(vid)
+        if visit is None or name not in self.household():
+            return False
+        try:
+            await client.call("teach_face", visit=vid, name=name)
+        except AddonError as err:
+            _LOGGER.warning("EufyNest: couldn't teach %s: %s", name, err)
+            return False
+        when = dt_util.utc_from_timestamp((visit.get("start") or 0) / 1000) if visit.get("start") else dt_util.utcnow()
+        c = self.counts.setdefault(name, {"total": 0, "night": 0})
+        c["total"] += 1
+        c["night"] += 1 if is_night(when) else 0
+        self.store.async_delay_save(lambda: {"counts": self.counts}, 1)
+        tx = t(self.hass.config.language)
+        msg = tx["learnt"].format(name=name) + f" - {count_text(c, self.hass.config.language)}"
+        if wants_more(c):
+            msg += f" - {tx['more']}"
+        await self.entry.runtime_data.notifier.replace(vid, msg)
+        return True
+
+    async def forget(self, vid: str) -> None:
+        """'Ukendt': the notification goes - nothing is taught, nothing kept."""
+        await self.entry.runtime_data.notifier.clear(vid)

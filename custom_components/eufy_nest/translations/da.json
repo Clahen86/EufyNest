@@ -180,7 +180,9 @@
           "compreface_url": "CompreFace-adresse (valgfri)",
           "compreface_key": "CompreFace-genkendelsesnøgle",
           "face_threshold": "Grænse for lighed",
-          "presence": "Hjemme/ude pr. kendt person (kun kameraer)"
+          "presence": "Hjemme/ude pr. kendt person (kun kameraer)",
+          "household": "Husstandens navne (til 'Det er …'-knapperne)",
+          "household_persons": "Eller Home Assistants personer"
         }
       },
       "presence": {

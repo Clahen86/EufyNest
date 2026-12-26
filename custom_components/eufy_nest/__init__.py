@@ -20,6 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .client import AddonClient, AddonError
 from .const import CARD_URL, DOMAIN, SIGNAL_UPDATE
+from .teach import Teacher, actions as teach_actions, needs_teaching
 from .visits import FileView, Notifier
 
 PLATFORMS = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR, Platform.CAMERA, Platform.DEVICE_TRACKER, Platform.EVENT, Platform.SENSOR, Platform.SWITCH]
@@ -31,6 +32,7 @@ class Runtime:
     client: AddonClient
     unlisten: object
     notifier: Notifier | None = None
+    teacher: Teacher | None = None
 
 
 type EufyNestConfigEntry = ConfigEntry[Runtime]
@@ -112,7 +114,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
             notifier.visit(client, data["visit"])
         async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id), kind, data)
 
-    entry.runtime_data = Runtime(client, client.listen(changed), notifier)
+    teacher = Teacher(hass, entry)
+    await teacher.load()
+
+    def buttons(visit: dict) -> list:
+        """Teach-from-the-notification buttons: faces on, CompreFace set, an unknown or maybe face, and household names."""
+        o = entry.options
+        if not (o.get("faces") and o.get("compreface_url") and o.get("compreface_key") and needs_teaching(visit)):
+            return []
+        return teach_actions(visit, teacher.household(), teacher.counts, hass.config.language)
+
+    notifier.actions_for = buttons
+    entry.runtime_data = Runtime(client, client.listen(changed), notifier, teacher)
+    teacher.listen()
     await send_faces(entry)
     entry.async_on_unload(entry.add_update_listener(_options_changed))
     _health_issue(hass, entry, client)

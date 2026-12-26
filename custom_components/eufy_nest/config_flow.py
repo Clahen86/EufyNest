@@ -10,7 +10,15 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
-from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
+from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
@@ -142,7 +150,9 @@ class EufyNestOptions(OptionsFlow):
                     "notify_skip_known": bool(user_input.get("notify_skip_known")),
                     "faces": bool(user_input.get("faces")), "compreface_url": url, "compreface_key": key,
                     "face_threshold": float(user_input.get("face_threshold") or 0.85),
-                    "presence": bool(user_input.get("presence"))}
+                    "presence": bool(user_input.get("presence")),
+                    "household": [n.strip() for n in user_input.get("household") or [] if n and n.strip()],
+                    "household_persons": list(user_input.get("household_persons") or [])}
                 if self._opts["presence"]:
                     return await self.async_step_presence()  # which camera watches what
                 return self.async_create_entry(data=self._opts)
@@ -163,6 +173,10 @@ class EufyNestOptions(OptionsFlow):
             vol.Optional("face_threshold", default=float(o.get("face_threshold") or 0.85)): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=0.99)),
             # home/away per known person, from the cameras only (needs faces): off by default
             vol.Optional("presence", default=bool(o.get("presence"))): bool,
+            # the household's names, typed once (and/or Home Assistant's people): the "Det er …" buttons on a notification
+            vol.Optional("household", default=list(o.get("household") or [])): TextSelector(TextSelectorConfig(multiple=True)),
+            vol.Optional("household_persons", default=list(o.get("household_persons") or [])): EntitySelector(
+                EntitySelectorConfig(domain="person", multiple=True)),
         })
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
 

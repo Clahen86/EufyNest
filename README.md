@@ -36,7 +36,11 @@ the batteries.
   ved Fordør" - with a switch per camera and no notification for known people if you like. Recognising strangers is
   personal data under the GDPR: see the add-on's documentation before turning it on.
 
-Coming later, each one you can turn on or leave off: who is home. Left off,
+- **Who is home - from the cameras only** (off by default): a tracker per known person, home or away by which way they
+  went past your cameras. Careful on purpose: an unsure name or direction changes nothing, and a door without a camera
+  isn't seen.
+- **Teach faces from the notification**: "Det er Mor" / "Ukendt" buttons on a notification with an unknown face - no
+  need to open CompreFace. Left off,
 EufyNest is just your cameras in Home Assistant.
 
 ## Install

@@ -81,7 +81,14 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"person": self.person, **self._info}
+        from .teach import count_text, wants_more
+
+        teacher = getattr(self.entry.runtime_data, "teacher", None)
+        c = (teacher.counts.get(self.person) if teacher else None) or {}
+        lang = self.hass.config.language if self.hass else None
+        # how well its face is taught: "lært 4 billeder (1 om natten)" - more are suggested until about 5, one at night
+        return {"person": self.person, **self._info, "taught": count_text(c, lang), "taught_pictures": c.get("total", 0),
+                "taught_night": c.get("night", 0), "suggest_more": wants_more(c)}
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

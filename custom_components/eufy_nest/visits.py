@@ -138,6 +138,8 @@ class Notifier:
         self.hass, self.targets = hass, [t.removeprefix("notify.") for t in targets]
         self.on_kinds = list(on) if on else list(NOTIFY_ON)
         self.skip_known = skip_known  # no notification when everyone in the visit is known (and nobody rang)
+        self.actions_for = None  # visit -> the "Det er …" / "Ukendt" buttons (teach.py), when faces can be taught
+        self._last: dict[str, dict[str, Any]] = {}  # visit -> the last notification's data (to replace it)
         self._pending: dict[str, Any] = {}
         self._sent: dict[str, tuple] = {}
 
@@ -190,11 +192,30 @@ class Notifier:
             data["clickAction"] = url
             data["url"] = url
             msg += f"\n{t['clip']}"
+        if self.actions_for and (acts := self.actions_for(visit)):
+            data["actions"] = acts  # an unknown or "maybe" face: teach it with one tap
+        self._last[vid] = {"title": t["title"], "data": data}
+        if len(self._last) > 50:
+            self._last.pop(next(iter(self._last)))
+        await self._notify({"title": t["title"], "message": msg, "data": data})
+
+    async def _notify(self, payload: dict[str, Any]) -> None:
         for target in self.targets:
             try:
-                await self.hass.services.async_call("notify", target, {"title": t["title"], "message": msg, "data": data}, blocking=False)
+                await self.hass.services.async_call("notify", target, payload, blocking=False)
             except Exception:  # noqa: BLE001 - one phone gone: the others still get it
                 _LOGGER.warning("EufyNest: notify.%s failed", target)
+
+    async def replace(self, vid: str, message: str) -> None:
+        """The same notification (its tag), with a new text and no buttons - "Lært: Mor ✓"."""
+        last = self._last.get(vid) or {"title": TEXT["en"]["title"], "data": {"tag": f"eufy_nest_{vid}"}}
+        data = {k: v for k, v in last["data"].items() if k != "actions"}
+        data["alert_once"] = True
+        await self._notify({"title": last["title"], "message": message, "data": data})
+
+    async def clear(self, vid: str) -> None:
+        """The visit's notification away (the "Ukendt" button)."""
+        await self._notify({"message": "clear_notification", "data": {"tag": f"eufy_nest_{vid}"}})
 
     def stop(self) -> None:
         for cancel in self._pending.values():

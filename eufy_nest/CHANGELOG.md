@@ -1,5 +1,11 @@
 # Changelog – EufyNest
 
+## 0.6.0 – not released
+- Home and away per known person, from the cameras only (off by default): you say what each camera sees - the door, or outside - and the order of the cameras, the person getting nearer or further, or a ring tells coming or going. A tracker per known person, made by itself, that you can add to a Home Assistant person
+- A "maybe" name or an unclear direction never changes anyone; away only after a seen leaving, never by a timeout
+- Teach faces from the notification: an unknown or "maybe" face gets "Det er <navn>" buttons (your household's names, typed once) and "Ukendt" - one tap teaches CompreFace, and the notification says "Lært: Mor ✓". "Ukendt" keeps nothing
+- Each person shows how many pictures are taught ("lært 4 billeder (1 om natten)"), and more are suggested until about 5, one of them at night
+
 ## 0.5.0 – not released
 - Faces (off by default): Eufy's own face recognition (the name on the person event) and, if you have it, CompreFace - the person in the visit's best frames is cropped and sent to it, at most 3 per visit
 - Combined: Eufy's name first, CompreFace when Eufy has none, the more certain one when they differ; a weak match shows as "maybe"; nobody known is "Unknown person"

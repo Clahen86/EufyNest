@@ -63,3 +63,32 @@ Off by default. Turned on in the integration (*Devices & services → EufyNest �
 GDPR. Only point face recognition at your own door and garden, and turn it off on any camera that sees the pavement, the
 road or the neighbours: each camera has its own switch, *Face recognition*. Unknown faces are never kept or sent anywhere
 but the CompreFace you set up, and every face crop is deleted together with its clip (*Keep clips*).
+
+
+## Teaching faces from the notification
+
+Type your household's names once (*Configure → The household's names*, or pick Home Assistant's people). Then a visit with
+an unknown face, or a "maybe", gets buttons on its notification: **Det er <navn>** and **Ukendt**. A name teaches that
+visit's best face to CompreFace, and the notification changes to "Lært: Mor ✓". **Ukendt** only removes the notification -
+nothing is taught or kept. Android shows at most three buttons: with more than two names you get the two most likely and
+*Andre…*, which opens EufyNest in Home Assistant (swipe the notification away there for "Ukendt"). Each person's tracker
+shows how many pictures are taught, and how many at night (by the clock, 20-07) - about five, one at night, is a good start.
+Needs faces on and CompreFace set up.
+
+## Home and away (from the cameras only)
+
+Off by default. Turned on under *Configure → Home/away*, you say for each camera what it sees:
+
+- **Watches the door** - someone coming towards it is arriving.
+- **Watches outside, towards = arriving** - e.g. a camera looking out at the drive from the house.
+- **Watches outside, towards = leaving** - e.g. a camera at the gate looking at the house.
+- **Not used**.
+
+A visit's direction comes from the order of the cameras (outside, then the door: arriving; the door, then outside:
+leaving), from one camera seeing the person get larger or smaller across the clip (needs detection), or from a ring
+(arriving). Only known people (a sure name from Eufy or CompreFace) get a tracker - it is made by itself the first time
+they are seen, and you can add it to a Home Assistant person under *Settings → People*.
+
+It is careful on purpose: a "maybe" name or an unclear direction never changes anyone's state (it is shown as
+*uncertain* in the attributes), and away is only set after a seen leaving - never by a timeout. **Someone who leaves by a
+door without a camera isn't seen**: their state stays "home" until a camera sees them again.
