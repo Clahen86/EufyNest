@@ -4,9 +4,9 @@ A visit with an unknown or a "maybe" person (faces on - the built-in engine need
 "Ukendt". A name teaches that visit's best face to that person (teach_face: the built-in engine, and CompreFace when set) and the same notification says "Lært: Mor ✓".
 "Ukendt" only clears the notification - nothing is taught or kept.
 
-Android shows at most 3 buttons: up to 2 names are all shown with "Ukendt"; with more names, the 2 most likely (the
-"maybe" guess first, then whoever is taught most) and "Andre…", which opens EufyNest in Home Assistant (there the
-notification can be swiped away for "Ukendt").
+Android shows at most 3 buttons: up to 2 names are all shown with "Ukendt"; with more names, 2 at a time (the "maybe"
+guess first, then whoever is taught most) and "Flere navne", which shows the next 2 in the same notification - the last
+page has "Ukendt". (It opened Home Assistant before, where nothing could be picked: with 7 names the right one was missing.)
 
 A small count per person - pictures taught, and how many at night - so it can say when a few more would help (about 5, and
 at least one at night: the cameras see in black and white then).
@@ -26,15 +26,14 @@ from .client import AddonError
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
-TEACH, UNKNOWN = "EUFYNEST_TEACH", "EUFYNEST_UNKNOWN"
+TEACH, UNKNOWN, MORE = "EUFYNEST_TEACH", "EUFYNEST_UNKNOWN", "EUFYNEST_MORE"
 ENOUGH, ENOUGH_NIGHT = 5, 1
 MAX_ACTIONS = 3  # Android's limit
-OTHERS_URI = f"/config/integrations/integration/{DOMAIN}"
 
 TEXT = {
-    "da": {"is": "Det er {name}", "unknown": "Ukendt", "others": "Andre…", "learnt": "Lært: {name} ✓",
+    "da": {"is": "Det er {name}", "unknown": "Ukendt", "others": "Flere navne", "learnt": "Lært: {name} ✓",
            "count": "lært {n} billeder ({night} om natten)", "more": "flere billeder hjælper - også om natten"},
-    "en": {"is": "It's {name}", "unknown": "Unknown", "others": "Others…", "learnt": "Learnt: {name} ✓",
+    "en": {"is": "It's {name}", "unknown": "Unknown", "others": "More names", "learnt": "Learnt: {name} ✓",
            "count": "learnt {n} pictures ({night} at night)", "more": "more pictures help - also at night"},
 }
 
@@ -54,8 +53,10 @@ def needs_teaching(visit: dict[str, Any]) -> bool:
     return any(not p.get("name") or p.get("maybe") for p in people)
 
 
-def actions(visit: dict[str, Any], household: list[str], counts: dict[str, dict[str, int]], lang: str | None) -> list[dict[str, str]]:
-    """The notification's buttons for a visit with an unknown or maybe person - never more than Android's 3."""
+def actions(visit: dict[str, Any], household: list[str], counts: dict[str, dict[str, int]], lang: str | None,
+            page: int = 0) -> list[dict[str, str]]:
+    """The notification's buttons for a visit with an unknown or maybe person - never more than Android's 3. With more
+    than 2 names: 2 per page and "Flere navne" to the next; the last page (1-2 names) has "Ukendt"."""
     tx = t(lang)
     vid = visit["id"]
     guesses = [p["name"] for p in visit.get("people") or [] if p.get("maybe") and p.get("name") in household]
@@ -67,8 +68,15 @@ def actions(visit: dict[str, Any], household: list[str], counts: dict[str, dict[
         out = [{"action": f"{TEACH}|{vid}|{n}", "title": tx["is"].format(name=n)} for n in ranked]
         out.append({"action": f"{UNKNOWN}|{vid}", "title": tx["unknown"]})
     else:
-        out = [{"action": f"{TEACH}|{vid}|{n}", "title": tx["is"].format(name=n)} for n in ranked[:MAX_ACTIONS - 1]]
-        out.append({"action": "URI", "title": tx["others"], "uri": OTHERS_URI})
+        per = MAX_ACTIONS - 1
+        pages = (len(ranked) + per - 1) // per
+        page = page % pages
+        names = ranked[page * per:(page + 1) * per]
+        out = [{"action": f"{TEACH}|{vid}|{n}", "title": tx["is"].format(name=n)} for n in names]
+        if page + 1 < pages:
+            out.append({"action": f"{MORE}|{vid}|{page + 1}", "title": tx["others"]})
+        else:
+            out.append({"action": f"{UNKNOWN}|{vid}", "title": tx["unknown"]})
     return out[:MAX_ACTIONS]
 
 
@@ -115,6 +123,19 @@ class Teacher:
             await self.teach(vid, name)
         elif action.startswith(f"{UNKNOWN}|"):
             await self.forget(action.split("|", 1)[1])
+        elif action.startswith(f"{MORE}|"):
+            _, vid, page = action.split("|", 2)
+            await self.more(vid, int(page) if page.isdigit() else 0)
+
+    async def more(self, vid: str, page: int) -> bool:
+        """"Flere navne": the same notification again, quietly, with the next names."""
+        rt = self.entry.runtime_data
+        visit = rt.client.visits.get(vid)
+        if visit is None:
+            return False
+        acts = actions(visit, self.household(), self.counts, self.hass.config.language, page)
+        await rt.notifier.reshow(vid, acts)
+        return True
 
     async def teach(self, vid: str, name: str) -> bool:
         client = self.entry.runtime_data.client

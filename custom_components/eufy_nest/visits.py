@@ -199,7 +199,7 @@ class Notifier:
             msg += f"\n{t['clip']}"
         if self.actions_for and (acts := self.actions_for(visit)):
             data["actions"] = acts  # an unknown or "maybe" face: teach it with one tap
-        self._last[vid] = {"title": t["title"], "data": data}
+        self._last[vid] = {"title": t["title"], "message": msg, "data": data}
         if len(self._last) > 50:
             self._last.pop(next(iter(self._last)))
         await self._notify({"title": t["title"], "message": msg, "data": data})
@@ -217,6 +217,15 @@ class Notifier:
         data = {k: v for k, v in last["data"].items() if k != "actions"}
         data["alert_once"] = True
         await self._notify({"title": last["title"], "message": message, "data": data})
+
+    async def reshow(self, vid: str, actions: list[dict[str, str]]) -> None:
+        """The same notification (its tag and text) with other buttons - "Flere navne" - without ringing again."""
+        last = self._last.get(vid)
+        if not last:
+            return
+        data = {**last["data"], "actions": actions, "alert_once": True}
+        last["data"] = data
+        await self._notify({"title": last["title"], "message": last.get("message", ""), "data": data})
 
     async def clear(self, vid: str) -> None:
         """The visit's notification away (the "Ukendt" button)."""

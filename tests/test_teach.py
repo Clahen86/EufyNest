@@ -28,8 +28,13 @@ def test_buttons_never_more_than_three():
     two = actions(v, ["Mor", "Far"], {}, "da")
     assert [a["title"] for a in two] == ["Det er Far", "Det er Mor", "Ukendt"], "2 names: all, and Ukendt"
     many = actions(v, ["Mor", "Far", "Ida", "Bo"], {"Ida": {"total": 4}, "Bo": {"total": 2}}, "da")
-    assert [a["title"] for a in many] == ["Det er Ida", "Det er Bo", "Andre…"], "more: the 2 most taught, and Andre…"
-    assert many[2]["action"] == "URI" and many[2]["uri"].startswith("/config/integrations/integration/eufy_nest")
+    assert [a["title"] for a in many] == ["Det er Ida", "Det er Bo", "Flere navne"], "more: the 2 most taught, and Flere navne"
+    assert many[2]["action"] == "EUFYNEST_MORE|20261226120000-9|1"
+    last = actions(v, ["Mor", "Far", "Ida", "Bo"], {"Ida": {"total": 4}, "Bo": {"total": 2}}, "da", page=1)
+    assert [a["title"] for a in last] == ["Det er Far", "Det er Mor", "Ukendt"], "the last page: the rest, and Ukendt"
+    seven = ["A", "B", "C", "D", "E", "F", "G"]
+    seen = [a["title"] for p in range(4) for a in actions(v, seven, {}, "en", page=p) if a["action"].startswith("EUFYNEST_TEACH")]
+    assert sorted(seen) == [f"It's {n}" for n in seven], "every one of 7 names can be reached"
     guess = actions(unknown_visit(maybe="Far"), ["Mor", "Far", "Ida"], {"Mor": {"total": 9}}, "da")
     assert guess[0]["title"] == "Det er Far", "the maybe guess first"
     assert guess[0]["action"] == "EUFYNEST_TEACH|20261226120000-9|Far"
@@ -146,3 +151,22 @@ async def test_count_on_the_person(hass, addon):
     await hass.async_block_till_done()
     st = next(s for s in hass.states.async_all("device_tracker") if s.attributes.get("person") == "Mor")
     assert st.attributes["taught_pictures"] == 1 and st.attributes["taught_night"] == 1 and st.attributes["suggest_more"] is True
+
+
+async def test_more_names_shows_the_next_page(hass):
+    """#7 names: "Flere navne" shows the next two in the same notification, quietly."""
+    from types import SimpleNamespace
+    from custom_components.eufy_nest.teach import Teacher
+
+    shown = []
+    v = unknown_visit()
+    notifier = SimpleNamespace(reshow=lambda vid, acts: shown.append((vid, acts)) or _done())
+    entry = SimpleNamespace(options={"household": ["A", "B", "C", "D", "E"]}, entry_id="x",
+                            runtime_data=SimpleNamespace(client=SimpleNamespace(visits={v["id"]: v}), notifier=notifier))
+    t = Teacher(hass, entry)
+    assert await t.more(v["id"], 1)
+    assert [a["title"] for a in shown[0][1]][:2] == ["It's C", "It's D"]
+
+
+async def _done():
+    return None
