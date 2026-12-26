@@ -1,5 +1,11 @@
 # Changelog – EufyNest
 
+[![Buy me a coffee at ko-fi.com](https://storage.ko-fi.com/cdn/kofi3.png?v=6)](https://ko-fi.com/clahen86)
+
+Like it? A coffee helps me keep making it – thank you! ☕
+
+Newest first. Each version lists what changed since the one before.
+
 ## 0.7.2 – 2026-12-26
 - The app is built: the test setup on GitHub is fixed (a too new Bluetooth package for Home Assistant's test tools, and a test that depended on timing)
 
