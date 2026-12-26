@@ -87,7 +87,7 @@ user and password are made once, shown in the add-on's log the first time, and a
 - **Mains cameras** with *Always live* and *Keep the stream ready*: `rtsp://<home assistant>:8554/<camera>` is their live
   stream, always (from the camera's own RTSP, or EufyNest's stream).
 - **Battery and solar cameras**: never live for Frigate (that would empty them). After each visit, its clip is played once,
-  in real time, on the camera's path - so Frigate sees the whole event from its start, about 5-15 seconds late. EufyNest's
+  in real time, on the camera's path - so Frigate sees the whole event from its start, typically 20-40 seconds after it began (the clip is fetched once the camera has stopped recording; a shorter clip length in the Eufy app makes it sooner). EufyNest's
   visit keeps the real time. Between visits the path is empty: Frigate shows the camera as offline and retries - that is
   expected. The config below retries only every 60 seconds and leaves Frigate's own recording off for these cameras
   (EufyNest keeps the clips), so the log stays quiet.
