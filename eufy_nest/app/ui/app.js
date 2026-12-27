@@ -11,6 +11,8 @@ const T = {
     all: "Alle", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
     person: "Person", car: "Bil", animal: "Dyr", rang: "ringede på", motion: "Bevægelse", unknown: "Ukendt person", maybe: "måske",
     itsWho: "Hvem er det?", itsX: "Det er {n}", taught: "Lært: {n} ✓", newPerson: "Ny person…", noFace: "Kunne ikke finde et ansigt i klippet.",
+    noFaceHere: "Der er intet tydeligt ansigt fra dette besøg – navnet sættes på besøget, men ansigtet læres ikke.",
+    namedOnly: "Sat til {n} – ansigtet kunne ikke læres fra dette besøg",
     visitGone: "Besøget findes ikke længere.", delVisit: "Slet klip", clipDeleted: "Klippet er slettet.",
     delVisitAsk: "Slette klippet og billedet fra dette besøg? Det, der er lært om ansigter, bevares.",
     delAll: "Slet alle klip", delAllAsk: "Slette alle klip og billeder ({x})? Det, der er lært om ansigter, bevares.", freed: "{x} frigjort", noClip: "Klippet er ikke hentet",
@@ -92,6 +94,8 @@ const T = {
     all: "All", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
     person: "Person", car: "Car", animal: "Animal", rang: "rang the bell", motion: "Motion", unknown: "Unknown person", maybe: "maybe",
     itsWho: "Who is it?", itsX: "It's {n}", taught: "Learnt: {n} ✓", newPerson: "New person…", noFace: "Couldn't find a face in the clip.",
+    noFaceHere: "There's no clear face from this visit – the name is put on the visit, but the face isn't learnt.",
+    namedOnly: "Set to {n} – the face couldn't be learnt from this visit",
     visitGone: "That visit is no longer there.", delVisit: "Delete clip", clipDeleted: "The clip has been deleted.",
     delVisitAsk: "Delete this visit's clip and picture? What was learnt about faces is kept.",
     delAll: "Delete all clips", delAllAsk: "Delete all clips and pictures ({x})? What was learnt about faces is kept.", freed: "{x} freed", noClip: "The clip wasn't fetched",
@@ -330,9 +334,10 @@ function pageVisits() {
   const names = S.settings.household || [];
   return `<div class="filters">${f.map(([k, l]) => `<button class="${filter === k ? "on" : ""}" data-filter="${k}">${l}</button>`).join("")}</div>
     ${list.length ? list.map((v) => {
-      const unknown = (v.people || []).some((p) => !p.name || p.maybe);
-      // "Who is it?" only when the app found a usable face (a tap couldn't fail)
-      const teach = unknown && v.teachable ? `<button class="primary" data-who="${esc(v.id)}">${t.itsWho}</button>` : "";
+      const unknown = (v.people || []).some((p) => !p.name || p.maybe)
+        || (!(v.people || []).length && ((v.kinds || []).includes("person") || (v.labels || []).includes("person") || v.rang));
+      // "Who is it?": with a usable face it teaches it; without one a name only names the visit
+      const teach = unknown && (v.teachable || S.settings.faces) ? `<button class="primary" data-who="${esc(v.id)}">${t.itsWho}</button>` : "";
       const hasFiles = (v.clips || []).length || v.picture_ready;
       const actions = teach || hasFiles ? `<div class="actions">${teach}${hasFiles ? `<button class="danger" data-delvisit="${esc(v.id)}">${t.delVisit}</button>` : ""}</div>` : "";
       return `<div class="card visit">
@@ -612,6 +617,7 @@ function openWho(vid) {
   sheet.innerHTML = `<div class="panel"><h3>${t.itsWho}</h3>
     <div class="row" style="align-items:flex-start;gap:14px"><img class="face" alt="" src="api/face/${esc(v.id)}.jpg" onerror="this.style.display='none'">
       <div class="grow muted small">${clock(v.start)}<br>${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div></div>
+    ${v.teachable ? "" : `<p class="muted small">${t.noFaceHere}</p>`}
     <div id="whomsg" class="whomsg" hidden></div>
     <div class="names">${names.map((n) => `<button class="big" data-teach="${esc(v.id)}" data-name="${esc(n)}">${esc(n)}</button>`).join("")}</div>
     <div class="row" style="margin-top:12px"><input id="whoname" type="text" placeholder="${t.newPerson}" maxlength="40" autocomplete="off">
@@ -626,7 +632,8 @@ async function teachFromSheet(vid, name, isNew) {
   try {
     const r = await api("api/action", { method: "POST", body: JSON.stringify({ action: "teach", args: { visit: vid, name, new: isNew } }) });
     S = r.state;
-    if (msg) { msg.hidden = false; msg.className = "whomsg ok"; msg.textContent = fmt(t.taught, { n: name }).replace(/&amp;/g, "&"); }
+    const named = r.result && r.result.named;
+    if (msg) { msg.hidden = false; msg.className = "whomsg ok"; msg.textContent = fmt(named ? t.namedOnly : t.taught, { n: name }).replace(/&amp;/g, "&"); }
     render();
     setTimeout(() => { if ($("#whomsg")) closeSheet(); }, 1600);
   } catch (e) {

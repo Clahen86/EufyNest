@@ -6,6 +6,14 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.14.1 – 2026-12-27
+- Clips that are only in Eufy's cloud (the HomeBase listed none for the day, but the Eufy app plays them) are fetched over HTTPS and kept like the others. Not tried on a real cloud clip yet – if it fails, the visit is handled as before
+- The visit's own picture is searched for a face again – it never was (a still picture gave no frame), so "Who is it?" was missing on visits that clearly showed one
+- The visit's picture goes through the detection too: a car and its number plate are found without a clip
+- "Who is it?" also when there's no usable face: a name then names the visit, and the page and notification say the face couldn't be learnt from it
+- Eufy's own recognised faces (known people on an event) teach the built-in recognition, under the name Eufy gave – best effort, with faces on
+- Debug log: what Eufy's event list returned, and why a face from the picture was or wasn't found
+
 ## 0.14.0 – 2026-12-27
 - Every setting Eufy has for your camera and HomeBase, as entities – only the ones your model has: Eufy's recognised person, last event, battery temperature, charging details, switches (motion, person, pet and vehicle detection, status LED, night vision, audio recording, light …), choices (power mode, video quality, night vision, sensitivity …), numbers (volumes, clip length …) and the HomeBase's Reboot and Stop alarm buttons
 - Eufy's person name that arrives a moment after the event (HomeBase 3) now also reaches the visit and the "Person" sensor

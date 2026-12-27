@@ -300,7 +300,17 @@ class Api {
         if (!raw) throw new Error("no such visit");
         // (the visit's clips too: no person crop at night -> a face from the clip's whole frames)
         const clips = (raw.clips || []).map((c) => ({ id: c.id, file: this.store ? this.store.file(c.id) : null })).filter((c) => c.file);
-        const taught = await this.faces.teach(raw.id, msg.name, raw.personHits, clips);
+        let taught;
+        try {
+          taught = await this.faces.teach(raw.id, msg.name, raw.personHits, clips);
+        } catch (e) {
+          if (e.code !== "no_face" || !raw.kinds || !(raw.kinds.includes("person") || raw.rang || (raw.people || []).length)) throw e;
+          // no face to learn from this visit - but someone was there: the visit gets the name (nothing is taught)
+          const name = String(msg.name || "").trim().slice(0, 60);
+          if (!name) throw e;
+          this.visits.people(raw.id, [{ name, source: "manual", confidence: 1, maybe: false }]);
+          return { subject: name, builtin: false, compreface: false, named: true };
+        }
         if (this.visits.teachable) this.visits.teachable(raw.id, this.faces.teachable(raw.id));
         return taught;
       }

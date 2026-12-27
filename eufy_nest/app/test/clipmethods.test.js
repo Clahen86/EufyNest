@@ -79,8 +79,14 @@ test("the bridge: a standalone station's health is its link (no database to ask)
   assert.equal(asked, false, "never asked: it would throw");
   assert.equal(b.hasDatabase("T8173P0000000002"), false);
   fake.getApi = () => ({ getVideoEvents: async () => [{ device_sn: "T8173P0000000002", start_time: T0 / 1000, end_time: T0 / 1000 + 15, storage_path: "/sd/x.dat", cipher_id: 7 },
-                                                      { device_sn: "T8173P0000000002", start_time: T0, end_time: T0 + 1, cloud_path: "c" }] });
+                                                      { device_sn: "T8173P0000000002", start_time: T0, end_time: T0 + 1, cloud_path: "https://cloud.example/v.mp4",
+                                                        ai_faces: [{ is_stranger: 0, face_url: "https://cloud.example/f.jpg", owner_id: 3 }], has_human: 1 },
+                                                      { device_sn: "T8173P0000000002", start_time: T0, end_time: T0 + 1 }] });
   const rows = await b.eventClips("T8173P0000000002", T0 - 1e3, T0 + 20e3);
   assert.deepEqual(rows, [{ device_sn: "T8173P0000000002", start_time: new Date(T0).toISOString(), end_time: new Date(T0 + 15e3).toISOString(),
-                            storage_path: "/sd/x.dat", cipher_id: 7 }], "seconds read as such; a cloud-only clip left out");
+                            storage_path: "/sd/x.dat", cipher_id: 7, cloud_path: null, ai_faces: [], has_human: null },
+                          { device_sn: "T8173P0000000002", start_time: new Date(T0).toISOString(), end_time: new Date(T0 + 1).toISOString(),
+                            storage_path: null, cipher_id: 0, cloud_path: "https://cloud.example/v.mp4",
+                            ai_faces: [{ is_stranger: 0, face_url: "https://cloud.example/f.jpg" }], has_human: true }],
+  "seconds read as such; a cloud-only clip kept (0.14.1: Eufy's app plays those - the HomeBase had no rows); a row with neither left out");
 });

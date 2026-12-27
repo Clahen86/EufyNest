@@ -1,10 +1,11 @@
 """Teaching faces from the notification - the user never opens CompreFace.
 
-A visit with an unknown or a "maybe" person - and a usable face (the add-on found one: "teachable") - gets three buttons on
-its notification (Android's limit): the most likely name, "Vælg…" and "Ukendt". A name teaches that visit's face to that
+A visit with an unknown or a "maybe" person - or someone there and nobody named - gets three buttons on its notification
+(Android's limit): the most likely name, "Vælg…" and "Ukendt". A name teaches that visit's face to that
 person (teach_face: the built-in engine, and CompreFace when set) and the same notification says "Lært: Mor ✓".
 "Vælg…" opens EufyNest's own page at that visit: its face and ALL the household's names as big buttons, plus "Ny person…".
-"Ukendt" only clears the notification - nothing is taught or kept. No face found: no buttons (a tap could only fail).
+"Ukendt" only clears the notification - nothing is taught or kept. Without a usable face a name still names the visit, and
+the notification says the face couldn't be learnt from it.
 
 A small count per person - pictures taught, and how many at night - so it can say when a few more would help (about 5, and
 at least one at night: the cameras see in black and white then).
@@ -29,9 +30,11 @@ ENOUGH, ENOUGH_NIGHT = 5, 1
 MAX_ACTIONS = 3  # Android's limit
 
 TEXT = {
-    "da": {"is": "{name}", "unknown": "Ukendt", "pick": "Vælg…", "no_face": "Kunne ikke finde et ansigt i klippet", "ask": "Hvem er det?", "learnt": "Lært: {name} ✓",
+    "da": {"is": "{name}", "unknown": "Ukendt", "pick": "Vælg…", "no_face": "Kunne ikke finde et ansigt i klippet",
+           "named": "Sat til {name} – ansigtet kunne ikke læres fra dette besøg", "ask": "Hvem er det?", "learnt": "Lært: {name} ✓",
            "count": "lært {n} billeder ({night} om natten)", "more": "flere billeder hjælper - også om natten"},
-    "en": {"is": "{name}", "unknown": "Unknown", "pick": "Choose…", "no_face": "Couldn't find a face in the clip", "ask": "Who is it?", "learnt": "Learnt: {name} ✓",
+    "en": {"is": "{name}", "unknown": "Unknown", "pick": "Choose…", "no_face": "Couldn't find a face in the clip",
+           "named": "Set to {name} – the face couldn't be learnt from this visit", "ask": "Who is it?", "learnt": "Learnt: {name} ✓",
            "count": "learnt {n} pictures ({night} at night)", "more": "more pictures help - also at night"},
 }
 
@@ -60,8 +63,11 @@ def can_teach(caps: dict[str, Any], options: dict[str, Any]) -> bool:
 
 
 def needs_teaching(visit: dict[str, Any]) -> bool:
+    """An unknown or "maybe" face - or someone was there (Eufy's person, or a ring) and nobody is named yet."""
     people = visit.get("people") or []
-    return any(not p.get("name") or p.get("maybe") for p in people)
+    if people:
+        return any(not p.get("name") or p.get("maybe") for p in people)
+    return "person" in (visit.get("kinds") or []) or "person" in (visit.get("labels") or []) or bool(visit.get("rang"))
 
 
 def panel_uri(hass: HomeAssistant, slug: str | None, vid: str) -> str | None:
@@ -80,8 +86,7 @@ def actions(visit: dict[str, Any], household: list[str], counts: dict[str, dict[
             uri: str | None = None) -> list[dict[str, str]]:
     """The notification's buttons: only for a visit with an unknown or maybe person AND a usable face. The most likely name,
     "Vælg…" (the page, at this visit: every name there) and "Ukendt" - never more than Android's 3."""
-    if not visit.get("teachable"):
-        return []
+    # (no usable face: the buttons still name the visit - "Det er Mor" sets it, without teaching a face)
     tx = t(lang)
     vid = visit["id"]
     guesses = [p["name"] for p in visit.get("people") or [] if p.get("maybe") and p.get("name") in household]
@@ -162,7 +167,7 @@ class Teacher:
             self.last_error = "no_engine"
             return False
         try:
-            await client.call("teach_face", visit=vid, name=name)
+            res = await client.call("teach_face", visit=vid, name=name)
         except AddonError as err:
             if "no face" in str(err):
                 # said where it was asked: the notification (and the page) - not only a line in the log
@@ -172,6 +177,11 @@ class Teacher:
             _LOGGER.warning("EufyNest: couldn't teach %s: %s", name, err)
             self.last_error = "failed"
             return False
+        if (res or {}).get("named"):
+            # no face to learn from: the visit is named, nothing taught (and not counted)
+            self.last_error = "named_only"
+            await self.entry.runtime_data.notifier.replace(vid, t(self.hass.config.language)["named"].format(name=name))
+            return True
         when = dt_util.utc_from_timestamp((visit.get("start") or 0) / 1000) if visit.get("start") else dt_util.utcnow()
         c = self.counts.setdefault(name, {"total": 0, "night": 0})
         c["total"] += 1

@@ -12,6 +12,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { frameHits, best, THRESHOLDS } = require("./labels");
 
+// A still picture (Eufy's event picture): ffmpeg's fps filter gives NO frame for it - so it's read as its one frame.
+const isImage = (f) => /\.(jpe?g|png|webp)$/i.test(String(f || ""));
+
 const W = 480, H = 270;
 
 /** The CPU is busy: the 1-minute load over this share of its cores. */
@@ -68,7 +71,8 @@ class Detector {
   frames(file) {
     if (this._frames) return this._frames(file);
     return new Promise((ok, fail) => {
-      const p = execFile(this.ffmpeg, ["-v", "error", "-i", file, "-vf", `fps=1,scale=${W}:${H}`, "-frames:v", String(this.maxFrames),
+      const p = execFile(this.ffmpeg, ["-v", "error", "-i", file, "-vf", isImage(file) ? `scale=${W}:${H}` : `fps=1,scale=${W}:${H}`,
+        "-frames:v", String(isImage(file) ? 1 : this.maxFrames),
         "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: W * H * 3 * (this.maxFrames + 1) }, (err, out) => {
         if (err) { fail(err); return; }
         const n = Math.floor(out.length / (W * H * 3));
@@ -149,8 +153,11 @@ class Detector {
   async faceFromClip(clipFile, out, { frames = 6 } = {}) {
     const S = 640, one = S * S * 3;
     const raw = await new Promise((ok) => {
-      const p = execFile(this.ffmpeg, ["-v", "error", "-i", clipFile, "-vf", `fps=1,scale=${S}:${S}:force_original_aspect_ratio=decrease,pad=${S}:${S}`,
-        "-frames:v", String(frames), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: one * frames + 1024 },
+      // (a still picture: its one frame - the fps filter gave none, so a face in the event picture was never searched)
+      const still = isImage(clipFile);
+      const p = execFile(this.ffmpeg, ["-v", "error", "-i", clipFile,
+        "-vf", `${still ? "" : "fps=1,"}scale=${S}:${S}:force_original_aspect_ratio=decrease,pad=${S}:${S}`,
+        "-frames:v", String(still ? 1 : frames), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: one * frames + 1024 },
       (err, buf) => ok(err || !buf || buf.length < one ? null : buf));
       try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
     });
@@ -191,7 +198,8 @@ class Detector {
     const [y0, x0, y1, x1] = box;
     const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
     const reads = [];
-    for (const sec of [frame, frame - 0.5, frame + 0.5].filter((x) => x >= 0)) {
+    // (a still picture: its one frame - there is nothing half a second later)
+    for (const sec of (isImage(clipFile) ? [0] : [frame, frame - 0.5, frame + 0.5]).filter((x) => x >= 0)) {
       if (Date.now() - t0 > this.limitMs) break;
       const rgb = await new Promise((ok) => {
         const p = execFile(this.ffmpeg, ["-v", "error", "-ss", String(sec), "-i", clipFile, "-frames:v", "1",
@@ -210,4 +218,4 @@ class Detector {
   stop() { if (this.child) { try { this.child.kill(); } catch (_e) { /* gone */ } this.child = null; } }
 }
 
-module.exports = { Detector, cpuBusy, W, H };
+module.exports = { Detector, cpuBusy, W, H, isImage };

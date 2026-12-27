@@ -407,6 +407,7 @@ async def ui_action(hass: HomeAssistant, entry: EufyNestConfigEntry, d: dict) ->
         if act == "teach":
             ok = await rt.teacher.teach(str(args.get("visit")), str(args.get("name")), new=bool(args.get("new")))
             err = None if ok else (rt.teacher.last_error or "failed")
+            result = {"named": rt.teacher.last_error == "named_only"} if ok else {}
         elif act == "rename_plate":
             ok = rt.plates.rename(str(args.get("plate")), str(args.get("name"))[:60])
         elif act == "forget_plate":

@@ -1,4 +1,5 @@
 "use strict";
+const { debug } = require("./log");
 /**
  * From events to visits and clips: each camera's event starts or extends a visit; once the event has ended its clip is
  * queued (only with clips turned on); the visit keeps a copy of its best picture, so a notification shows the picture of
@@ -27,6 +28,8 @@ class Pipeline {
     bridge.on("event", (e) => this._event(e));
     bridge.on("person_name", (e) => this._personName(e));
     this._picFace = new Set();  // visits whose own picture was searched for a face
+    this._picDetect = new Set();  // visits whose own picture went through the detection (cars, plates)
+    this.detectOn = () => !!this.detector;  // (the runtime says when detection is on)
     bridge.on("snapshot", (sn) => { this.visits.picture(sn); this._keepPicture(); });
     visits.on("visit", (v) => { if (v.open) this._keepPicture(v); });
     if (queue) queue.on("clip", (c) => { if (c.visit) visits.clip(c.visit, { id: c.id, sn: c.sn, seconds: c.seconds, bytes: c.bytes }); });
@@ -129,6 +132,28 @@ class Pipeline {
       v.picture_ready = true;  // (the same view the API sends on)
     } catch (_e) { return; /* the next picture */ }
     this._faceFromPicture(raw || v, v.picture, dst);
+    this._detectPicture(raw || v, v.picture, dst);
+  }
+
+  /**
+   * The detection on the visit's own picture too - a car and its plate in Eufy's event picture are found when the HomeBase
+   * has no clip. Once per visit; nothing found changes nothing (it never makes a visit a false alarm).
+   */
+  async _detectPicture(v, sn, file) {
+    if (!v || !this.detector || !this.detectOn() || this._picDetect.has(v.id)) return;
+    this._picDetect.add(v.id);
+    if (this._picDetect.size > 100) this._picDetect.delete(this._picDetect.values().next().value);
+    let res;
+    try { res = await this.detector.detect(file); } catch (_e) { return; }
+    const labels = Object.keys((res && res.labels) || {});
+    debug(`picture of visit ${v.id}: ${labels.length ? labels.join(", ") : "nothing found"}${res && res.skipped ? ` (skipped: ${res.skipped})` : ""}`);
+    if (!labels.length) return;
+    this.visits.detected(v.id, sn, { ...res, track: null });
+    if (this.plates && res.labels.car) {
+      const read = aggregate(await this.detector.readPlates(file, 0, res.labels.car.box));
+      debug(`picture of visit ${v.id}: plate ${read ? "read" : "not readable"}`);
+      if (read) this.visits.plate(v.id, sn, read);
+    }
   }
 
   /**
@@ -138,15 +163,18 @@ class Pipeline {
   async _faceFromPicture(v, sn, file) {
     if (!v || !this.faces || !this.faces.fromClip || this._picFace.has(v.id)) return;
     const someone = (v.kinds || []).includes("person") || v.rang || (v.labels || []).includes("person");
-    if (!someone || this.faces.teachable(v.id)) return;
+    if (!someone) return;
+    if (this.faces.teachable(v.id)) { debug(`face from picture of visit ${v.id}: skipped - it already has one`); return; }
     this._picFace.add(v.id);
     if (this._picFace.size > 100) this._picFace.delete(this._picFace.values().next().value);
     try {
       await this.faces.fromClip(v.id, sn, file, `${v.id}-pic`);
+      const why = this.faces.lastFrom || {};
+      debug(`face from picture of visit ${v.id}: ${why.result || "none"}${why.size ? ` (size ${why.size} px)` : ""}`);
       const people = this.faces.people(v.id);
       if (people && people.length) this.visits.people(v.id, people);
       this.visits.teachable(v.id, this.faces.teachable(v.id));
-    } catch (_e) { /* the clip may still bring one */ }
+    } catch (e) { debug(`face from picture of visit ${v.id}: failed (${(e && e.message) || e})`); }
   }
 
   stop() { for (const r of this.active.values()) this.clearTimer(r.timer); }

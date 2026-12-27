@@ -1,4 +1,6 @@
 "use strict";
+const fs = require("node:fs");
+const { debug } = require("./log");
 /**
  * Everything after the login, built once - and changed at once when Home Assistant's EufyNest integration sends new
  * settings (apply), without a restart: clips and detection are switched on and off, limits changed, the RTSP server for
@@ -45,6 +47,9 @@ class Runtime {
     this.faces = new Faces({ store: this.store, printer: (f) => (this.detectOn ? this.detector.faceprint(f) : null), bank: new FaceBank(dataDir),
       clipFace: (clip, out) => (this.detectOn && this.detector.faceFromClip ? this.detector.faceFromClip(clip, out) : null) });
     this.pipeline = new Pipeline({ bridge, visits: this.visits, queue: this.queue, store: this.store, detector: this.detector, faces: this.faces });
+    this.pipeline.detectOn = () => this.detectOn;
+    // Eufy's own recognised faces on an event (its event list): known people teach the built-in engine (best effort)
+    this.queue.fetcher.onAiFaces = (sn, row) => { this.learnEufyFaces(sn, row).catch(() => {}); };
     this.queue.afterSave = (clip, file) => (this.detectOn ? this.pipeline._detect(clip, file) : null);
     this.rtsp = null;
     this.queue.on("clip", (c) => {
@@ -60,6 +65,30 @@ class Runtime {
   get detectOn() { return !!(this.s.clips && this.s.detect); }
 
   /** What the add-on can do now - for the integration (it offers only what works). */
+  /** A known face Eufy recognised on an event, taught under the name Eufy gave that visit - its picture isn't kept. */
+  async learnEufyFaces(sn, row) {
+    if (!this.detectOn || !this.faces.cfg.enabled) return 0;
+    const at = Date.parse(row.start_time) || 0;
+    const v = this.visits.recent.find((x) => (x.cameras || []).includes(sn) && Math.abs((x.start || 0) - at) < 120e3);
+    if (!v) return 0;
+    const names = (v.people || []).filter((p) => p.name && !p.maybe && /eufy/.test(p.source || "")).map((p) => p.name);
+    if (names.length !== 1) return 0;  // (one known name, or it isn't clear whose face is whose)
+    let n = 0;
+    for (const [i, f] of (row.ai_faces || []).filter((x) => x.is_stranger === 0).slice(0, 3).entries()) {
+      const buf = await this.bridge.cloudImage(sn, f.face_url);
+      if (!buf) continue;
+      const file = this.store.file(`${v.id}-eufyface${i}`, "jpg");
+      try {
+        fs.writeFileSync(file, buf);
+        if (await this.faces.learnFromEufy(names[0], file)) n += 1;
+      } finally {
+        try { fs.unlinkSync(file); } catch (_e) { /* gone */ }
+      }
+    }
+    debug(`Eufy's faces on visit ${v.id}: ${n} taught to ${names[0]}`);
+    return n;
+  }
+
   capabilities() {
     return { clips: !!this.s.clips, detect: this.detectOn, face_builtin: this.detectOn, face_crops: this.detectOn,
              plates: this.detectOn, rtsp: !!this.rtsp };

@@ -9,7 +9,7 @@ const path = require("node:path");
 const { debug } = require("./log");
 
 function pick(rows, from, to) {
-  const hits = (rows || []).filter((r) => r.storage_path && toMs(r.end_time) >= from && toMs(r.start_time) <= to);
+  const hits = (rows || []).filter((r) => (r.storage_path || r.cloud_path) && toMs(r.end_time) >= from && toMs(r.start_time) <= to);
   if (!hits.length) return null;
   const mid = (from + to) / 2;
   return hits.sort((a, b) => Math.abs(toMs(a.start_time) - mid) - Math.abs(toMs(b.start_time) - mid))[0];
@@ -18,7 +18,7 @@ function pick(rows, from, to) {
 /** Why nothing matched: how many rows, and the closest one's distance from the event (for the debug log). */
 function nearest(rows, from, to) {
   const mid = (from + to) / 2;
-  const withPath = (rows || []).filter((r) => r.storage_path);
+  const withPath = (rows || []).filter((r) => r.storage_path || r.cloud_path);
   if (!withPath.length) return { rows: (rows || []).length, closest: null };
   const best = withPath.reduce((a, b) => (Math.abs(toMs(a.start_time) - mid) <= Math.abs(toMs(b.start_time) - mid) ? a : b));
   const s = toMs(best.start_time), e = toMs(best.end_time);
@@ -89,6 +89,7 @@ class ClipFetcher {
           + `${n.rows} rows${n.closest ? `, closest ${n.closest.start} - ${n.closest.end} (${n.closest.off_s} s outside)` : ""}${rows && rows.why ? ` [${rows.why}]` : ""}`);
       }
       if (hit) {
+        if (hit.ai_faces && hit.ai_faces.length && this.onAiFaces) { try { this.onAiFaces(sn, hit); } catch (_e) { /* best effort */ } }
         this.methods.worked(station, method);
         console.log(`clip found for a camera ending ${String(sn).slice(-4)} via ${method === "database" ? "the station's database" : "Eufy's event list"}`);
         return hit;
@@ -97,7 +98,30 @@ class ClipFetcher {
     return null;
   }
 
+  /** A clip only in Eufy's cloud: downloaded over HTTPS, then copied into an mp4 like the HomeBase's (no re-encoding). */
+  async _saveCloud(sn, row, file) {
+    const buf = await this.bridge.cloudDownload(sn, row.cloud_path);
+    debug(`clip for a camera ending ${String(sn).slice(-4)}: ${Math.round(buf.length / 1024)} kB from Eufy's cloud`);
+    const raw = `${file}.cloud`, tmp = `${file}.tmp`;
+    fs.writeFileSync(raw, buf);
+    try {
+      const code = await new Promise((ok) => {
+        const p = this.spawn(this.ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-i", raw, "-c", "copy", "-movflags", "+faststart", "-f", "mp4", tmp],
+          { stdio: ["ignore", "ignore", "ignore"] });
+        p.on("exit", (c) => ok(c));
+        p.on("error", () => ok(-1));
+      });
+      if (code !== 0 || !fs.existsSync(tmp)) throw new Error("the cloud clip couldn't be read");
+      fs.renameSync(tmp, file);
+    } finally {
+      try { fs.unlinkSync(raw); } catch (_e) { /* gone */ }
+      try { fs.unlinkSync(tmp); } catch (_e) { /* gone */ }
+    }
+    return { bytes: fs.statSync(file).size, seconds: Math.round((toMs(row.end_time) - toMs(row.start_time)) / 1000), cloud: true };
+  }
+
   async save(sn, row, file) {
+    if (!row.storage_path && row.cloud_path) return this._saveCloud(sn, row, file);
     const dl = await this.bridge.download(sn, row.storage_path, row.cipher_id);
     const meta = dl.meta || {};
     const vfmt = meta.videoCodec === 1 ? "hevc" : "h264";

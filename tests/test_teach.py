@@ -41,13 +41,18 @@ def test_buttons_never_more_than_three():
     assert not any("MORE" in a["action"] for a in acts), "no paging any more"
 
 
-def test_regression_0130_no_buttons_without_a_usable_face():
-    """0.12.x offered buttons on a dark visit where no face was found - a tap only failed in the log."""
-    assert actions(unknown_visit(teachable=False), ["Mor"], {}, "da", "/x?eufynest_visit=1") == []
+def test_regression_0141_buttons_without_a_usable_face_name_the_visit():
+    """0.14.1: no usable face (dark, no clip) - the buttons still name the visit (0.13.0 showed none)."""
+    acts = actions(unknown_visit(teachable=False), ["Mor"], {}, "da", "/x?eufynest_visit=1")
+    assert [a["title"] for a in acts] == ["Mor", "Vælg…", "Ukendt"]
 
 
 def test_who_needs_teaching():
     assert needs_teaching(unknown_visit()) and needs_teaching(unknown_visit(maybe="Far"))
+    nobody_named = visit(kinds=("person",))
+    nobody_named["people"] = None
+    assert needs_teaching(nobody_named), "Eufy saw a person, no face read: still 'who is it?'"
+    assert not needs_teaching(visit(kinds=("motion",))), "just motion: nothing to ask"
     known = visit(kinds=("person",))
     known["people"] = [{"name": "Mor", "maybe": False}]
     assert not needs_teaching(known)
@@ -194,3 +199,24 @@ async def test_no_face_in_the_clip_is_said_on_the_notification(hass, addon):
 
 async def _done():
     return None
+
+
+async def test_regression_0141_a_name_without_a_face_names_the_visit(hass, addon):
+    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+    with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
+        entry = await setup(hass, notify=["mobile_app_phone"], household=["Mor"], faces=True)
+        a = addon.instances[-1]
+        v = unknown_visit(teachable=False)
+        a.push("visit", {"visit": v})
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+        await hass.async_block_till_done()
+
+        async def call(cmd, **args):
+            a.calls.append((cmd, args))
+            return {"subject": args.get("name"), "named": True} if cmd == "teach_face" else {}
+
+        a.call = call
+        assert await entry.runtime_data.teacher.teach(v["id"], "Mor")
+        assert entry.runtime_data.teacher.last_error == "named_only"
+        assert "Mor" in calls[-1].data["message"] and ("learnt" in calls[-1].data["message"] or "læres" in calls[-1].data["message"])
+        assert "Mor" not in entry.runtime_data.teacher.counts, "nothing taught: not counted"

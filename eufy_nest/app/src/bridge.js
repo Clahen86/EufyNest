@@ -10,6 +10,7 @@ const { EventEmitter } = require("node:events");
 const { classify } = require("./power");
 const { fixRows, localDays } = require("./localtime");
 const PROPS = require("./props");
+const { debug } = require("./log");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -329,13 +330,57 @@ class Bridge extends EventEmitter {
     const api = this.client && this.client.getApi ? this.client.getApi() : null;
     if (!api || typeof api.getVideoEvents !== "function") return [];
     const ms = (t) => { const n = Number(t) || 0; return n < 1e12 ? n * 1000 : n; };
+    let rows;
     try {
-      const rows = await api.getVideoEvents(new Date(from - 60e3), new Date(to + 60e3), { deviceSN: deviceSn, stationSN: this.stationOf(deviceSn) || "" }, 20);
-      return (rows || []).filter((r) => r && (r.storage_path || r.hevc_storage_path) && (!r.device_sn || r.device_sn === deviceSn))
-        .map((r) => ({ device_sn: deviceSn, start_time: new Date(ms(r.start_time)).toISOString(), end_time: new Date(ms(r.end_time)).toISOString(),
-                       storage_path: r.storage_path || r.hevc_storage_path, cipher_id: Number(r.cipher_id) || 0 }));
-    } catch (_e) {
+      rows = await api.getVideoEvents(new Date(from - 60e3), new Date(to + 60e3), { deviceSN: deviceSn, stationSN: this.stationOf(deviceSn) || "" }, 20);
+    } catch (e) {
+      debug(`events for a camera ending ${String(deviceSn).slice(-4)}: Eufy's event list failed (${(e && e.message) || e})`);
       return [];
+    }
+    rows = (rows || []).filter((r) => r && (!r.device_sn || r.device_sn === deviceSn));
+    // what came - so the next "no clip" can be explained (counts and the field names only: no paths, no addresses)
+    const local = rows.filter((r) => r.storage_path || r.hevc_storage_path).length;
+    const cloud = rows.filter((r) => r.cloud_path).length;
+    debug(`events for a camera ending ${String(deviceSn).slice(-4)}: ${rows.length} rows, ${local} with a HomeBase path, ${cloud} with a cloud path`
+      + `${rows[0] ? `; fields: ${Object.keys(rows[0]).sort().join(",")}` : ""}`);
+    return rows.filter((r) => r.storage_path || r.hevc_storage_path || r.cloud_path).map((r) => ({
+      device_sn: deviceSn, start_time: new Date(ms(r.start_time)).toISOString(), end_time: new Date(ms(r.end_time)).toISOString(),
+      storage_path: r.storage_path || r.hevc_storage_path || null, cipher_id: Number(r.cipher_id) || 0,
+      // only in Eufy's cloud (no copy on the HomeBase): fetched over HTTPS instead (cloudDownload)
+      cloud_path: !(r.storage_path || r.hevc_storage_path) && r.cloud_path ? String(r.cloud_path) : null,
+      // Eufy's own face recognition on that event: known people (is_stranger 0) can teach the built-in engine
+      ai_faces: Array.isArray(r.ai_faces) ? r.ai_faces.filter((f) => f && f.face_url).map((f) => ({ is_stranger: Number(f.is_stranger), face_url: String(f.face_url) })) : [],
+      has_human: r.has_human === undefined ? null : !!r.has_human,
+    }));
+  }
+
+  /**
+   * A clip kept only in Eufy's cloud: fetched over HTTPS through the client's own (logged-in) request - its cloud_path is a
+   * full address. -> Buffer, or throws. (Not tried on a real cloud clip yet: the add-on falls back to "no clip".)
+   */
+  async cloudDownload(deviceSn, url, timeoutMs = 60e3) {
+    const api = this.client && this.client.getApi ? this.client.getApi() : null;
+    if (!/^https:\/\//i.test(String(url))) throw new Error("not a cloud address");
+    if (api && typeof api.request === "function") {
+      const r = await Promise.race([api.request({ method: "GET", endpoint: url, responseType: "buffer" }, true),
+        new Promise((_ok, fail) => setTimeout(() => fail(new Error("timeout")), timeoutMs).unref?.())]);
+      if (!r || r.status !== 200 || !r.data) throw new Error(`cloud: ${r ? r.status : "no answer"}`);
+      return Buffer.from(r.data);
+    }
+    const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (r.status !== 200) throw new Error(`cloud: ${r.status}`);
+    return Buffer.from(await r.arrayBuffer());
+  }
+
+  /** A picture in Eufy's cloud (a face Eufy recognised): through the client, which also decodes an encrypted one. */
+  async cloudImage(deviceSn, url) {
+    const api = this.client && this.client.getApi ? this.client.getApi() : null;
+    if (!api || typeof api.getImage !== "function" || !/^https:\/\//i.test(String(url))) return null;
+    try {
+      const img = await api.getImage(deviceSn, url);
+      return img && img.data ? Buffer.from(img.data) : (Buffer.isBuffer(img) ? img : null);
+    } catch (_e) {
+      return null;
     }
   }
 

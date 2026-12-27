@@ -13,7 +13,7 @@
  * (Eufy's counts as 0.9). A match just under the threshold (within 0.1) is "maybe <name>". No name: unknown person.
  */
 const { spawn } = require("node:child_process");
-const { matchPrint, SAME } = require("./faceprint");
+const { matchPrint, cosine, SAME } = require("./faceprint");
 const fs = require("node:fs");
 const os = require("node:os");
 
@@ -175,18 +175,38 @@ class Faces {
    * searched for a face, the largest kept like a crop. -> whether the visit now has a usable face.
    */
   async fromClip(visit, sn, clipFile, clipId) {
-    if (!visit || !this.clipFace || !(this.useBuiltin() || this.useCf())) return this.teachable(visit);
-    if (sn && !this.allowed(sn)) return false;
-    if (this.teachable(visit)) return true;
-    if (!clipFile || !fs.existsSync(clipFile)) return false;
+    const why = (result, size) => { this.lastFrom = { result, size: size || null }; };
+    if (!visit || !(this.useBuiltin() || this.useCf())) { why("skipped: faces are off"); return this.teachable(visit); }
+    if (!this.clipFace) { why("skipped: detection is off"); return this.teachable(visit); }
+    if (sn && !this.allowed(sn)) { why("skipped: face recognition is off for this camera"); return false; }
+    if (this.teachable(visit)) { why("already has one"); return true; }
+    if (!clipFile || !fs.existsSync(clipFile)) { why("skipped: no picture"); return false; }
     const name = `${clipId || visit}-face`;
     const out = this.store.file(name, "jpg");
     const fp = await this.clipFace(clipFile, out);
-    if (!fp || fp.size < MIN_FACE || !out || !fs.existsSync(out)) return false;
+    if (!fp) { why("none (skipped: detection off)"); return false; }
+    if (fp.size < MIN_FACE) { why("too small", fp.size); return false; }
+    if (!out || !fs.existsSync(out)) { why("found, but its picture couldn't be kept", fp.size); return false; }
     const v = this._v(visit);
     v.crops.unshift(name);
     v.prints.unshift(fp.print);
     if (this.useBuiltin()) v.matches.push({ builtin: matchPrint(fp.print, this.bank.people, this.cfg.builtin_threshold) });
+    why("found", fp.size);
+    return true;
+  }
+
+  /**
+   * Eufy's own face recognition taught the built-in engine: a face Eufy knows (not a stranger) on an event, under the name
+   * Eufy gave - best effort, only with faces on, a clear face, never twice the same, at most `max` per person.
+   */
+  async learnFromEufy(name, imageFile, { max = 10 } = {}) {
+    if (!name || !this.cfg.enabled || !this.useBuiltin() || !imageFile || !fs.existsSync(imageFile)) return false;
+    const fp = await this.printer(imageFile);
+    if (!fp || fp.size < MIN_FACE) return false;
+    const mine = this.bank.people[name] || [];
+    if (mine.length >= max) return false;
+    if (mine.some((p) => cosine(p, fp.print) > 0.95)) return false;  // (the same picture again)
+    this.bank.add(name, fp.print);
     return true;
   }
 
