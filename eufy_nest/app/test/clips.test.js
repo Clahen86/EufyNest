@@ -208,3 +208,33 @@ test("regression: a visit never takes the previous event's snapshot - only one f
   assert.equal(fs.readFileSync(store.file(visits.list()[0].id, "jpg"), "utf8"), "NEW");
   visits.stop();
 });
+
+test("a face from the visit's own picture: no clip on the HomeBase, still \"Who is it?\"", async () => {
+  const dir = tmp();
+  const store = new ClipStore(dir);
+  const snaps = { A: path.join(dir, "snapA.jpg") };
+  fs.writeFileSync(snaps.A, "PIC");
+  const bridge = new EventEmitter();
+  bridge.snapshotFile = (sn) => snaps[sn];
+  const c = clock(240000);
+  bridge.device = (sn) => ({ sn, name: "Fordør", snapshot_at: c.now() + 1000 });
+  const visits = new Visits({ info: (sn) => bridge.device(sn), ...c });
+  let ok = false;
+  const searched = [];
+  const faces = {
+    teachable: () => ok,
+    fromClip: async (vid, sn, file) => { searched.push({ vid, sn, pic: fs.readFileSync(file, "utf8") }); ok = true; return true; },
+    people: () => [{ name: null, source: "builtin" }],
+  };
+  new Pipeline({ bridge, visits, queue: null, store, faces, ...c });
+  bridge.emit("event", { sn: "A", kind: "person", state: true, at: c.now() });
+  bridge.emit("snapshot", "A");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(searched.length, 1, "the picture searched once");
+  assert.deepEqual([searched[0].sn, searched[0].pic], ["A", "PIC"]);
+  assert.equal(visits.list()[0].teachable, true);
+  bridge.emit("snapshot", "A");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(searched.length, 1, "not again for the same visit");
+  visits.stop();
+});

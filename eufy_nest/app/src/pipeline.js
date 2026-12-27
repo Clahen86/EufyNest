@@ -25,6 +25,7 @@ class Pipeline {
     this.now = now;
     this.active = new Map();  // sn -> {start, visit, timer}
     bridge.on("event", (e) => this._event(e));
+    this._picFace = new Set();  // visits whose own picture was searched for a face
     bridge.on("snapshot", (sn) => { this.visits.picture(sn); this._keepPicture(); });
     visits.on("visit", (v) => { if (v.open) this._keepPicture(v); });
     if (queue) queue.on("clip", (c) => { if (c.visit) visits.clip(c.visit, { id: c.id, sn: c.sn, seconds: c.seconds, bytes: c.bytes }); });
@@ -113,7 +114,26 @@ class Pipeline {
       fs.renameSync(`${dst}.tmp`, dst);
       if (raw) raw.picture_ready = true;
       v.picture_ready = true;  // (the same view the API sends on)
-    } catch (_e) { /* the next picture */ }
+    } catch (_e) { return; /* the next picture */ }
+    this._faceFromPicture(raw || v, v.picture, dst);
+  }
+
+  /**
+   * A face from the visit's own picture: Eufy's event picture is sharp, the clip often isn't there at all ("no clip on
+   * the HomeBase") - a visit with a clear face had no "Who is it?". Only for someone unknown, and only once per visit.
+   */
+  async _faceFromPicture(v, sn, file) {
+    if (!v || !this.faces || !this.faces.fromClip || this._picFace.has(v.id)) return;
+    const someone = (v.kinds || []).includes("person") || v.rang || (v.labels || []).includes("person");
+    if (!someone || this.faces.teachable(v.id)) return;
+    this._picFace.add(v.id);
+    if (this._picFace.size > 100) this._picFace.delete(this._picFace.values().next().value);
+    try {
+      await this.faces.fromClip(v.id, sn, file, `${v.id}-pic`);
+      const people = this.faces.people(v.id);
+      if (people && people.length) this.visits.people(v.id, people);
+      this.visits.teachable(v.id, this.faces.teachable(v.id));
+    } catch (_e) { /* the clip may still bring one */ }
   }
 
   stop() { for (const r of this.active.values()) this.clearTimer(r.timer); }
