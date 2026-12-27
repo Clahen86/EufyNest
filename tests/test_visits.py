@@ -271,3 +271,13 @@ def test_0190_the_households_animals_by_name_and_unknown_ones_optional():
     assert text("da", v2).startswith("Dyr ved")
     assert not worth(v2, ["person"]) and worth(v2, ["person"], unknown_animal=True), "an unknown animal: only with the setting"
     assert not worth(v, ["person"], unknown_animal=True), "Felix isn't unknown"
+
+
+def test_0191_quick_replies_off_and_in_the_users_language():
+    from custom_components.eufy_nest.visits import quick_actions, voice_title
+
+    v = [{"id": 1, "name": "Excuse me, can I help you"}, {"id": 2, "name": "Please leave it at the door"}, {"id": 3, "name": "We will be right there"}]
+    assert quick_actions(v, [], "S") == [], "all picked off: no buttons"
+    assert [a["title"] for a in quick_actions(v, None, "S", "da")] == ["Undskyld, kan jeg hjælpe?", "Læg den ved døren", "Vi kommer lige"]
+    assert voice_title("Hej, vi kommer", "da") == "Hej, vi kommer", "a reply recorded in the Eufy app keeps its own name"
+    assert voice_title("We will be right there", "en") == "We will be right there"

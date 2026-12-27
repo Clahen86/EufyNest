@@ -8,6 +8,7 @@ Newest first. Each version lists what changed since the one before.
 
 ## 0.19.1 – 2026-12-28
 - Tapping a car opens its details again (0.19.0 stopped with an error)
+- Quick replies can be turned off per doorbell ("None" under Settings → Notifications) – before, picking none still gave the first 3
 - Eufy's built-in quick replies are shown in your language on the buttons; the doorbell still plays its English recording – record your own in the Eufy app to have them in your language
 
 ## 0.19.0 – 2026-12-28

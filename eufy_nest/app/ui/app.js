@@ -59,7 +59,7 @@ const T = {
       noPackages: "Ingen af dine kameraer kan se pakker",
       skipKnown: "Ingen besked, når det kun er nogen, der bor her",
       unknownPet: "Besked om ukendte dyr", unknownPetTxt: "Et dyr, I ikke har givet navn, giver besked",
-      quick: "Hurtige svar", quickTxt: "Når det ringer, får beskeden op til 3 knapper – tryk, og dørklokken siger svaret. Eufys egne svar er indtalt på engelsk; vil du have dem på dansk, så indtal dine egne under Hurtige svar i Eufy-appen – de kommer så med her.", quickMax: "Højst 3 hurtige svar",
+      quick: "Hurtige svar", quickTxt: "Når det ringer, får beskeden op til 3 knapper – tryk, og dørklokken siger svaret. Eufys egne svar er indtalt på engelsk; vil du have dem på dansk, så indtal dine egne under Hurtige svar i Eufy-appen – de kommer så med her.", quickMax: "Højst 3 hurtige svar", quickOff: "Ingen (slået fra)",
       recog: "Hvad skal appen gøre", clips: ["Hent klip efter bevægelse", "Optagelsen hentes fra HomeBase'en – kameraet vækkes ikke."],
       detect: ["Genkend personer, biler og dyr", "Færre falske beskeder: blade og skygger sorteres fra."],
       faces: ["Genkend ansigter", "\"Mor ved Fordør\" i stedet for \"Person\". Kun ansigter, du selv lærer den."],
@@ -177,7 +177,7 @@ const T = {
       noPackages: "None of your cameras can see packages",
       skipKnown: "No notification when it's only someone who lives here",
       unknownPet: "Notify about unknown animals", unknownPetTxt: "An animal you haven't named sends a notification",
-      quick: "Quick responses", quickTxt: "When someone rings, the notification gets up to 3 buttons – tap one and the doorbell says it. Eufy's own replies are recorded in English; record your own under Quick replies in the Eufy app and they show up here.", quickMax: "At most 3 quick responses",
+      quick: "Quick responses", quickTxt: "When someone rings, the notification gets up to 3 buttons – tap one and the doorbell says it. Eufy's own replies are recorded in English; record your own under Quick replies in the Eufy app and they show up here.", quickMax: "At most 3 quick responses", quickOff: "None (off)",
       recog: "What the app does", clips: ["Fetch clips after motion", "The recording is fetched from the HomeBase – the camera isn't woken."],
       detect: ["Recognise people, cars and animals", "Fewer false notifications: leaves and shadows are left out."],
       faces: ["Recognise faces", "\"Mum at the front door\" instead of \"Person\". Only faces you teach it."],
@@ -748,7 +748,8 @@ function quickRows() {
     ${bells.map((c) => {
       const on = picked[c.sn] || c.voices.slice(0, 3).map((v) => v.id);
       return `${bells.length > 1 ? `<div class="small" style="margin:6px 0 4px"><b>${esc(c.name)}</b></div>` : ""}
-        <div class="filters" style="flex-wrap:wrap">${c.voices.map((v) => `<button class="${on.includes(v.id) ? "on" : ""}" data-qr="${v.id}" data-qrsn="${esc(c.sn)}">${esc(voiceTitle(v.name))}</button>`).join("")}</div>`;
+        <div class="filters" style="flex-wrap:wrap">${c.voices.map((v) => `<button class="${on.includes(v.id) ? "on" : ""}" data-qr="${v.id}" data-qrsn="${esc(c.sn)}">${esc(voiceTitle(v.name))}</button>`).join("")}
+          <button class="${on.length ? "" : "on"}" data-qroff="${esc(c.sn)}">${t.s.quickOff}</button></div>`;
     }).join("")}`;
 }
 
@@ -1359,6 +1360,10 @@ document.addEventListener("click", async (ev) => {
     return;
   }
   if (d.carforget) { if (confirm(fmt(t.confirmRemove, { n: d.carforget }).replace(/&[a-z#0-9]+;/g, ""))) await act("forget_plate", { plate: d.carforget }); return; }
+  if (d.qroff) {  // "Ingen": no quick-reply buttons for this doorbell
+    await setSettings({ quick_responses: { ...(S.settings.quick_responses || {}), [d.qroff]: [] } });
+    return;
+  }
   if (d.qr !== undefined && d.qrsn) {
     const c = S.cameras.find((x) => x.sn === d.qrsn);
     const all = S.settings.quick_responses || {};

@@ -394,5 +394,6 @@ def voice_title(name: str, lang: str | None) -> str:
 def quick_actions(voices: list[dict[str, Any]], picked: list[int] | None, sn: str, lang: str | None = None) -> list[dict[str, str]]:
     """Up to 3 of the doorbell's quick responses as notification buttons - the ones picked on the page (none: its first 3)."""
     by_id = {int(v["id"]): v for v in voices or [] if isinstance(v.get("id"), int)}
-    ids = [i for i in (picked if picked else list(by_id)[:3]) if i in by_id][:3]
+    # none picked on the page (an empty list): no buttons at all - only never chosen gives its first 3
+    ids = [i for i in (picked if picked is not None else list(by_id)[:3]) if i in by_id][:3]
     return [{"action": f"{QUICK}|{sn}|{i}", "title": voice_title(str(by_id[i].get("name") or i), lang)[:40]} for i in ids]
