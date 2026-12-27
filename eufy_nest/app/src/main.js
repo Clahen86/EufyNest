@@ -135,6 +135,7 @@ async function main() {
                                  // who is home now (the integration's trackers): someone home is less likely the one arriving
                                  home: Object.entries((api.mirror || {}).presence || {}).filter(([, p]) => p && p.home).map(([n]) => n),
                                  aliases: Object.fromEntries(((api.mirror || {}).cars || []).flatMap((c) => (c.aliases || []).map((a) => [a, c.plate]))) });
+  rt.onAutoTeach = (name) => { api.uiAction("corrected", { from: null, to: name }).catch(() => {}); };  // (its teaching counts)
   // a plate's text is kept in visits.json only for saved cars (an unknown plate stays in memory, as always)
   rt.visits.keepPlate = (p) => ((api.mirror || {}).cars || []).some((c) => c.plate === p);
   await api.listen(PORT);

@@ -45,7 +45,7 @@ class FaceBank {
     const meta = (this.meta[n] = this.meta[n] || []);
     const id = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
     list.push(print);
-    meta.push({ id, visit: origin.visit || null, at: Date.now(), ...(origin.photo ? { photo: true } : {}) });
+    meta.push({ id, visit: origin.visit || null, at: Date.now(), ...(origin.photo ? { photo: true } : {}), ...(origin.source ? { source: origin.source } : {}) });
     while (list.length > PER_PERSON) { list.shift(); this._dropThumb(meta.shift()); }
     this._save();
     return id;

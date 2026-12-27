@@ -105,9 +105,9 @@ class Bridge extends EventEmitter {
     });
     c.on("device removed", (d) => { this.devices.delete(d.getSerial()); this.emit("removed", d.getSerial()); });
     c.on("device property changed", (d, name, value) => {
-      if (name === "picture") { this._picture(d.getSerial(), value); return; }
+      if (name === "picture") { this._picture(d.getSerial(), value, true); return; }
       // Eufy's name for a person often comes a little after the person event (HomeBase 3): passed on, so the visit learns it
-      if (name === "personName") this.emit("person_name", { sn: d.getSerial(), person: value, at: Date.now() });
+      if (name === "personName") { this.emit("person_name", { sn: d.getSerial(), person: value, at: Date.now() }); this._named(d.getSerial(), value); }
       if (DEVICE_PROPS.includes(name) || PROPS.DEVICE.includes(name) || name === "rtspStreamUrl") this.emit("device", this.device(d.getSerial()));
     });
     c.on("station property changed", (s, name) => {
@@ -145,9 +145,28 @@ class Bridge extends EventEmitter {
     c.on("station livestream stop", (s, d) => this.emit("live_stop", d.getSerial()));
   }
 
+  /**
+   * Eufy named a person on an event: the event's picture that comes with it (the push's pic_url, or the station's over P2P -
+   * Eufy's client sets it as the camera's "picture") is passed on with the name, in memory, so the right face gets the name.
+   * Either order: the picture within a minute after the name, or up to 10 s before it.
+   */
+  _named(sn, person) {
+    if (!person || /^unknown$/i.test(String(person))) return;
+    this._eufyNamed = this._eufyNamed || new Map();
+    const pic = (this._lastPic || new Map()).get(sn);
+    if (pic && Date.now() - pic.at < 10e3) { this.emit("person_picture", { sn, person, at: Date.now(), data: pic.data }); return; }
+    this._eufyNamed.set(sn, { person, at: Date.now() });
+  }
+
   /** Eufy's latest picture of an event (it fetches it from the station after each event - no camera is woken). */
-  _picture(sn, pic) {
+  _picture(sn, pic, fresh = false) {
     if (!pic || !pic.data || !pic.data.length) return;
+    const named = fresh ? (this._eufyNamed || new Map()).get(sn) : null;  // (the picture a camera had at the start: not an event's)
+    if (fresh) { this._lastPic = this._lastPic || new Map(); this._lastPic.set(sn, { data: pic.data, at: Date.now() }); }
+    if (named && Date.now() - named.at < 60e3) {
+      this._eufyNamed.delete(sn);
+      this.emit("person_picture", { sn, person: named.person, at: named.at, data: pic.data });
+    }
     const file = path.join(this.snapDir, `${sn}.jpg`);
     try {
       fs.writeFileSync(`${file}.tmp`, pic.data);

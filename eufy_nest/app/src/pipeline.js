@@ -27,10 +27,13 @@ class Pipeline {
     this.active = new Map();  // sn -> {start, visit, timer}
     bridge.on("event", (e) => this._event(e));
     bridge.on("person_name", (e) => this._personName(e));
+    bridge.on("person_picture", (e) => { this._eufyPicture(e).catch(() => {}); });
     this._picFace = new Set();  // visits whose own picture was searched for a face
     this._picDetect = new Set();  // visits whose own picture went through the detection (cars, plates)
     this.hints = null;            // Hints: "Sandsynligvis <navn>" when the face can't be used (the runtime sets it)
     this._clue = new Map();       // visit -> {sn, box, hist}: the person's clues on this visit (memory only)
+    this._persons = new Map();    // visit -> the most persons seen at once on any of its clips
+    this._placed = new Map();     // visit -> how Eufy's name was placed (logged once per change)
     this._tracks = new Map();     // visit -> [{sn, at, print, box, hist, name}]: its persons' gait tracks (memory only)
     this.gaitOn = null;           // () -> gait and body on (its own setting)
     this.detectOn = () => !!this.detector;  // (the runtime says when detection is on)
@@ -193,7 +196,52 @@ class Pipeline {
     const v = this.visits.recent.find((x) => (x.cameras || []).includes(e.sn) && (e.at || this.now()) - (x.end || x.start || 0) < 180e3);
     if (!v) return;
     const people = this.faces.eufy(v.id, e.sn, e.person);
-    if (people) this.visits.people(v.id, people);
+    if (people) { this.visits.people(v.id, people); this._place(v.id); }
+  }
+
+  /**
+   * Eufy's own picture of the person it named: its faces printed (YuNet + SFace) from a temporary file that is deleted at
+   * once - Eufy's picture is never kept. One face in it: that print says which of the visit's faces Eufy meant.
+   */
+  async _eufyPicture(e) {
+    if (!e || !e.sn || !e.data || !this.faces || !this.faces.eufyPicture || !this.detector || !this.detector.facesInImage || !this.detectOn()) return;
+    const v = (this.visits.recent || []).find((x) => (x.cameras || []).includes(e.sn) && (e.at || this.now()) - (x.end || x.start || 0) < 180e3);
+    if (!v) return;
+    const os = require("node:os"), path = require("node:path");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "en-eufypic-"));
+    let faces = null;
+    try {
+      const pic = path.join(dir, "p.jpg");
+      fs.writeFileSync(pic, e.data);
+      faces = await this.detector.facesInImage(pic, (i) => path.join(dir, `f${i}.jpg`));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });  // (Eufy's picture and its face crops: gone - memory only)
+    }
+    if (this.faces.eufyPicture(v.id, e.person, (faces || []).map((f) => ({ print: f.print, size: f.size })))) this._place(v.id);
+  }
+
+  /**
+   * Eufy's names onto the right faces (faces.place): a picture match, elimination, a single person - or left open. Safe ones
+   * teach the built-in engine and the clues (capped). One log line per visit each time the outcome changes, no names.
+   */
+  _place(visitId) {
+    if (!this.faces || !this.faces.place) return null;
+    const r = this.faces.place(visitId, { persons: this._persons.has(visitId) ? this._persons.get(visitId) : null });
+    if (r.how === "none") return r;
+    // ("agrees": the faces already carry Eufy's names - placed before, or the built-in engine knew them: nothing to say)
+    const taught = this.faces.autoTeach ? this.faces.autoTeach(visitId, r.teach) : [];
+    for (const n of taught) { this.learnHints(visitId, n); if (this.onAutoTeach) this.onAutoTeach(n); }
+    const people = this.faces.people(visitId);
+    if (people && people.length) this.visits.people(visitId, people);
+    if (this.visits.teachable && this.faces.teachable) this.visits.teachable(visitId, this.faces.teachable(visitId));
+    const line = `${r.how}${taught.length ? `, ${taught.length} learnt` : ""}`;
+    if (!(r.how === "agrees" && this._placed.has(visitId)) && this._placed.get(visitId) !== line) {
+      this._placed.set(visitId, line);
+      if (this._placed.size > 100) this._placed.delete(this._placed.keys().next().value);
+      const words = { picture: "picture match", elimination: "elimination", single: "single person", open: "left open", agrees: "the faces agree" };
+      console.log(`eufy's name on visit ${visitId}: ${words[r.how] || r.how}${taught.length ? ` (${taught.length} face${taught.length === 1 ? "" : "s"} learnt from it)` : ""}`);
+    }
+    return r;
   }
 
   _event(e) {
@@ -201,7 +249,7 @@ class Pipeline {
     if (e.state) {
       const v = this.visits.event(e);
       // Eufy's own face recognition: a name on the person event (only with faces on for this camera)
-      if (v && this.faces && e.kind === "person" && e.person !== undefined) this.visits.people(v.id, this.faces.eufy(v.id, e.sn, e.person));
+      if (v && this.faces && e.kind === "person" && e.person !== undefined) { this.visits.people(v.id, this.faces.eufy(v.id, e.sn, e.person)); this._place(v.id); }
       const was = this.active.get(e.sn);
       if (was) { this.clearTimer(was.timer); }
       const run = { start: was ? was.start : (e.at || this.now()), visit: v ? v.id : (was && was.visit), timer: null };
@@ -261,6 +309,9 @@ class Pipeline {
       // (no names in the log)
       const fs_ = this.faces.facesOf ? this.faces.facesOf(v.id) : [];
       console.log(`clip of visit ${v.id}: ${Math.max(crowd.length, hits.length ? 1 : 0)} persons, ${fs_.length} faces (${fs_.filter((f) => f.name).length} known)`);
+      this._persons.set(v.id, Math.max(this._persons.get(v.id) || 0, crowd.length, hits.length ? 1 : 0));
+      if (this._persons.size > 100) this._persons.delete(this._persons.keys().next().value);
+      this._place(v.id);
     }
     // no usable face yet, but someone was there (our detection or Eufy's own flag - at night ours often sees nobody):
     // the clip's whole frames searched for a face. Teach buttons only once there is one.

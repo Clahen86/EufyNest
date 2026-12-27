@@ -37,6 +37,7 @@ const T = {
     why: { gait: "gang", height: "højde", clothes: "tøj", habit: "vane", car: "bil" },
     wholeVisit: "Hele besøget",
     tl: { title: "Dagen", home: "Hjem", out: "Ud", seen: "Set", none: "Intet set den dag." },
+    eufyOpen: "Eufy: {n} – hvilket ansigt?",
     addPersonVisit: "Tilføj person", noFaceOpt: "Uden ansigt", unknownShort: "Ukendt",
     notX: "Ikke {n}?", pickFace: "Tryk på ansigtet – så navnet:", unknownBtn: "Ukendt",
     correctTxt: "Det, der blev lært om {n} fra dette besøg, fjernes. Vælg det rigtige navn.", corrected: "Rettet – ikke {n}",
@@ -155,6 +156,7 @@ const T = {
     why: { gait: "gait", height: "height", clothes: "clothes", habit: "habit", car: "car" },
     wholeVisit: "Whole visit",
     tl: { title: "The day", home: "Home", out: "Out", seen: "Seen", none: "Nothing seen that day." },
+    eufyOpen: "Eufy: {n} – which face?",
     addPersonVisit: "Add person", noFaceOpt: "No face", unknownShort: "Unknown",
     notX: "Not {n}?", pickFace: "Tap the face – then the name:", unknownBtn: "Unknown",
     correctTxt: "What was learnt about {n} from this visit is removed. Pick the right name.", corrected: "Corrected – not {n}",
@@ -378,6 +380,11 @@ function visitWho(v) {
   const labels = new Set(v.labels || []);
   if ((v.kinds || []).includes("person")) labels.add("person");
   const tags = [];
+  // Eufy named someone but not which face: "Eufy: Bo – hvilket ansigt?" (the faces stay open)
+  const open = (people || []).filter((p) => p.name && p.open);
+  for (const p of open) tags.push(`<span class="tag warn">${esc(fmt(t.eufyOpen, { n: p.name })).replace(/&amp;/g, "&")}</span>`);
+  if (open.length) return visitWho({ ...v, people: people.filter((p) => !p.open), _openTags: tags });
+  if (v._openTags) tags.push(...v._openTags);
   const sureNames = [...new Set((people || []).filter((p) => p.name && !p.maybe).map((p) => p.name))];
   // which face got which name: a small round picture of that face in the name's chip
   const fi = (n) => (v.face_names || []).indexOf(n);
@@ -476,7 +483,7 @@ function visitMatches(v) {
 
 /** Someone there nobody named yet (an unknown or "maybe" face, or Eufy's person without a face read). */
 function isUnknown(v) {
-  return (v.people || []).some((p) => !p.name || p.maybe)
+  return (v.people || []).some((p) => !p.name || p.maybe || p.open)
     || (!(v.people || []).length && ((v.kinds || []).includes("person") || (v.labels || []).includes("person") || v.rang));
 }
 
@@ -534,7 +541,7 @@ function openVisit(vid, clipIndex = null) {
   const media = clips.length ? `<video id="vplayer" controls playsinline preload="metadata"${poster} src="${src}"></video>`
     : v.picture_ready ? `<img class="vpic" alt="" src="api/visit/${esc(v.id)}.jpg">` : "";
   const seg = clips.length > 1 ? `<div class="seg">${multi ? `<button class="${all ? "on" : ""}" data-vclip="all" data-vid="${esc(v.id)}">${t.wholeVisit}</button>` : ""}${clips.map((c, k) => `<button class="${!all && k === i ? "on" : ""}" data-vclip="${k}" data-vid="${esc(v.id)}">${esc(camName(c.sn) || `${t.clip} ${k + 1}`)}</button>`).join("")}</div>` : "";
-  const sure = [...new Set((v.people || []).filter((p) => p.name && !p.maybe).map((p) => p.name))];
+  const sure = [...new Set((v.people || []).filter((p) => p.name && !p.maybe && !p.open).map((p) => p.name))];
   // every face found: its name (or "Ukendt") under it - tap it to name or correct that face
   const fnames = v.face_names || [];
   const facesRow = fnames.length ? `<div class="facerow">${fnames.map((n, k) => `<button class="vface" data-vface="${k}" data-vid="${esc(v.id)}" data-fname="${esc(n || "")}">

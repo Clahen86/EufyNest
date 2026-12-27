@@ -21,6 +21,8 @@ const os = require("node:os");
 const EUFY_CONFIDENCE = 0.9;
 const MAX_CROPS = 5;  // faces per visit (0.16.0: 5 - several people at the door, each named)
 const MAX_FACES = 5;
+const EUFY_PIC_SURE = 0.5;  // Eufy's picture this close to a face: safe to learn from (SFace: the same person is mostly far above)
+const SHARP_SCORE = 0.85;   // YuNet's score: a face this clear (not blurred, not half turned) may be learnt automatically
 const MAYBE_BAND = 0.1;
 const MIN_FACE = 60;  // px wide in the 640 picture: smaller (far away, blurred at night) isn't recognised nor taught
 
@@ -115,6 +117,7 @@ class Faces {
     // the last settings Home Assistant sent, kept: an add-on started (updated) before the integration is back keeps faces
     // on for the cameras that had them (0.14.1 switched them off: "off for this camera" until the entry was reloaded)
     this.cfgFile = dataDir ? path.join(dataDir, "faces_config.json") : null;
+    this.dataDir = dataDir;
     if (this.cfgFile) {
       try { this.configure(JSON.parse(fs.readFileSync(this.cfgFile, "utf8")), { keep: false }); } catch (_e) { /* first start */ }
     }
@@ -143,18 +146,18 @@ class Faces {
   }
 
   /** A face found on the visit: its crop and (built-in) print kept together - so the one tapped is the one taught. */
-  _push(v, crop, print, front = false, size = 0, matched = null) {
+  _push(v, crop, print, front = false, size = 0, matched = null, score = 0) {
     if (v.faces.some((f) => f.crop === crop)) return false;
     // the same person seen twice (two clips, the person box and the whole frame): one face - the larger kept
     if (print) {
       const same = v.faces.find((f) => f.print && cosine(f.print, print) >= this.cfg.builtin_threshold);
       if (same) {
-        if (size > (same.size || 0)) { same.crop = crop; same.print = print; same.size = size; }
+        if (size > (same.size || 0)) { same.crop = crop; same.print = print; same.size = size; same.score = score || same.score || 0; }
         if (matched && !same.matched) same.matched = matched;
         return false;
       }
     }
-    const f = { crop, print: print || null, size: size || 0, matched: matched || null };
+    const f = { crop, print: print || null, size: size || 0, matched: matched || null, score: score || 0, eufy: null };
     if (front) { v.faces.unshift(f); v.crops.unshift(crop); if (print) v.prints.unshift(print); }
     else { v.faces.push(f); v.crops.push(crop); if (print) v.prints.push(print); }
     return true;
@@ -173,7 +176,7 @@ class Faces {
     for (const f of found || []) {
       if (f.size < MIN_FACE) { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } continue; }
       const m = matchPrint(f.print, this.bank.people, this.cfg.builtin_threshold);
-      if (this._push(v, path.basename(f.crop, ".jpg"), f.print, false, f.size, m && !m.maybe ? m.name : null)) {
+      if (this._push(v, path.basename(f.crop, ".jpg"), f.print, false, f.size, m && !m.maybe ? m.name : null, f.score || 0)) {
         v.matches.push({ builtin: m });
         n += 1;
       } else { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } }
@@ -186,7 +189,7 @@ class Faces {
   }
 
   /** The visit's usable faces (at most 3): one thumbnail each on "Who is it?" - tap one, then the name. */
-  facesOf(visit) { return this._usable(this.byVisit.get(visit)).slice(0, MAX_FACES).map((f, i) => ({ i, crop: f.crop, name: f.name || f.matched || null })); }
+  facesOf(visit) { return this._usable(this.byVisit.get(visit)).slice(0, MAX_FACES).map((f, i) => ({ i, crop: f.crop, name: f.name || f.matched || f.eufy || null })); }
 
   /** A face's name on this visit (the one taught to it, or corrected): set, or cleared with null. */
   nameFace(visit, faceIndex, name) {
@@ -232,16 +235,17 @@ class Faces {
       if (!out || !(await this.crop(this.store.file(h.file, "jpg"), h.box, out))) continue;
       v.sent += 1;
       const r = {};
-      let print = null, size = 0;
+      let print = null, size = 0, score = 0;
       if (this.useBuiltin()) {
         const fp = await this.printer(out);
         if (fp && fp.size >= MIN_FACE) {
           print = fp.print;  // (memory only - written to the bank only if someone names it: teach)
           size = fp.size;
+          score = fp.score || 0;
           r.builtin = matchPrint(fp.print, this.bank.people, this.cfg.builtin_threshold);
         }
       }
-      if (!this._push(v, name, print, false, size, r.builtin && !r.builtin.maybe ? r.builtin.name : null) && print) {
+      if (!this._push(v, name, print, false, size, r.builtin && !r.builtin.maybe ? r.builtin.name : null, score) && print) {
         continue;  // (the same person as a face already on this visit: not counted twice)
       }
       if (this.useCf()) r.cf = await this.recognize(out);
@@ -258,7 +262,7 @@ class Faces {
     const v = this.byVisit.get(visit);
     if (!this.useBuiltin() && !this.useCf()) return false;
     // (0.16.0: as long as any face is still without a name - the others can be named too)
-    return this._usable(v).some((f) => !f.name && !f.matched);
+    return this._usable(v).some((f) => !f.name && !f.matched && !f.eufy);
   }
 
   /**
@@ -279,7 +283,7 @@ class Faces {
     if (fp.size < MIN_FACE) { why("too small", fp.size); return false; }
     if (!out || !fs.existsSync(out)) { why("found, but its picture couldn't be kept", fp.size); return false; }
     const v = this._v(visit);
-    this._push(v, name, fp.print, true);
+    this._push(v, name, fp.print, true, fp.size, null, fp.score || 0);
     if (this.useBuiltin()) v.matches.push({ builtin: matchPrint(fp.print, this.bank.people, this.cfg.builtin_threshold) });
     why("found", fp.size);
     return true;
@@ -305,7 +309,108 @@ class Faces {
 
   people(visit) {
     const v = this.byVisit.get(visit);
-    return v ? combine(v.eufy, v.matches) : [];
+    if (!v) return [];
+    const out = combine(v.eufy, v.matches);
+    // Eufy named someone, but not which of several faces: shown as "Eufy: Bo – hvilket ansigt?", the faces still open
+    for (const p of out) if (p.name && (v.openEufy || []).includes(p.name)) p.open = true;
+    if ((v.openEufy || []).length) {
+      // one unknown for each open face beyond the names Eufy gave for them
+      const free = this._usable(v).filter((f) => !f.name && !f.matched && !f.eufy).length;
+      const kept = out.filter((p) => p.name);
+      for (let i = 0; i < free - v.openEufy.length; i++) kept.push({ name: null, source: "eufy", confidence: 0, maybe: false });
+      return kept;
+    }
+    return out;
+  }
+
+  /**
+   * Eufy's own picture of the named person (the event picture that came with its name): its face print, memory only. Used
+   * only when the picture holds exactly one face - with two people in it, it doesn't say which one Eufy meant.
+   */
+  eufyPicture(visit, name, faces) {
+    const n = eufyName(name);
+    const one = (faces || []).filter((f) => f && f.print && (f.size || 0) >= MIN_FACE);
+    if (!visit || !n || one.length !== 1) return false;
+    const v = this._v(visit);
+    v.eufyPics = [...(v.eufyPics || []).filter((x) => x.name !== n), { name: n, print: one[0].print }];
+    return true;
+  }
+
+  /**
+   * Eufy's names put on the right face. For each name Eufy gave (that no face carries yet):
+   *  1. picture: Eufy's own picture of them matches one of the faces (the best above the threshold)
+   *  2. elimination: the other faces are known (the built-in engine, or a person named them) - exactly one is left
+   *  3. single: only one person was on the visit's clips, with one face
+   *  else open: "Eufy: Bo – hvilket ansigt?", nothing guessed.
+   * -> {how: "picture"|"elimination"|"single"|"open"|"agrees"|"none", teach: [{name, face, why}]} - teach: the faces that
+   * are safe to learn from (a single person, or a close picture match), within the caps (checked by the caller).
+   */
+  place(visit, { persons = null } = {}) {
+    const v = this.byVisit.get(visit);
+    if (!v) return { how: "none", teach: [] };
+    const names = [...new Set((v.eufy || []).map(eufyName).filter(Boolean))];
+    const faces = this._usable(v);
+    const hows = [], teach = [];
+    v.openEufy = [];
+    for (const n of names) {
+      if (faces.some((f) => f.name === n || f.matched === n || f.eufy === n)) { hows.push("agrees"); continue; }
+      const free = faces.filter((f) => !f.name && !f.matched && !f.eufy);
+      if (!free.length) { hows.push("none"); continue; }
+      const pic = (v.eufyPics || []).find((x) => x.name === n);
+      if (pic) {
+        const scored = free.filter((f) => f.print).map((f) => ({ f, s: cosine(f.print, pic.print) })).sort((a, b) => b.s - a.s);
+        if (scored.length && scored[0].s >= this.cfg.builtin_threshold && (!scored[1] || scored[0].s - scored[1].s > 0.05)) {
+          scored[0].f.eufy = n;
+          hows.push("picture");
+          if (scored[0].s >= EUFY_PIC_SURE) teach.push({ name: n, face: scored[0].f, why: "picture" });
+          continue;
+        }
+      }
+      if (free.length === 1) {
+        free[0].eufy = n;
+        const single = faces.length === 1 && (persons === null || persons <= 1);
+        hows.push(single ? "single" : "elimination");
+        if (single) teach.push({ name: n, face: free[0], why: "single" });
+        continue;
+      }
+      v.openEufy.push(n);
+      hows.push("open");
+    }
+    const order = ["open", "picture", "elimination", "single", "agrees", "none"];
+    return { how: order.find((h) => hows.includes(h)) || "none", teach };
+  }
+
+  /**
+   * Learn from Eufy when it's safe (see place): the face taught to the built-in engine under Eufy's name, marked as Eufy's -
+   * at most once a day per person, only a large, clear face. "Ikke X?" takes it back like any teach. -> taught names
+   */
+  autoTeach(visit, list, { now = Date.now() } = {}) {
+    if (!this.bank || !this.useBuiltin()) return [];
+    const day = new Date(now).toDateString();
+    this._auto = this._auto || this._loadAuto();
+    const out = [];
+    for (const { name, face } of list || []) {
+      if (!face || !face.print || (face.size || 0) < MIN_FACE || (face.score || 0) < SHARP_SCORE) continue;
+      if (this._auto[name] === day) continue;
+      if ((this.bank.meta[name] || []).some((m) => m.visit === visit)) continue;
+      const id = this.bank.add(name, face.print, { visit, source: "eufy" });
+      this._thumb(this.store.file(face.crop, "jpg"), this.bank.thumb(id)).catch(() => {});
+      face.name = name;
+      this._auto[name] = day;
+      out.push(name);
+    }
+    if (out.length) this._saveAuto();
+    return out;
+  }
+
+  _loadAuto() {
+    if (!this.dataDir) return {};
+    try { return JSON.parse(fs.readFileSync(path.join(this.dataDir, "eufy_teach.json"), "utf8")); } catch (_e) { return {}; }
+  }
+
+  _saveAuto() {
+    if (!this.dataDir) return;
+    try { fs.writeFileSync(path.join(this.dataDir, "eufy_teach.json"), JSON.stringify(this._auto)); } catch (_e) { /* memory */ }
   }
 
   /** The upper part of the person's box (where the face is), a little wider: CompreFace finds the face in it. */
