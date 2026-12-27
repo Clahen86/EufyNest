@@ -89,3 +89,38 @@ async def test_clip_method_sensor(hass, addon):
     a.push("clip", {"clip": {"id": "c1"}, "clip_methods": {STATION: "events"}})
     await hass.async_block_till_done()
     assert hass.states.get(eid).state == "events"
+
+
+async def test_0170_package_sensor_only_on_cameras_that_see_packages(hass, addon):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.eufy_nest.const import DOMAIN
+    from homeassistant.helpers import entity_registry as er
+
+    from .conftest import BELL, FakeAddon
+
+    orig = FakeAddon.__init__
+
+    def init(self, *a, **k):
+        orig(self, *a, **k)
+        self.devices[BELL]["packages"] = True
+
+    FakeAddon.__init__ = init
+    try:
+        entry = MockConfigEntry(domain=DOMAIN, data={"host": "127.0.0.1", "port": 8765, "token": "k" * 48}, unique_id=DOMAIN,
+                                options={"addon_settings_adopted": True})
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    finally:
+        FakeAddon.__init__ = orig
+    reg = er.async_get(hass)
+    eid = reg.async_get_entity_id("binary_sensor", DOMAIN, f"{BELL}_package")
+    assert eid and not reg.async_get_entity_id("binary_sensor", DOMAIN, "T8173P0000000002_package")
+    a = addon.instances[-1]
+    a.push("event", {"sn": BELL, "kind": "package_delivered", "state": True})
+    await hass.async_block_till_done()
+    assert hass.states.get(eid).state == "on"
+    a.push("event", {"sn": BELL, "kind": "package_taken", "state": True})
+    await hass.async_block_till_done()
+    assert hass.states.get(eid).state == "off" and hass.states.get(eid).attributes["last"] == "taken"

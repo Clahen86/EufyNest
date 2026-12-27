@@ -60,6 +60,7 @@ function make(opts = {}) {
         picture_ready: true, kind: "person", clips: [{ id: "c-0006", sn: cams[1].sn }, { id: "c-0007", sn: cams[0].sn }] },
       { id: "v-0007", start: now - 52 * H, cameras: [cams[0]], kinds: ["person", "ring"], rang: true, labels: ["person"], people: [{ name: null }], picture_ready: true, kind: "person",
         teachable: true, clips: [{ id: "c-0008", sn: cams[0].sn }] },
+      { id: "v-0009", start: now - 4 * H, cameras: [cams[0]], kinds: ["package_delivered", "person"], labels: ["person"], people: [{ name: null }], picture_ready: true, kind: "person" },
       { id: "v-0008", start: now - 75 * H, cameras: [cams[1]], kinds: ["motion"], labels: ["car"], cars: [{ plate: null, colour: "white" }], picture_ready: true, kind: "car" },
     ] : []),
   ].map((v) => { pic(v.id, v.kind); return { clips: [], cars: [], ...v, cameras: v.cameras.map((c) => ({ sn: c.sn, name: c.name })) }; });
@@ -149,7 +150,9 @@ function make(opts = {}) {
   const api = {
     mirror: { at: now, language: en ? "en" : "da", country: "DK", frigate: false, host: "homeassistant.local",
               phones: [{ service: "mobile_app_annas_telefon", name: en ? "Anna's phone" : "Annas telefon" }, { service: "mobile_app_bos_telefon", name: en ? "Ben's phone" : "Bos telefon" }],
-              cars: [{ plate: "AB12345", name: en ? "Family car" : "Familiebilen", make: "Volkswagen", model: "ID.3", colour: en ? "Grey" : "Grå", year: 2022 }],
+              cars: [{ plate: "AB12345", name: en ? "Family car" : "Familiebilen", make: "Volkswagen", model: "ID.3", colour: en ? "Grey" : "Grå", year: 2022,
+                       variant: "Pro Performance", fuel_type: en ? "Electric" : "El", power_kw: 150, hp: 204, first_registration: "2022-03-14", body: "Hatchback",
+                       doors: 5, seats: 5, own_weight: 1772, total_weight: 2260, coupling: false, next_inspection: new Date(now + 40 * 864e5).toISOString().slice(0, 10) }],
               taught: { Anna: { total: 6, night: 1 }, [en ? "Ben" : "Bo"]: { total: 2, night: 0 } },
               presence: { Anna: { home: true, when: new Date(now - 0.3 * H).toISOString(), camera: en ? "Front door" : "Fordør" }, [en ? "Ben" : "Bo"]: { home: false } } },
     actions,

@@ -30,15 +30,26 @@ TEXT = {
     "da": {"title": "Besøg", "rang": "ringede på", "clip": "Tryk for klippet", "at": "ved", "and": "og", "maybe": "måske",
            "unknown": "Ukendt person",
            "car_unknown": "Bil, ukendt plade", "likely": "sandsynligvis",
+           "pkg_delivered": "Pakke leveret ved {c}", "pkg_taken": "Pakken ved {c} blev taget – ukendt person", "pkg_taken_by": "{n} tog pakken",
+           "pkg_stranded": "Pakken ligger stadig ved {c}",
            "colours": {"white": "hvid", "black": "sort", "grey": "grå", "red": "rød", "blue": "blå", "green": "grøn", "yellow": "gul", "brown": "brun", "orange": "orange"},
            "labels": {"person": "Person", "car": "Bil", "bicycle": "Cykel", "motorcycle": "Motorcykel", "animal": "Dyr", "motion": "Bevægelse"}},
     "en": {"title": "Visit", "rang": "rang the bell", "clip": "Tap for the clip", "at": "at", "and": "and", "maybe": "maybe",
            "unknown": "Unknown person",
            "car_unknown": "Car, plate unknown", "likely": "probably",
+           "pkg_delivered": "Package delivered at {c}", "pkg_taken": "The package at {c} was taken – unknown person", "pkg_taken_by": "{n} took the package",
+           "pkg_stranded": "The package is still at {c}",
            "colours": {"white": "white", "black": "black", "grey": "grey", "red": "red", "blue": "blue", "green": "green", "yellow": "yellow", "brown": "brown", "orange": "orange"},
            "labels": {"person": "Person", "car": "Car", "bicycle": "Bicycle", "motorcycle": "Motorcycle", "animal": "Animal", "motion": "Motion"}},
 }
-NOTIFY_ON = ["person", "ring"]  # the default: a notification for a person or a ring - not every bush in the wind
+NOTIFY_ON = ["person", "ring", "package"]  # the default: a person, a ring, a package (where a camera sees them) - not every bush
+
+PACKAGE_KINDS = ("package_delivered", "package_taken", "package_stranded")
+
+
+def package_known(visit: dict[str, Any]) -> list[str]:
+    """Who took the package, when it is someone the house knows (a sure face, or "probably" from the clues)."""
+    return [p["name"] for p in visit.get("people") or [] if p.get("name") and (not p.get("maybe") or p.get("source") == "hints")]
 
 
 def visit_path(kind: str, ident: str) -> str:
@@ -123,6 +134,13 @@ def worth(visit: dict[str, Any], on: list[str]) -> bool:
     labels = set(visit.get("labels") or [])
     if "person" in (visit.get("kinds") or []):
         labels.add("person")  # (Eufy's own person flag, when detection is off)
+    kinds = visit.get("kinds") or []
+    if "package" in on or "any" in on:
+        # a package delivered: always worth it; taken: only when the one who took it isn't someone the house knows
+        if "package_delivered" in kinds:
+            return True
+        if "package_taken" in kinds:
+            return not package_known(visit)
     if "any" in on:
         return True
     return bool((visit.get("rang") and "ring" in on) or labels & set(on))
@@ -131,6 +149,14 @@ def worth(visit: dict[str, Any], on: list[str]) -> bool:
 def text(lang: str, visit: dict[str, Any], cars: list[dict[str, Any]] | None = None) -> str:
     """'Person ved Fordør → Hoveddør, ringede på' - or 'Mors bil ved Indkørsel' for a saved car."""
     t = TEXT.get((lang or "en")[:2], TEXT["en"])
+    kinds = visit.get("kinds") or []
+    cam = (visit.get("cameras") or [{}])[-1].get("name") or ""
+    if "package_taken" in kinds:
+        # "Anna tog pakken" (quiet) - or "Pakken ved Fordør blev taget – ukendt person"
+        known = package_known(visit)
+        return t["pkg_taken_by"].format(n=f" {t['and']} ".join(known)) if known else t["pkg_taken"].format(c=cam)
+    if "package_delivered" in kinds:
+        return t["pkg_delivered"].format(c=cam)
     labels = set(visit.get("labels") or [])
     if "person" in (visit.get("kinds") or []):
         labels.add("person")
@@ -198,6 +224,44 @@ class Notifier:
         pend["cancels"].append(async_call_later(self.hass, DEBOUNCE_S, partial(self._due, client, vid, False)))
         if first:
             pend["cancels"].append(async_call_later(self.hass, PICTURE_WAIT_S, partial(self._due, client, vid, True)))
+
+    @callback
+    def stranded(self, camera_name: str, sn: str) -> None:
+        """Eufy says the package is still there: one reminder per delivery - never at night (22-7: it waits until 7)."""
+        if not self.on or ("package" not in self.on_kinds and "any" not in self.on_kinds):
+            return
+        reminded = getattr(self, "_reminded", None)
+        if reminded is None:
+            reminded = self._reminded = set()
+        if sn in reminded:
+            return
+        reminded.add(sn)
+        from homeassistant.helpers.event import async_track_point_in_time
+        from homeassistant.util import dt as dt_util
+
+        now = dt_util.now()
+        t = TEXT.get((self.hass.config.language or "en")[:2], TEXT["en"])
+        msg = {"message": t["pkg_stranded"].format(c=camera_name), "data": {"tag": f"eufy_nest_pkg_{sn}", "group": "eufy_nest"}}
+
+        async def send(_now=None) -> None:
+            await self._notify(msg)
+
+        if now.hour >= 22 or now.hour < 7:
+            at = now.replace(hour=7, minute=0, second=0, microsecond=0)
+            if now.hour >= 22:
+                at = at + timedelta(days=1)
+            cancels = getattr(self, "_later", None)
+            if cancels is None:
+                cancels = self._later = []
+            cancels.append(async_track_point_in_time(self.hass, send, at))  # (cancelled when the integration stops)
+        else:
+            self.hass.async_create_task(send())
+
+    @callback
+    def package_gone(self, sn: str) -> None:
+        """Taken: the next delivery may be reminded about again."""
+        if getattr(self, "_reminded", None):
+            self._reminded.discard(sn)
 
     @callback
     def _due(self, client, vid: str, deadline: bool, _now) -> None:
@@ -276,4 +340,7 @@ class Notifier:
             for cancel in pend["cancels"]:
                 cancel()
         self._pending.clear()
+        for cancel in getattr(self, "_later", None) or []:
+            cancel()  # (a package reminder planned for 07:00)
+        self._later = []
 

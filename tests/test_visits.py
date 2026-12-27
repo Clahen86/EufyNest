@@ -124,3 +124,52 @@ def test_0160_several_names_are_joined():
     assert text("da", v).startswith("Anna, Bo og Cy ved")
     v["people"] = [{"name": "Anna"}, {"name": "Bo"}]
     assert text("en", v).startswith("Anna and Bo at")
+
+
+def test_0170_package_rules():
+    """Delivered: always a notification; taken by someone known: quiet ("Anna tog pakken"); unknown: a clear one."""
+    from custom_components.eufy_nest.visits import text, worth
+
+    v = visit(kinds=("package_delivered",))
+    on = ["person", "ring", "package"]
+    assert worth(v, on) and text("da", v) == "Pakke leveret ved Garden"
+    taken = visit(kinds=("package_taken", "person"))
+    taken["people"] = [{"name": None}]
+    assert worth(taken, on) and text("da", taken) == "Pakken ved Garden blev taget – ukendt person"
+    taken["people"] = [{"name": "Anna", "maybe": False}]
+    assert not worth(taken, on), "someone known took it: quiet"
+    assert text("da", taken) == "Anna tog pakken"
+    taken["people"] = [{"name": "Bo", "maybe": True, "source": "hints"}]
+    assert not worth(taken, on), "probably Bo: quiet too"
+    assert not worth(visit(kinds=("package_delivered",)), ["person"]), "packages off: no notification for it"
+
+
+async def test_0170_stranded_reminder_once_and_not_at_night(hass):
+    from datetime import datetime
+    from unittest.mock import patch
+
+    from custom_components.eufy_nest.visits import Notifier
+    from homeassistant.util import dt as dt_util
+
+    n = Notifier(hass, ["mobile_app_phone"], ["package"])
+    sent = []
+
+    async def fake_notify(payload):
+        sent.append(payload["message"])
+
+    n._notify = fake_notify
+    day = dt_util.as_local(datetime(2026, 12, 27, 14, 0, tzinfo=dt_util.get_default_time_zone()))
+    with patch("homeassistant.util.dt.now", return_value=day):
+        n.stranded("Fordør", "CAM1")
+        n.stranded("Fordør", "CAM1")
+        await hass.async_block_till_done()
+    assert sent == ["The package is still at Fordør"] or sent == ["Pakken ligger stadig ved Fordør"], "once"
+    sent.clear()
+    n.package_gone("CAM1")
+    night = dt_util.as_local(datetime(2026, 12, 27, 23, 30, tzinfo=dt_util.get_default_time_zone()))
+    with patch("homeassistant.util.dt.now", return_value=night):
+        n.stranded("Fordør", "CAM1")
+        await hass.async_block_till_done()
+    assert sent == [], "not at night - it waits until 7"
+    assert len(n._later) == 1, "the 07:00 reminder is planned"
+    n.stop()

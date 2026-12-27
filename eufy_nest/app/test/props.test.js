@@ -76,3 +76,16 @@ test("Eufy's name arriving after the person event reaches the open visit (HomeBa
   assert.equal(changed.at(-1), "Anna", "and the Person sensor gets it");
   visits.stop();
 });
+
+test("Eufy's package events reach the visits as their own kinds; a camera says whether it sees packages", async () => {
+  const { fake, bridge } = await setup();
+  const seen = [];
+  bridge.on("event", (e) => seen.push(e.kind));
+  fake.emit("device package delivered", fake.bell, true);
+  fake.emit("device package taken", fake.bell, true);
+  fake.emit("device package stranded", fake.bell, true);
+  assert.deepEqual(seen, ["package_delivered", "package_taken", "package_stranded"]);
+  assert.equal(bridge.device(fake.cam.getSerial()).packages, false, "(this fake model has no package detection)");
+  fake.cam.hasProperty = (n) => n === "packageDelivered";
+  assert.equal(bridge.device(fake.cam.getSerial()).packages, true);
+});

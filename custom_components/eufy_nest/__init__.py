@@ -178,6 +178,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
             _health_issue(hass, entry, client)
         if kind == "auth" and client.auth:
             entry.async_start_reauth(hass)  # Eufy asks for a code again (2FA or captcha): one form, not YAML
+        if kind == "event" and data.get("state") and data.get("kind") == "package_stranded":
+            name = (client.devices.get(data.get("sn")) or {}).get("name") or ""
+            notifier.stranded(name, data.get("sn"))  # (one reminder, never at night)
+        if kind == "event" and data.get("state") and data.get("kind") == "package_taken":
+            notifier.package_gone(data.get("sn"))
         if kind == "visit" and data.get("visit"):
             visit_seen(frigate.apply(data["visit"]))  # (with what Frigate already said about it, when that's on)
             return

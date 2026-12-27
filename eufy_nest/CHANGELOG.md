@@ -10,6 +10,7 @@ Newest first. Each version lists what changed since the one before.
 - More about each saved car after a lookup: variant, fuel, engine power (kW and hp), engine size, first registration, body, doors and seats, weights, towbar and the last inspection with its mileage. Never the VIN
 - Cars are compact rows ("white Tesla Model 3 Long Range (2021) · Electric"); tapping one shows everything, the next inspection (Denmark: 4 years after first registration, then every 2 – a warning within 60 days), its buttons and last visits
 - Cars looked up before this version are looked up once more for the new details (when there's a key)
+- Package alarm, with Eufy's own package detection (doorbells with delivery guard): "Package delivered at Front door" with the picture; taken by someone the house knows is logged quietly ("Anna took the package"); taken by anyone else gives a clear notification; "still there" reminds once, never at night (it waits until 7). A "Package at <camera>" sensor, a 📦 chip and a "Packages" filter. Cameras without package detection don't get it – nothing is guessed
 
 ## 0.16.1 – 2026-12-27
 - Visits and People redesigned: visits are compact rows grouped by day (Today, Yesterday, …) with a picture, who and the cameras, and an "Unknown" filter; tapping one opens a sheet with one player and a button per camera's clip. People are cards with their face, whether they're home, and how well their face is known; tapping one shows their learnt faces, add picture and their last visits

@@ -58,6 +58,9 @@
       },
       "animal": {
         "name": "Animal"
+      },
+      "package": {
+        "name": "Package"
       }
     },
     "sensor": {
@@ -561,7 +564,8 @@
         "car": "Car",
         "animal": "Animal",
         "ring": "Ring",
-        "any": "Anything (not false alarms)"
+        "any": "Anything (not false alarms)",
+        "package": "Package"
       }
     },
     "camera_role": {

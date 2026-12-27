@@ -31,7 +31,8 @@ const SPEC = {
   check_minutes: [10, isInt(5, 60)],
   // notifications
   notify: [[], isList(isStr(80), 10)],
-  notify_on: [["person", "ring"], isList(isOneOf("person", "car", "animal", "ring", "any"), 5)],
+  // ("package": only cameras with Eufy's package detection have it - on by default, nothing happens without one)
+  notify_on: [["person", "ring", "package"], isList(isOneOf("person", "car", "animal", "ring", "package", "any"), 6)],
   notify_skip_known: [false, isBool],
   // faces
   faces: [false, isBool],

@@ -8,9 +8,9 @@ const T = {
     signal: ["Intet signal", "Svagt signal", "Godt signal", "Stærkt signal", "Fuldt signal"],
     live: "Live", close: "Luk", liveLeft: "Stopper om {s} sek. for at spare batteriet", liveMains: "Fast strøm – ingen tidsgrænse", liveStart: "Henter live …", liveFailed: "Kameraet svarede ikke. Prøv igen om lidt.", liveNoHa: "Live kan ikke åbnes her. Åbn live fra kortet på dit dashboard.", liveEnded: "Live er stoppet for at spare batteriet.",
     noCams: "Ingen kameraer endnu. Er appen logget ind hos Eufy?",
-    all: "Alle", fUnknown: "Ukendte", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
+    all: "Alle", fUnknown: "Ukendte", fPackages: "Pakker", pkgDelivered: "Pakke leveret", pkgTaken: "Pakke taget", pkgStranded: "Pakke ligger der stadig", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
     likely: "sandsynligvis", carUnknown: "Bil, ukendt plade", and: "og", clip: "Klip",
-    car: { soon: "Syn snart", nextInspection: "Næste syn", inDays: "om {n} dage", hp: "hk", firstReg: "Første registrering", fuel: "Drivmiddel",
+    cv: { soon: "Syn snart", nextInspection: "Næste syn", inDays: "om {n} dage", hp: "hk", firstReg: "Første registrering", fuel: "Drivmiddel",
            power: "Motor", engine: "Slagvolumen", body: "Karrosseri", doors: "Døre", seats: "Sæder", ownWeight: "Egenvægt", totalWeight: "Totalvægt",
            towbar: "Anhængertræk", yes: "Ja", no: "Nej", lastInspection: "Sidste syn", mileage: "Km ved syn", mot: "MOT", tax: "Afgift" },
     fixPlate: "Ret plade", fixPlateAsk: "Den rigtige plade:", fixPlateTxt: "Ret det, der blev læst – eller vælg en af de gemte biler.",
@@ -44,7 +44,8 @@ const T = {
     noCars: "Ingen gemte biler. Når en ny bil ses, spørger beskeden, om du vil gemme den.", lookup: "Slå op igen", carsOff: "Nummerplader er slået fra.",
     s: {
       notify: "Beskeder", phones: "Send til", noPhones: "Ingen telefoner med Home Assistant-appen fundet.",
-      kinds: "Giv besked ved", kind: { person: "En person", car: "En bil", animal: "Et dyr", ring: "Nogen ringer på" },
+      kinds: "Giv besked ved", kind: { person: "En person", car: "En bil", animal: "Et dyr", ring: "Nogen ringer på", package: "Pakker" },
+      noPackages: "Ingen af dine kameraer kan se pakker",
       skipKnown: "Ingen besked, når det kun er nogen, der bor her",
       recog: "Hvad skal appen gøre", clips: ["Hent klip efter bevægelse", "Optagelsen hentes fra HomeBase'en – kameraet vækkes ikke."],
       detect: ["Genkend personer, biler og dyr", "Færre falske beskeder: blade og skygger sorteres fra."],
@@ -111,9 +112,9 @@ const T = {
     signal: ["No signal", "Weak signal", "Good signal", "Strong signal", "Full signal"],
     live: "Live", close: "Close", liveLeft: "Stops in {s} s to save the battery", liveMains: "Mains – no time limit", liveStart: "Getting live …", liveFailed: "The camera didn't answer. Try again in a moment.", liveNoHa: "Live can't be opened here. Open live from the card on your dashboard.", liveEnded: "Live stopped to save the battery.",
     noCams: "No cameras yet. Is the app logged in to Eufy?",
-    all: "All", fUnknown: "Unknown", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
+    all: "All", fUnknown: "Unknown", fPackages: "Packages", pkgDelivered: "Package delivered", pkgTaken: "Package taken", pkgStranded: "Package still there", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
     likely: "probably", carUnknown: "Car, plate unknown", and: "and", clip: "Clip",
-    car: { soon: "Inspection soon", nextInspection: "Next inspection", inDays: "in {n} days", hp: "hp", firstReg: "First registered", fuel: "Fuel",
+    cv: { soon: "Inspection soon", nextInspection: "Next inspection", inDays: "in {n} days", hp: "hp", firstReg: "First registered", fuel: "Fuel",
            power: "Engine power", engine: "Engine size", body: "Body", doors: "Doors", seats: "Seats", ownWeight: "Kerb weight", totalWeight: "Gross weight",
            towbar: "Towbar", yes: "Yes", no: "No", lastInspection: "Last inspection", mileage: "Mileage at inspection", mot: "MOT", tax: "Tax" },
     fixPlate: "Correct plate", fixPlateAsk: "The right plate:", fixPlateTxt: "Correct what was read – or pick one of the saved cars.",
@@ -147,7 +148,8 @@ const T = {
     noCars: "No saved cars. When a new car is seen, the notification asks whether to save it.", lookup: "Look up again", carsOff: "Number plates are off.",
     s: {
       notify: "Notifications", phones: "Send to", noPhones: "No phones with the Home Assistant app found.",
-      kinds: "Notify me about", kind: { person: "A person", car: "A car", animal: "An animal", ring: "Someone rings" },
+      kinds: "Notify me about", kind: { person: "A person", car: "A car", animal: "An animal", ring: "Someone rings", package: "Packages" },
+      noPackages: "None of your cameras can see packages",
       skipKnown: "No notification when it's only someone who lives here",
       recog: "What the app does", clips: ["Fetch clips after motion", "The recording is fetched from the HomeBase – the camera isn't woken."],
       detect: ["Recognise people, cars and animals", "Fewer false notifications: leaves and shadows are left out."],
@@ -361,6 +363,9 @@ function visitWho(v) {
   if (labels.has("motorcycle")) tags.push(`<span class="tag">${t.motorcycle}</span>`);
   if (labels.has("animal")) tags.push(`<span class="tag">${t.animal}</span>`);
   if (v.rang) tags.push(`<span class="tag">🔔 ${t.rang}</span>`);
+  if ((v.kinds || []).includes("package_delivered")) tags.push(`<span class="tag">📦 ${t.pkgDelivered}</span>`);
+  if ((v.kinds || []).includes("package_taken")) tags.push(`<span class="tag warn">📦 ${t.pkgTaken}</span>`);
+  if ((v.kinds || []).includes("package_stranded")) tags.push(`<span class="tag">📦 ${t.pkgStranded}</span>`);
   if (!tags.length) tags.push(`<span class="tag">${t.motion}</span>`);
   return tags.join("");
 }
@@ -408,8 +413,10 @@ function joinNames(list) {
   return `${list.slice(0, -1).join(", ")} ${t.and} ${list[list.length - 1]}`;
 }
 
+const hasPackage = (v) => (v.kinds || []).some((k) => k.startsWith("package_"));
 function visitMatches(v) {
   if (filter === "unknown") return isUnknown(v);
+  if (filter === "packages") return hasPackage(v);
   const labels = new Set(v.labels || []);
   if ((v.kinds || []).includes("person")) labels.add("person");
   if (filter === "people") return labels.has("person");
@@ -447,7 +454,8 @@ function visitRow(v) {
 }
 
 function pageVisits() {
-  const f = [["all", t.all], ["unknown", t.fUnknown], ["people", t.fPeople], ["cars", t.fCars], ["animals", t.fAnimals], ["rang", t.fRang]];
+  const f = [["all", t.all], ["unknown", t.fUnknown], ["people", t.fPeople], ["cars", t.fCars], ["animals", t.fAnimals], ["rang", t.fRang],
+    ...(S.visits.some(hasPackage) ? [["packages", t.fPackages]] : [])];  // (packages: only once there is a package visit)
   const list = S.visits.filter(visitMatches);
   const days = [];
   for (const v of list) {
@@ -549,7 +557,7 @@ function pageCars() {
     const due = c.next_inspection ? daysTo(c.next_inspection) : null;
     return `<div class="crow" data-key="${esc(c.plate)}" data-car="${esc(c.plate)}" role="button" tabindex="0">
       <div class="grow"><b>${esc(c.name)}</b><div class="muted small">${esc(carLine(c)) || esc(prettyPlate(c.plate))}</div></div>
-      ${due !== null && due <= 60 ? `<span class="tag warn">${t.car.soon}</span>` : ""}<span class="plate">${esc(prettyPlate(c.plate))}</span></div>`;
+      ${due !== null && due <= 60 ? `<span class="tag warn">${t.cv.soon}</span>` : ""}<span class="plate">${esc(prettyPlate(c.plate))}</span></div>`;
   }).join("")}</div>`;
 }
 
@@ -557,7 +565,7 @@ function pageCars() {
 function openCar(plate) {
   const c = (S.cars || []).find((x) => x.plate === plate);
   if (!c) return;
-  const L = t.car, row = (label, v) => (v === null || v === undefined || v === "" ? "" : `<div class="kv"><span>${label}</span><span>${esc(v)}</span></div>`);
+  const L = t.cv, row = (label, v) => (v === null || v === undefined || v === "" ? "" : `<div class="kv"><span>${label}</span><span>${esc(v)}</span></div>`);
   const date = (iso) => { if (!iso) return null; const d = new Date(iso); return Number.isFinite(d.getTime()) ? d.toLocaleDateString(lang === "da" ? "da-DK" : "en-GB", { day: "numeric", month: "short", year: "numeric" }) : iso; };
   const due = c.next_inspection ? daysTo(c.next_inspection) : null;
   const power = c.power_kw ? `${c.power_kw} kW${c.hp ? ` (${c.hp} ${L.hp})` : ""}` : null;
@@ -595,7 +603,9 @@ function toggle(key, label, txt) {
 function pageSettings() {
   const s = S.settings;
   const phones = S.phones || [];
-  const kinds = ["person", "car", "animal", "ring"];
+  // packages: only cameras with Eufy's package detection see them
+  const canPackages = S.cameras.some((c) => c.packages);
+  const kinds = ["person", "car", "animal", "ring", ...(canPackages ? ["package"] : [])];
   const camRows = S.cameras.map((c) => `<div class="switch"><div class="txt"><b>${esc(c.name)}</b>
       <span class="muted small">${c.power === "mains" ? `${t.mains} · ${t.s.alwaysLive}` : c.solar ? t.solar : t.battery}</span>
       <div><button class="link" data-cam="${esc(c.sn)}">${t.cs.open}</button></div>
@@ -609,6 +619,7 @@ function pageSettings() {
       ${phones.length ? phones.map((p) => `<label class="switch"><div class="txt"><b>${esc(p.name)}</b></div><span class="tg"><input type="checkbox" data-phone="${esc(p.service)}" ${(s.notify || []).includes(p.service) ? "checked" : ""}><span></span></span></label>`).join("") : `<div class="muted">${t.s.noPhones}</div>`}
       <div class="muted small" style="margin:12px 0 6px">${t.s.kinds}</div>
       <div class="filters" style="flex-wrap:wrap">${kinds.map((k) => `<button class="${(s.notify_on || []).includes(k) ? "on" : ""}" data-kind="${k}">${t.s.kind[k]}</button>`).join("")}</div>
+      ${canPackages ? "" : `<div class="muted small">${t.s.noPackages}</div>`}
       <label class="switch"><div class="txt"><b>${t.s.skipKnown}</b></div><span class="tg"><input type="checkbox" data-set="notify_skip_known" ${s.notify_skip_known ? "checked" : ""}><span></span></span></label>
     </div>
     <h2>${t.s.recog}</h2><div class="card">

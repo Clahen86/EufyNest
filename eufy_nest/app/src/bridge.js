@@ -21,7 +21,9 @@ const DEVICE_PROPS = ["name", "model", "serialNumber", "stationSerialNumber", "s
 const STATION_PROPS = ["name", "model", "serialNumber", "softwareVersion", "guardMode", "currentMode", "storageInfoEmmc", "storageInfoHdd"];
 // Events passed on (state true when it starts, false when Eufy says it's over)
 const EVENTS = { "device motion detected": "motion", "device person detected": "person", "device rings": "ring",
-  "device pet detected": "pet", "device vehicle detected": "vehicle" };
+  "device pet detected": "pet", "device vehicle detected": "vehicle",
+  // Eufy's own package detection (doorbells with delivery guard, e.g. Dual / E340) - our detector has no package class
+  "device package delivered": "package_delivered", "device package taken": "package_taken", "device package stranded": "package_stranded" };
 const AGED = /Command aged out from send queue for station\s+([A-Z0-9]+)/i;
 
 function pick(obj, keys) {
@@ -176,7 +178,8 @@ class Bridge extends EventEmitter {
     const rtsp = all.rtspStream === true && typeof all.rtspStreamUrl === "string" && /^rtsps?:\/\//.test(all.rtspStreamUrl) ? all.rtspStreamUrl : null;
     const ex = PROPS.exposed(d, PROPS.DEVICE);
     return { sn, ...props, camera: is("isCamera"), doorbell: is("isDoorbell"), battery_powered: battery !== false || power !== "mains",
-             power, rtsp_url: rtsp, snapshot_at: this.snapAt.get(sn) || null, props: ex.values, props_meta: ex.meta };
+             power, rtsp_url: rtsp, snapshot_at: this.snapAt.get(sn) || null, props: ex.values, props_meta: ex.meta,
+             packages: (() => { try { return !!d.hasProperty("packageDelivered"); } catch (_e) { return false; } })() };
   }
 
   station(sn) {

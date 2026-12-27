@@ -58,6 +58,9 @@
       },
       "animal": {
         "name": "Dyr"
+      },
+      "package": {
+        "name": "Pakke"
       }
     },
     "sensor": {
@@ -561,7 +564,8 @@
         "car": "Bil",
         "animal": "Dyr",
         "ring": "Ringer",
-        "any": "Alt (ikke falske alarmer)"
+        "any": "Alt (ikke falske alarmer)",
+        "package": "Pakke"
       }
     },
     "camera_role": {

@@ -200,7 +200,7 @@ class EufyNestOptions(OptionsFlow):
             vol.Optional("notify", default=now): SelectSelector(SelectSelectorConfig(options=phones, multiple=True, mode=SelectSelectorMode.LIST)),
             # what is worth a notification (car and animal need the add-on's detection; "any" is all but a false alarm)
             vol.Optional("notify_on", default=self.config_entry.options.get("notify_on") or ["person", "ring"]): SelectSelector(
-                SelectSelectorConfig(options=["person", "car", "animal", "ring", "any"], multiple=True, mode=SelectSelectorMode.LIST,
+                SelectSelectorConfig(options=["person", "car", "animal", "ring", "package", "any"], multiple=True, mode=SelectSelectorMode.LIST,
                                      translation_key="notify_on")),
             vol.Optional("notify_skip_known", default=bool(o.get("notify_skip_known"))): bool,
             # faces: off by default; Eufy's own names, and CompreFace if its address and key are given (checked here)

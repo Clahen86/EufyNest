@@ -9,6 +9,7 @@ from homeassistant.components.binary_sensor import BinarySensorDeviceClass, Bina
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import EVENT_HOLD_S
 from .entity import EufyNestEntity
@@ -27,6 +28,8 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
                 EufyNestEvent(entry, sn, "car"), EufyNestEvent(entry, sn, "animal")]
         if d.get("doorbell"):
             out.append(EufyNestEvent(entry, sn, "ring"))
+        if d.get("packages"):
+            out.append(EufyNestPackage(entry, sn))
         if d.get("battery_powered") and "chargingStatus" in d:
             out.append(EufyNestCharging(entry, sn))
     add(out)
@@ -85,3 +88,34 @@ class EufyNestCharging(EufyNestEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {"solar_panel": self.data.get("powerSource") == 1}
+
+
+class EufyNestPackage(EufyNestEntity, BinarySensorEntity, RestoreEntity):
+    """"Pakke ved Fordør": on from Eufy's "package delivered" (or "still there") until "package taken"."""
+
+    _attr_translation_key = "package"
+    _attr_icon = "mdi:package-variant-closed"
+
+    def __init__(self, entry, sn: str) -> None:
+        super().__init__(entry, sn, "package")
+        self._attr_is_on = False
+        self._last: str | None = None
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if (last := await self.async_get_last_state()) is not None and last.state in ("on", "off"):
+            self._attr_is_on = last.state == "on"
+
+    @property
+    def available(self) -> bool:
+        return self.client.online and bool(self.data)
+
+    def on_change(self, kind: str, data: dict[str, Any]) -> None:
+        if kind != "event" or not data.get("state") or data.get("kind") not in ("package_delivered", "package_stranded", "package_taken"):
+            return
+        self._attr_is_on = data["kind"] != "package_taken"
+        self._last = data["kind"].removeprefix("package_")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"last": self._last}  # delivered / stranded / taken

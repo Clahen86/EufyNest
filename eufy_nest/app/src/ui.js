@@ -61,6 +61,7 @@ class Ui {
       // Eufy's own settings and details this model has (props.js) - the same ones the integration shows
       props: d.props || {}, props_meta: d.props_meta || {}, last_event: this.lastEvent.get(d.sn) || null,
       temperature: d.batteryTemperature ?? null, rssi: d.wifiRssi ?? null,
+      packages: !!d.packages,  // (Eufy's own package detection: delivered / taken / still there)
     }));
   }
 

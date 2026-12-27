@@ -24,7 +24,7 @@ ADDON_SETTINGS = {
 # integration's advanced form change the same values - never two places with two answers
 SYNCED = {
     **ADDON_SETTINGS,
-    "notify": [], "notify_on": ["person", "ring"], "notify_skip_known": False,
+    "notify": [], "notify_on": ["person", "ring", "package"], "notify_skip_known": False,
     "faces": False, "face_engines": "builtin", "builtin_threshold": 0.363, "compreface_url": "", "compreface_key": "", "face_threshold": 0.85,
     "household": [], "household_persons": [], "presence": False, "camera_roles": {},
     "plates": False, "motorapi_key": "", "vegvesen_key": "", "dvla_key": "", "frigate_findings": False,
