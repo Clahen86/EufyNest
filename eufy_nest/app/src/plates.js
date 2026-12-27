@@ -74,9 +74,13 @@ function distance(a, b) {
   return d[m][n];
 }
 
-/** A read within one character of a saved plate is that plate. -> the saved plate, or the read itself. */
-function snapToSaved(plate, saved = []) {
+/**
+ * A read that is a saved car's remembered misread (an alias: "AB12G45" for "AB12C45") is that car; a read within one
+ * character of a saved plate is that plate. -> the saved plate, or the read itself.
+ */
+function snapToSaved(plate, saved = [], aliases = {}) {
   if (!plate) return plate;
+  if (aliases && aliases[normalise(plate)]) return aliases[normalise(plate)];
   const near = saved.map(normalise).filter((s) => s && distance(s, plate) <= 1);
   return near.length === 1 ? near[0] : plate;
 }

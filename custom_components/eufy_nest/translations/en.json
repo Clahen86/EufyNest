@@ -471,6 +471,20 @@
     "frigate_config": {
       "name": "Frigate config",
       "description": "Ready Frigate YAML for EufyNest's cameras - copy it into Frigate's config.yml."
+    },
+    "correct_plate": {
+      "name": "Correct plate",
+      "description": "A saved car's plate was read wrong: keep it under the right plate (the wrong one is remembered, so the same misread counts as this car).",
+      "fields": {
+        "plate": {
+          "name": "Plate",
+          "description": "Plate"
+        },
+        "to": {
+          "name": "Right plate",
+          "description": "Right plate"
+        }
+      }
     }
   },
   "options": {

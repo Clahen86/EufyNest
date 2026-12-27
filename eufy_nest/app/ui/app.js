@@ -10,6 +10,9 @@ const T = {
     noCams: "Ingen kameraer endnu. Er appen logget ind hos Eufy?",
     all: "Alle", fUnknown: "Ukendte", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
     likely: "sandsynligvis", carUnknown: "Bil, ukendt plade", and: "og", clip: "Klip",
+    fixPlate: "Ret plade", fixPlateAsk: "Den rigtige plade:", fixPlateTxt: "Ret det, der blev læst – eller vælg en af de gemte biler.",
+    savedCars: "Gemte biler", mergeAsk: "Der er allerede en bil med den plade – slå dem sammen?", merged: "Slået sammen",
+    plateIsCar: "Det var {n}", plateFixed: "Pladen er rettet", fixPlateBad: "Pladen kunne ikke rettes",
     home: "Hjemme", away: "Ude", homeSeen: "Hjemme · sidst set {t} ved {c}", learntShort: "{n} billeder · {nt} om natten",
     learntFaces: "Lærte ansigter", noFacesYet: "Ingen endnu – tilføj et billede eller navngiv et besøg.", lastVisits: "Seneste besøg",
     addPerson: "Tilføj person", removePerson: "Fjern", delVisitSheet: "Slet besøg",
@@ -107,6 +110,9 @@ const T = {
     noCams: "No cameras yet. Is the app logged in to Eufy?",
     all: "All", fUnknown: "Unknown", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
     likely: "probably", carUnknown: "Car, plate unknown", and: "and", clip: "Clip",
+    fixPlate: "Correct plate", fixPlateAsk: "The right plate:", fixPlateTxt: "Correct what was read – or pick one of the saved cars.",
+    savedCars: "Saved cars", mergeAsk: "There's already a car with that plate – merge them?", merged: "Merged",
+    plateIsCar: "It was {n}", plateFixed: "The plate is corrected", fixPlateBad: "The plate couldn't be corrected",
     home: "Home", away: "Away", homeSeen: "Home · last seen {t} at {c}", learntShort: "{n} pictures · {nt} at night",
     learntFaces: "Learnt faces", noFacesYet: "None yet – add a picture or name a visit.", lastVisits: "Last visits",
     addPerson: "Add person", removePerson: "Remove", delVisitSheet: "Delete visit",
@@ -353,6 +359,27 @@ function visitWho(v) {
   return tags.join("");
 }
 
+const prettyPlate = (p) => { const m = /^([A-Z]{2})(\d{2})(\d{3})$/.exec(String(p || "")); return m ? `${m[1]} ${m[2]} ${m[3]}` : (p || ""); };
+function carLabel(c) { return c.name || (c.plate ? prettyPlate(c.plate) : t.carUnknown); }
+
+/** A visit's car read wrong: what was read (to fix by hand), or one of the saved cars. */
+function openPlateFix(vid, i) {
+  const v = S.visits.find((x) => x.id === vid);
+  const c = v && (v.cars || [])[i];
+  if (!c) return;
+  $("#sheet").innerHTML = `<div class="panel"><h3>${t.fixPlate}</h3><p class="muted small">${t.fixPlateTxt}</p>
+    <div class="row"><input id="platefix" type="text" autocapitalize="characters" autocomplete="off" maxlength="12" value="${esc(prettyPlate(c.plate || ""))}">
+      <button class="primary" id="saveplatefix" data-vid="${esc(vid)}" data-i="${i}">${t.save}</button></div>
+    ${(S.cars || []).length ? `<h2>${t.savedCars}</h2><div class="names">${S.cars.map((sc) => `<button class="big" data-pickcar="${esc(sc.plate)}" data-vid="${esc(vid)}" data-i="${i}">${esc(sc.name)}<span class="muted small" style="display:block">${esc(prettyPlate(sc.plate))}</span></button>`).join("")}</div>` : ""}
+    <div class="actions"><button data-close>${t.close}</button></div></div>`;
+  $("#sheet").hidden = false;
+}
+
+async function fixVisitPlate(vid, i, to) {
+  const r = await act("visit_plate", { visit: vid, index: i, to });
+  if (r) { toast(r.result && r.result.saved ? fmt(t.plateIsCar, { n: r.result.name }).replace(/&amp;/g, "&") : t.plateFixed); openVisit(vid); }
+}
+
 /** "Slå op igen": what the car lookup said, in words. */
 function lookupText(r, plate) {
   const pretty = (p) => { const m = /^([A-Z]{2})(\d{2})(\d{3})$/.exec(String(p || "")); return m ? `${m[1]} ${m[2]} ${m[3]}` : p; };
@@ -444,7 +471,8 @@ function openVisit(vid, clipIndex = 0) {
     clips.length || v.picture_ready ? `<button class="danger" data-delvisit="${esc(v.id)}">${t.delVisitSheet}</button>` : ""].join("");
   $("#sheet").innerHTML = `<div class="panel vsheet">${media}${seg}
     <div class="vmeta"><b>${dayLabel(v.start)} ${hhmm(v.start)}</b><div class="muted vpath">${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div>
-      <div class="chips" style="margin-top:6px">${visitWho(v)}</div>${v.deleted ? `<div class="muted small">${t.clipDeleted}</div>` : ""}</div>
+      <div class="chips" style="margin-top:6px">${visitWho(v)}</div>${v.deleted ? `<div class="muted small">${t.clipDeleted}</div>` : ""}
+      ${(v.cars || []).length ? `<div class="carbtns">${v.cars.map((c, k) => `<button data-vcar="${k}" data-vid="${esc(v.id)}">${esc(carLabel(c))} · ${t.fixPlate}</button>`).join("")}</div>` : ""}</div>
     ${acts ? `<div class="actions">${acts}</div>` : ""}<div class="actions"><button data-close>${t.close}</button></div></div>`;
   $("#sheet").hidden = false;
 }
@@ -506,7 +534,7 @@ function pageCars() {
   return S.cars.map((c) => `<div class="card"><b>${esc(c.name)}</b>
     <div class="muted small">${esc([c.colour, c.make, c.model].filter(Boolean).join(" "))}${c.year ? ` · ${esc(c.year)}` : ""} · ${esc(c.plate)}</div>
     <div class="actions"><button data-carrename="${esc(c.plate)}" data-name="${esc(c.name)}">${t.rename}</button>
-    <button data-carlookup="${esc(c.plate)}">${t.lookup}</button><button class="danger" data-carforget="${esc(c.plate)}">${t.remove}</button></div></div>`).join("");
+    <button data-carfix="${esc(c.plate)}">${t.fixPlate}</button><button data-carlookup="${esc(c.plate)}">${t.lookup}</button><button class="danger" data-carforget="${esc(c.plate)}">${t.remove}</button></div></div>`).join("");
 }
 
 function toggle(key, label, txt) {
@@ -1067,6 +1095,21 @@ document.addEventListener("click", async (ev) => {
   if (d.rename) { const to = prompt(t.rename, d.rename); if (to && to.trim() && to.trim() !== d.rename) await act("rename_person", { from: d.rename, to: to.trim() }); return; }
   if (d.forget) { if (confirm(fmt(t.confirmRemove, { n: d.forget }).replace(/&[a-z#0-9]+;/g, ""))) await act("forget_person", { name: d.forget }); return; }
   if (d.carrename) { const to = prompt(t.rename, d.name); if (to && to.trim()) await act("rename_plate", { plate: d.carrename, name: to.trim() }); return; }
+  if (d.carfix) {
+    const to = prompt(t.fixPlateAsk, prettyPlate(d.carfix));
+    if (!to || !to.trim()) return;
+    let r = await act("correct_plate", { plate: d.carfix, to });
+    if (r && r.result && r.result.conflict) {
+      if (!confirm(t.mergeAsk)) return;
+      r = await act("correct_plate", { plate: d.carfix, to, merge: true });
+    }
+    if (r && r.result && r.result.ok) toast(r.result.merged ? t.merged : lookupText(r.result, r.result.plate));
+    else if (r && r.result && r.result.error) toast(t.fixPlateBad);
+    return;
+  }
+  if (d.vcar !== undefined && d.vid) { openPlateFix(d.vid, Number(d.vcar)); return; }
+  if (d.pickcar) { await fixVisitPlate(d.vid, Number(d.i), d.pickcar); return; }
+  if (el.id === "saveplatefix") { const to = $("#platefix").value.trim(); if (to) await fixVisitPlate(d.vid, Number(d.i), to); return; }
   if (d.carlookup) {
     const r = await act("lookup_plate", { plate: d.carlookup });
     if (r) toast(lookupText((r.result || {}), d.carlookup));

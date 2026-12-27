@@ -265,3 +265,46 @@ async def test_0161_lookup_says_why(hass, addon, aioclient_mock):
     assert res["result"]["reason"] == "ok" and res["result"]["make"] == "Tesla"
     hass.config.country = "FR"
     assert await reason() == "no_lookup_country"
+
+
+async def test_0161_correct_a_misread_plate(hass, addon, aioclient_mock):
+    """The reader took a C for a G: the saved car is kept under the right plate, the misread remembered, looked up again;
+    another saved car with that plate is only merged when asked; a read equal to the alias counts as the car."""
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.eufy_nest.const import DOMAIN
+
+    hass.config.country = "DK"
+    entry = MockConfigEntry(domain=DOMAIN, data={"host": "127.0.0.1", "port": 8765, "token": "k" * 48}, unique_id=DOMAIN,
+                            options={"addon_settings_adopted": True, "plates": True, "motorapi_key": "k"})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    p = entry.runtime_data.plates
+    p.saved = {"AB12G45": {"name": "Familiebilen", "first_seen": "2026-12-01T10:00:00", "last_seen": "2026-12-27T10:00:00", "make": "Wrong", "looked_up": True},
+               "CD11111": {"name": "Mors bil", "first_seen": "2026-11-01T10:00:00"}}
+    aioclient_mock.get("https://v1.motorapi.dk/vehicles/AB12C45", json={"make": "Tesla", "model": "Model 3", "color": "Hvid"})
+    r = await p.correct("AB12G45", "ab 12 c45")
+    assert r["ok"] and r["plate"] == "AB12C45" and r["reason"] == "ok" and r["make"] == "Tesla"
+    car = p.saved["AB12C45"]
+    assert "AB12G45" not in p.saved
+    assert car["name"] == "Familiebilen" and car["first_seen"] == "2026-12-01T10:00:00" and car["last_seen"] == "2026-12-27T10:00:00"
+    assert car["aliases"] == ["AB12G45"]
+    assert p.resolve("AB12G45") == "AB12C45", "the same misread counts as this car"
+    assert p.cars_of({"cars": [{"plate": "AB12G45", "conf": 0.9}]})[0]["name"] == "Familiebilen"
+    r = await p.correct("AB12C45", "CD11111")
+    assert r == {"ok": False, "conflict": True, "name": "Mors bil", "plate": "CD11111"}, "asked first"
+    assert "AB12C45" in p.saved
+    r = await p.correct("AB12C45", "CD11111", merge=True)
+    assert r["merged"] and "AB12C45" not in p.saved
+    assert set(p.saved["CD11111"]["aliases"]) == {"AB12G45", "AB12C45"}
+    assert p.saved["CD11111"]["first_seen"] == "2026-11-01T10:00:00" and p.saved["CD11111"]["last_seen"] == "2026-12-27T10:00:00"
+    # the service
+    p.saved["EF22222"] = {"name": "Testbil"}
+    aioclient_mock.get("https://v1.motorapi.dk/vehicles/EF22223", status=404)
+    await hass.services.async_call(DOMAIN, "correct_plate", {"plate": "EF22222", "to": "EF22223"}, blocking=True)
+    assert "EF22223" in p.saved and p.saved["EF22223"]["aliases"] == ["EF22222"]
+    # aliases: at most 5
+    for i in range(7):
+        p.add_alias("CD11111", f"XX{i}0000")
+    assert len(p.saved["CD11111"]["aliases"]) == 5

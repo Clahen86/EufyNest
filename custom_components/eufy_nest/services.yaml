@@ -56,3 +56,13 @@ lookup_plate:
         text:
 frigate_config:
   fields: {}
+correct_plate:
+  fields:
+    plate:
+      required: true
+      selector:
+        text:
+    to:
+      required: true
+      selector:
+        text:

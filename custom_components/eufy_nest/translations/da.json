@@ -471,6 +471,20 @@
     "frigate_config": {
       "name": "Frigate-konfiguration",
       "description": "Færdig Frigate-YAML til EufyNests kameraer - kopiér den ind i Frigates config.yml."
+    },
+    "correct_plate": {
+      "name": "Ret plade",
+      "description": "En gemt bils plade blev læst forkert: gem den under den rigtige plade (den forkerte huskes, så samme fejllæsning tæller som denne bil).",
+      "fields": {
+        "plate": {
+          "name": "Plade",
+          "description": "Plade"
+        },
+        "to": {
+          "name": "Rigtig plade",
+          "description": "Rigtig plade"
+        }
+      }
     }
   },
   "options": {

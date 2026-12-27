@@ -131,7 +131,10 @@ async function main() {
   api.slug = self.slug || null;
   // the plate reader's context: Home Assistant's country (its plate format) and the saved plates (a read one letter off snaps)
   rt.pipeline.context = () => ({ country: (api.mirror || {}).country || null, saved: ((api.mirror || {}).cars || []).map((c) => c.plate).filter(Boolean),
-                                 household: settings.get().household || [] });
+                                 household: settings.get().household || [],
+                                 aliases: Object.fromEntries(((api.mirror || {}).cars || []).flatMap((c) => (c.aliases || []).map((a) => [a, c.plate]))) });
+  // a plate's text is kept in visits.json only for saved cars (an unknown plate stays in memory, as always)
+  rt.visits.keepPlate = (p) => ((api.mirror || {}).cars || []).some((c) => c.plate === p);
   await api.listen(PORT);
   console.log(`EufyNest ${VERSION} on port ${PORT}`);
   // the add-on's own page (Home Assistant's sidebar): status, problems in plain words

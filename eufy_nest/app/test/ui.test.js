@@ -452,3 +452,17 @@ test("the People cards get presence from the integration (home, last seen, where
   assert.equal(body.presence.Bo.home, false);
   await s.ui.close();
 });
+
+test("a visit's car corrected: a saved car gets its name and the misread is remembered; a saved car's plate corrected via the integration", async () => {
+  const s = await serve();
+  s.visits.find((v) => v.id === "v-0003").cars = [{ plate: "AB12G45", conf: 0.6 }];
+  s.api.mirror.cars = [{ plate: "AB12C45", name: "Familiebilen" }];
+  let r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "visit_plate", args: { visit: "v-0003", index: 0, to: "ab 12 c45" } }) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.result, { saved: true, name: "Familiebilen" });
+  assert.ok(s.api.actions.some((a) => a[0] === "plate_alias" && a[1].plate === "AB12C45" && a[1].alias === "AB12G45"));
+  s.api.answers.correct_plate = { ok: false, conflict: true, name: "Mors bil", plate: "CD11111" };
+  r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "correct_plate", args: { plate: "AB12C45", to: "CD11111" } }) });
+  assert.equal(r.body.result.conflict, true, "asked first before a merge");
+  await s.ui.close();
+});

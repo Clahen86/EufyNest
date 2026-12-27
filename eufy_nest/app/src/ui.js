@@ -259,6 +259,25 @@ class Ui {
       } else if (action === "delete_all_clips") {
         result = { freed: rt.store.removeAll() };
         rt.visits.clipsDeleted();
+      } else if (action === "correct_plate") {
+        // a saved car's plate read wrong (the integration keeps the saved cars): asked first before a merge
+        result = await api.uiAction("correct_plate", { plate: String(args.plate || ""), to: String(args.to || ""), merge: !!args.merge });
+        if (api.mirror && Array.isArray(api.mirror.cars) && result && result.ok) {
+          const c = api.mirror.cars.find((x) => x.plate === String(args.plate || "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
+          if (c && !result.merged) c.plate = result.plate;  // (the page shows it at once; the mirror follows)
+        }
+      } else if (action === "visit_plate") {
+        // a visit's car read wrong: the right plate - and when it is a saved car, its name, and the misread remembered
+        const raw = rt.visits.raw ? rt.visits.raw(String(args.visit || "")) : null;
+        const i = Number(args.index) || 0;
+        if (!raw || !(raw.cars || [])[i]) throw Object.assign(new Error("no such car"), { code: "no_car" });
+        const to = String(args.to || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+        if (to.length < 2 || to.length > 10) throw Object.assign(new Error("bad plate"), { code: "bad_plate" });
+        const read = raw.cars[i].plate;
+        const saved = ((api.mirror || {}).cars || []).find((c) => c.plate === to);
+        rt.visits.setCarPlate(raw.id, i, to, saved ? saved.name : null);
+        if (saved && read && read !== to) api.uiAction("plate_alias", { plate: to, alias: read }).catch(() => {});
+        result = { saved: !!saved, name: saved ? saved.name : null };
       } else if (action === "plate_key") {
         // the car-lookup key for Home Assistant's country: tested by the integration first, kept only when it works
         const country = String((api.mirror || {}).country || "").toUpperCase();

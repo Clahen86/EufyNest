@@ -6,6 +6,12 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.16.1 – 2026-12-27
+- Correct a number plate the reader got wrong: "Correct plate" on a saved car (it's looked up again; merged with another saved car with that plate only after asking), and on a visit's car, where a saved car can be picked
+- The misread is remembered for that car, so the same wrong read counts as it from then on
+- New action eufy_nest.correct_plate (plate, to)
+- An unknown plate's text is no longer written into the app's kept visits – only saved cars' plates are
+
 ## 0.16.0 – 2026-12-27
 - Car lookup key on the page: Settings → Number plates has a field for your country's key (Denmark MotorAPI, Norway Statens vegvesen, UK DVLA; the Netherlands needs none), with a link to get one. It is tested before it's kept, and saved cars without a make or model are looked up at once
 - Every face in a visit can be named: "Who is it?" stays open after a name, ticks the named face and moves to the next – up to 5 faces. The visit shows "Anna and Bo", the notification, sensors and home/away get every name, and "Not X?" works per name

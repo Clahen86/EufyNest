@@ -86,3 +86,25 @@ test("the car's colour from its pixels", () => {
   assert.equal(colourName(px(200, 30, 30)), "red");
   assert.equal(colourName(px(30, 60, 190)), "blue");
 });
+
+test("a saved car's remembered misread (alias) counts as that car", () => {
+  assert.equal(P.snapToSaved("AB12G45", ["AB12C45"], { AB12G45: "AB12C45" }), "AB12C45");
+  assert.equal(P.snapToSaved("AB12G46", ["AB12C45"], { AB12G45: "AB12C45" }), "AB12G46", "two letters off and no alias: not that car");
+});
+
+test("an unknown plate's text never goes into visits.json; a saved car's does", async () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "en-vp-")), "visits.json");
+  const v = new Visits({ file });
+  v.keepPlate = (p) => p === "AB12C45";
+  const x = v.event({ sn: "A", kind: "motion", state: true, at: Date.now() });
+  v.plate(x.id, "A", { plate: "AB12C45", conf: 0.9 });
+  const y = v.event({ sn: "A", kind: "motion", state: true, at: Date.now() + 200e3 });
+  v.plate(y.id, "A", { plate: "ZZ99999", conf: 0.9 });
+  await new Promise((r) => setTimeout(r, 1200));
+  const saved = fs.readFileSync(file, "utf8");
+  assert.ok(saved.includes("AB12C45"));
+  assert.ok(!saved.includes("ZZ99999"), "the unknown one stays in memory only");
+  assert.equal(v.view(v.recent[0]).cars[0].plate, "ZZ99999", "(still shown while the app runs)");
+  v.stop();
+});

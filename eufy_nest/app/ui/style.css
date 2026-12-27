@@ -159,3 +159,5 @@ a{color:var(--accent)}
 .nudge{font-size:11px;color:var(--warn);line-height:1.3}
 .vpath .ic.arrow{width:13px;height:13px;margin:0 3px;vertical-align:-2px}
 #addname{white-space:nowrap}
+.carbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.carbtns button{min-height:32px;font-size:13px;padding:4px 12px}

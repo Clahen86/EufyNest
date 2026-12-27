@@ -42,7 +42,10 @@ class Visits extends EventEmitter {
     if (this._saveT) return;
     this._saveT = setTimeout(() => {
       this._saveT = null;
-      try { fs.writeFileSync(`${this.file}.tmp`, JSON.stringify(this.recent)); fs.renameSync(`${this.file}.tmp`, this.file); } catch (_e) { /* next time */ }
+      // (an unknown plate's text never goes to disk: only saved cars' plates are kept in the file)
+      const keep = this.keepPlate || (() => false);
+      const out = this.recent.map((v) => ({ ...v, cars: (v.cars || []).map((c) => (c.plate && !keep(c.plate) ? { ...c, plate: null, read: true } : c)) }));
+      try { fs.writeFileSync(`${this.file}.tmp`, JSON.stringify(out)); fs.renameSync(`${this.file}.tmp`, this.file); } catch (_e) { /* next time */ }
     }, 1000);
     if (this._saveT.unref) this._saveT.unref();
   }
@@ -124,6 +127,15 @@ class Visits extends EventEmitter {
       v.deleted = true;
       this.emit("visit", this.view(v));
     }
+  }
+
+  /** A visit's car corrected on the page (the plate read wrong): the right plate, and its saved name when it is one. */
+  setCarPlate(visitId, index, plate, name = null) {
+    const v = this.recent.find((x) => x.id === visitId);
+    if (!v || !v.cars || !v.cars[index]) return false;
+    v.cars[index] = { ...v.cars[index], plate, name: name || null, conf: 1, corrected: true };
+    this.emit("visit", this.view(v));
+    return true;
   }
 
   /** Whether the visit has a usable face (a crop with a print): only then are "It's …" buttons offered. */

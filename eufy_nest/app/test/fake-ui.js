@@ -109,6 +109,7 @@ function make(opts = {}) {
     live, store,
     visits: { list: () => visits, raw: (id) => visits.find((v) => v.id === id) || null,
               people: (id, people) => { const v = visits.find((x) => x.id === id); if (v) v.people = people; },
+              setCarPlate: (id, i, plate, name) => { const v = visits.find((x) => x.id === id); if (!v || !v.cars[i]) return false; v.cars[i] = { ...v.cars[i], plate, name }; return true; },
               clipsDeleted: (id) => { for (const v of visits) if (!id || v.id === id) { v.clips = []; v.picture_ready = false; v.teachable = false; v.deleted = true; } } },
     capabilities: () => ({ clips: true, detect: true, face_builtin: true, face_crops: true, plates: true, rtsp: settings.get().frigate }),
     watchdog: { all: () => ({ T8030AAAA0000: { state: "ok" } }) },

@@ -79,7 +79,7 @@ class Pipeline {
   async _plate(v, sn, file, car, still) {
     const ctx = this.context ? this.context() : {};
     let read = aggregate(await this.detector.readPlates(file, still ? 0 : car.frame, car.box), 4, 10, ctx.country);
-    if (read) read = { ...read, plate: snapToSaved(read.plate, ctx.saved || []) };
+    if (read) read = { ...read, plate: snapToSaved(read.plate, ctx.saved || [], ctx.aliases || {}) };
     const colour = this.detector.colourOf ? await this.detector.colourOf(file, still ? 0 : car.frame, car.box).catch(() => null) : null;
     debug(`${still ? "picture" : "clip"} of visit ${v.id}: plate ${read ? `read (${read.count}/${read.of} frames agree)` : "not readable"}${colour ? `, colour ${colour}` : ""}`);
     this.visits.plate(v.id, sn, read ? { ...read, colour } : { plate: null, conf: 0, colour });

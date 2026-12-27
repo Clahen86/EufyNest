@@ -120,6 +120,15 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                                  schema=vol.Schema({vol.Required("plate"): cv.string, vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=60))}))
     hass.services.async_register(DOMAIN, "forget_plate", plate_service, schema=vol.Schema({vol.Required("plate"): cv.string}))
     hass.services.async_register(DOMAIN, "lookup_plate", plate_service, schema=vol.Schema({vol.Required("plate"): cv.string}))
+
+    async def correct_plate(call: ServiceCall) -> None:
+        """A saved car's plate read wrong: kept under the right plate (merged into another saved car with that plate)."""
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            await entry.runtime_data.plates.correct(call.data["plate"], call.data["to"], merge=True)
+            await mirror(hass, entry)
+
+    hass.services.async_register(DOMAIN, "correct_plate", correct_plate,
+                                 schema=vol.Schema({vol.Required("plate"): cv.string, vol.Required("to"): cv.string}))
     hass.services.async_register(DOMAIN, "teach_face", teach_face,
                                  schema=vol.Schema({vol.Required("visit_id"): cv.string, vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=60))}))
 
@@ -382,7 +391,7 @@ async def mirror(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
             if d.name and svc == f"mobile_app_{_slug(d.name_by_user or d.name)}":
                 name = d.name_by_user or d.name
         phones.append({"service": svc, "name": name})
-    cars = [{"plate": p, **{k: c.get(k) for k in ("name", "make", "model", "colour", "year")}} for p, c in (rt.plates.saved if rt.plates else {}).items()]
+    cars = [{"plate": p, **{k: c.get(k) for k in ("name", "make", "model", "colour", "year", "aliases")}} for p, c in (rt.plates.saved if rt.plates else {}).items()]
     # who is home, from the cameras (the presence trackers): for the People cards on the app's page
     presence = {}
     for st in hass.states.async_all("device_tracker"):
@@ -415,6 +424,11 @@ async def ui_action(hass: HomeAssistant, entry: EufyNestConfigEntry, d: dict) ->
             ok = await rt.teacher.teach(str(args.get("visit")), str(args.get("name")), new=bool(args.get("new")), face=args.get("face"))
             err = None if ok else (rt.teacher.last_error or "failed")
             result = {"named": rt.teacher.last_error == "named_only"} if ok else {}
+        elif act == "correct_plate":
+            # a saved car's plate read wrong: kept under the right one (a merge only when the page asked for it)
+            result = await rt.plates.correct(str(args.get("plate")), str(args.get("to")), merge=bool(args.get("merge")))
+        elif act == "plate_alias":
+            ok = rt.plates.add_alias(str(args.get("plate")), str(args.get("alias")))
         elif act == "rename_plate":
             ok = rt.plates.rename(str(args.get("plate")), str(args.get("name"))[:60])
         elif act == "forget_plate":

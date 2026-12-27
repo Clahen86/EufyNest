@@ -192,7 +192,7 @@ class Plates:
         """The visit's cars as shown anywhere: a saved one with its name and lookup; an unknown one without its plate."""
         out = []
         for c in visit.get("cars") or []:
-            p = normalise(c.get("plate"))
+            p = self.resolve(c.get("plate"))
             car = self.saved.get(p)
             if car:
                 out.append({"plate": p, "name": car.get("name"), "display": display(car),
@@ -219,7 +219,7 @@ class Plates:
             return
         now = dt_util.utcnow().isoformat(timespec="seconds")
         for c in visit.get("cars") or []:
-            p = normalise(c.get("plate"))
+            p = self.resolve(c.get("plate"))
             if not p:
                 continue
             if p in self.saved:
@@ -353,6 +353,59 @@ class Plates:
         _LOGGER.debug("EufyNest: car lookup: %s%s", reason, f" (HTTP {status})" if status else "")
         self._save()
         return car
+
+    def resolve(self, plate: str | None) -> str:
+        """A read that is a saved car's remembered misread (an alias) counts as that car. -> the saved plate, or the read."""
+        p = normalise(plate)
+        if not p or p in self.saved:
+            return p
+        for saved, car in self.saved.items():
+            if p in (car.get("aliases") or []):
+                return saved
+        return p
+
+    async def correct(self, plate: str, to: str, merge: bool = False) -> dict[str, Any]:
+        """A saved car's plate was read wrong (a C taken for a G): kept under the right plate, the wrong one remembered as an
+        alias (at most 5) so the same misread counts as this car, and looked up again. Already another saved car: merged,
+        only when asked (merge). -> {ok, plate, conflict?, name?, reason?}"""
+        p, n = normalise(plate), normalise(to)
+        if p not in self.saved:
+            return {"ok": False, "error": "no_car"}
+        if not n or len(n) < 2 or len(n) > 10:
+            return {"ok": False, "error": "bad_plate"}
+        if n == p:
+            return {"ok": True, "plate": n}
+        car = self.saved.pop(p)
+        aliases = [a for a in (car.get("aliases") or []) if a != n] + [p]
+        if n in self.saved:
+            if not merge:
+                self.saved[p] = car  # (put back: asked first)
+                return {"ok": False, "conflict": True, "name": self.saved[n].get("name"), "plate": n}
+            other = self.saved[n]
+            other["aliases"] = [a for a in (other.get("aliases") or []) + aliases if a != n][-5:]
+            for k, pick in (("first_seen", min), ("last_seen", max)):
+                vals = [v for v in (other.get(k), car.get(k)) if v]
+                if vals:
+                    other[k] = pick(vals)
+            self._save()
+            return {"ok": True, "plate": n, "merged": True, "name": other.get("name")}
+        for k in ("make", "model", "colour", "year", "looked_up"):
+            car.pop(k, None)
+        car["aliases"] = aliases[-5:]
+        self.saved[n] = car
+        self._save()
+        await self.lookup(n)
+        return {"ok": True, "plate": n, "reason": self.last_reason, **{k: car.get(k) for k in ("colour", "make", "model", "year")}}
+
+    def add_alias(self, plate: str, alias: str) -> bool:
+        """A visit's car corrected to a saved one: what was read is remembered as its misread (at most 5)."""
+        p, a = normalise(plate), normalise(alias)
+        car = self.saved.get(p)
+        if not car or not a or a == p:
+            return False
+        car["aliases"] = [x for x in (car.get("aliases") or []) if x != a][-4:] + [a]
+        self._save()
+        return True
 
     def rename(self, plate: str, name: str) -> bool:
         p = normalise(plate)
