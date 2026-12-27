@@ -35,17 +35,11 @@
 - **EufyNest's own page** in Home Assistant's sidebar, in Danish and English, with a first-run guide.
 - **Dashboard cards**: one camera with live, or a grid of all cameras.
 
-![The visits](docs/page-visits.png)
-
-![The notification](docs/notification.png)
-
-![Who is it? Every name, one tap](docs/page-who.png)
-
 ![People](docs/page-people.png)
 
 ![Settings](docs/page-settings.png)
 
-![The dashboard card](docs/card-grid.png)
+![Status: the connection and what the app uses](docs/page-status.png)
 
 ## Install
 
@@ -58,8 +52,6 @@
 4. *Devices & services* shows **EufyNest found**. If Eufy asks for a code (sent by e-mail), the form asks for it.
 5. Open **EufyNest** in the sidebar. A short guide asks four things, with suggestions from your cameras: the Eufy connection,
    which phones get notifications, the household's names, and what to turn on.
-
-![The first-run guide](docs/page-guide.png)
 
 Add a card: *Edit dashboard → Add card* → *EufyNest – one camera* or *EufyNest – all cameras*.
 
