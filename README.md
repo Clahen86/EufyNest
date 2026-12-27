@@ -24,43 +24,136 @@
 - **Cameras, doorbells and HomeBase**: pictures, live video, motion, person, ring, battery, charging, signal, and guard mode
   as an alarm panel.
 - **Clips after events**: fetched from the HomeBase (HomeBase 3 tested), kept for the hours you choose, with a size cap.
-- **Every Eufy setting** for your model as entities and on the page: Eufy's recognised person, battery details, motion /
-  person / pet / vehicle detection, status LED, night vision, power mode, video quality, volumes, HomeBase reboot.
+- **Every Eufy setting** for your model as entities and on the page.
 - **Detection**: person, car and animal on each clip – fewer false alarms from leaves and shadows.
-- **Faces**: Eufy's own names, EufyNest's built-in recognition, and CompreFace if you run it. You teach a face with one tap
-  on the notification.
-- **Number plates**: a new car asks once whether to save it. Saved cars are looked up for make and model (DK, NL, NO, UK).
-- **Home and away from the cameras**: which way known people pass the cameras.
-- **Mains cameras always live**, and a battery camera's live only while you watch.
-- **Frigate** (optional): the cameras shared over RTSP. Mains cameras are live, battery cameras send their clip after each
-  visit.
+- **Faces**: Eufy's own names, EufyNest's built-in recognition, and CompreFace if you run it. Teach a face with one tap.
+- **Cars**: saved cars by name, with make, model and the next inspection.
+- **Your own animals**, **packages**, **doorbell quick replies**, **when the post comes** and **who drove the car**.
+- **Ask Assist** who was at the door.
 - **EufyNest's own page** in Home Assistant's sidebar, in Danish and English, with a first-run guide.
-- **Dashboard cards**: one camera with live, or a grid of all cameras.
+- **Dashboard cards and sensors** for your own dashboards.
 
-### Faces, number plates and who is home – switched on in one place
+### Visits, by day
 
-Turning on faces or number plates turns on what they need (clips and detection) by itself.
+Every visit is one row: when, who, which cameras, in order. Rows are grouped by day, and the filters show only the unknown
+ones, people, cars, animals or rings.
 
-![What the app does: clips, detection, faces, number plates, who is home](docs/page-features.png)
+![Visits, grouped by day](docs/page-visits.png)
 
-### Your household
+### The visit sheet
 
-The household's names, how many pictures each has taught, and a nudge when a night picture would help.
+Tap a visit for one player and a button per camera. A visit seen by two or more cameras also gets **Whole visit**: all its
+clips as one video, in time order. Below the player: who it was, and the buttons to name or correct them.
 
-![People](docs/page-people.png)
+![A visit: one player, who it was, and what you can do](docs/page-visit.png)
 
-### Notifications
+### Several people, a face per name
 
-Pick the phones and what is worth a notification. A visit by someone who lives here can be left out.
+Two people at the door each get their own face. Every name shows a small picture of the face it belongs to, so you can see
+who is who. Tap a face to name it or say **Not Bo?**. **Add person** puts someone on the visit who wasn't caught on camera –
+with a face, or just their name.
 
-![Settings](docs/page-settings.png)
+### Search
+
+Type what you look for: a name, a car's name or colour ("white car"), a camera, **today**, **yesterday**, **this week**,
+**animal**, **package**, **unknown** or **rang**. Every word must match, and the results stay grouped by day. Danish works too.
+
+![Search: "yesterday car"](docs/page-search.png)
+
+### Each person's day
+
+Under People, tap a person to see their day: "Home 15:40 · Front door", "Out 18:20", "Seen 21:00 · Back garden". Today or
+yesterday, from their visits and – with *Who is home* on – their comings and goings. Tap a line to open the visit.
+
+![A person's day](docs/page-person-day.png)
+
+### Cars
+
+A new car asks once whether to save it. Saved cars are looked up for make, model, fuel, power and weight, and the next
+inspection, with a warning 60 days before (Denmark, the Netherlands, Norway and the UK).
+
+- **Correct plate**: a plate read wrong is fixed, and the misread is remembered, so it counts as that car next time.
+- **Add car**: type a plate and a name yourself.
+- **Who drove**: when a saved car leaves, the person seen with it is noted – "Bo drove the family car at 08:12".
+
+![A saved car](docs/page-car.png)
+
+### Packages
+
+With a camera that has Eufy's package detection: a notification when a package is delivered, when it's taken by someone
+you don't know, and one reminder if it's still there (never at night).
+
+### Doorbell quick replies
+
+When someone rings, the notification gets up to 3 buttons with the doorbell's own quick replies. Tap one and the doorbell
+says it. Pick which ones under *Settings → Notifications*. Eufy's built-in replies are English audio – record your own under
+*Quick replies* in the Eufy app and they show up here.
+
+![Quick replies](docs/page-quick-replies.png)
+
+### Your animals
+
+Tap an animal on a visit, give it a name and say cat or dog. Next time the visit says **Felix** instead of *Animal*. An
+*Animals* section under People shows them. An unknown animal can notify you – off by default.
+
+### Who it was: all the clues together
+
+A face is the surest clue and always wins. When there is no clear face, EufyNest weighs the other clues together:
+height, clothes seen earlier the same day, habits (which camera, what time), the car that just arrived, and who is already
+home. With **gait and body** on, how someone walks and their build count too.
+
+- It never makes a sure name from these clues alone – only **probably Bo**, with the reasons ("gait, height").
+- Several people never get the same name.
+- **Not Bo?** takes back everything that visit taught.
+- **Eufy's names land on the right face.** Eufy only says who was there, not which face. EufyNest matches Eufy's picture to
+  the faces in the clip. If that isn't clear, it says "Eufy: Bo – which face?" instead of guessing.
+
+**Gait and body** is optional and off by default. It uses a little more computing power (see Performance).
+
+![Gait and body: its own switch](docs/page-gait.png)
+
+### Ask Assist
+
+- "Who was at the door today?"
+- "When did Bo come home?"
+- "Has the post been?"
+- "Is anyone at the door?"
+
+In Danish too: "Hvem var ved døren i dag?", "Hvornår kom Bo hjem?", "Har postbudet været her?", "Er der nogen ved døren?"
+
+### When the post comes
+
+After 5 deliveries EufyNest knows when the post usually comes – "between 11 and 12" – by weekday when it can. You see it
+on the Visits page, in a sensor and in Assist.
+
+### The dashboard card
+
+*Edit dashboard → Add card → EufyNest.* It uses only Home Assistant's own sensors, so it works through Nabu Casa too.
+
+- `view: full` (the default): the latest visits with faces, who is home, and a live button per camera.
+- `view: strip`: one line about the last visit, only while it's under an hour old – yellow when someone is unknown.
+
+```yaml
+type: custom:eufynest-card
+view: strip
+```
+
+![The EufyNest card: strip and full](docs/card.png)
+
+The camera cards are still there: *EufyNest – one camera* and *EufyNest – all cameras*.
+
+### Sensors
+
+- `sensor.eufynest_last_visit`: the time of the last visit, with who, unknown, cameras, kinds, saved cars, a picture and a
+  link to the visit.
+- `sensor.eufynest_visits`: the last 10 visits, and who is home.
+- `sensor.eufynest_post_expected`: when the post usually comes ("11-12").
+- `sensor.eufynest_last_driver`: who last drove a saved car, which car and when.
 
 ### Frigate and CompreFace – optional
 
 EufyNest recognises people, cars, animals and faces itself. If you run Frigate or CompreFace, a guide connects them – and
 says honestly when you don't need them.
-
-![Advanced: share the cameras with Frigate](docs/page-advanced.png)
 
 ![The Frigate guide](docs/page-frigate.png)
 
@@ -88,17 +181,20 @@ The connection to Eufy and the HomeBase, and what the app itself uses.
 5. Open **EufyNest** in the sidebar. A short guide asks four things, with suggestions from your cameras: the Eufy connection,
    which phones get notifications, the household's names, and what to turn on.
 
-Add a card: *Edit dashboard → Add card* → *EufyNest – one camera* or *EufyNest – all cameras*.
+Add a card: *Edit dashboard → Add card* → *EufyNest*, *EufyNest – one camera* or *EufyNest – all cameras*.
 
 ## Privacy
 
 - **What is stored**: the last picture of each camera. With clips on, also the clips and each visit's picture, for the hours
   you choose and never over the size cap. You can delete a visit's clip, or all clips, on the page.
 - **Faces**: only people you name are kept, as **prints** (128 numbers each), plus a small 96-pixel picture of each taught
-  face so you can see and delete what was learnt (under People). An unknown face is never kept. Deleting a person deletes
-  their prints and pictures.
-- **Number plates**: only the cars you save are kept. An unknown plate stays in memory only. It is never written to disk,
-  a log or Home Assistant's database.
+  face so you can see and delete what was learnt. **An unknown face is never kept.** Deleting a person deletes their prints
+  and pictures.
+- **Eufy's picture** of a person it named is used in memory only, to find the right face, and deleted at once.
+- **Number plates**: only the cars you save are kept. **An unknown plate is never kept** – not on disk, in a log or in Home
+  Assistant's database. The car's VIN is never kept or shown.
+- **Animals**: only the animals you name are kept (a print and a small picture each).
+- **Gait and body**: only numbers about how a named person walks and their build – no pictures.
 - **GDPR**: recognising the faces and cars of people who don't live with you is processing personal data. Point face
   recognition at your own door and garden only. Each camera has its own *Face recognition* switch: turn it off for cameras
   that see the pavement, the road or the neighbours.
@@ -109,6 +205,8 @@ Add a card: *Edit dashboard → Add card* → *EufyNest – one camera* or *Eufy
 - Detection runs at the lowest priority, on at most 8 small frames per clip (480×270, one a second). It is skipped when the
   machine is busy.
 - On the test machine: about 130 ms a frame for detection, 120 ms a face, and 300 ms a frame for plates.
+- **Gait and body** (off by default): about 0.8 s per person per clip. It is skipped and logged when the machine is busy.
+- **Animals**: about 0.4 s per animal.
 - The models are small and run in the app (onnxruntime in WebAssembly). Licences are in [DOCS.md](eufy_nest/DOCS.md).
 
 ## Supported hardware
