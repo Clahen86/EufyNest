@@ -11,8 +11,6 @@ Newest first. Each version lists what changed since the one before.
 - Search the visits: names, cars by name or colour ("white car"), cameras, "today", "yesterday", "this week", "animal", "package", "unknown", "rang" – in Danish or English, every word must match, still grouped by day
 - A new "EufyNest" card for your dashboards (pick it under Add card): the latest visits with faces, who is home and a live button per camera – or `view: strip`, one line about the last visit while it's under an hour old. It works through Nabu Casa too. Behind it: `sensor.eufynest_last_visit` (when, who, unknown, cameras, kinds, saved cars, picture, link to the visit) and `sensor.eufynest_visits` (the last 10)
 - "Whole visit": a visit seen by two or more cameras can be played as one video, its clips in time order (made the first time, kept with the clips and deleted with them)
-
-## 0.17.1 – 2026-12-27
 - Several people in one picture each get their face: every person in the frame is looked at (not only the largest), and the whole frame is searched for faces too – someone at the edge or half outside the picture is found
 - The same person seen by two cameras is one face, not two; and each name appears once on a visit (your own answer wins)
 - You can see who is who: each name has a small picture of the face it belongs to, and the visit shows every face with its name (or "Unknown") – tap one to name or correct it
