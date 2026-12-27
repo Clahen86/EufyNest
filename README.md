@@ -35,9 +35,42 @@
 - **EufyNest's own page** in Home Assistant's sidebar, in Danish and English, with a first-run guide.
 - **Dashboard cards**: one camera with live, or a grid of all cameras.
 
+### Faces, number plates and who is home – switched on in one place
+
+Turning on faces or number plates turns on what they need (clips and detection) by itself.
+
+![What the app does: clips, detection, faces, number plates, who is home](docs/page-features.png)
+
+### Your household
+
+The household's names, how many pictures each has taught, and a nudge when a night picture would help.
+
 ![People](docs/page-people.png)
 
+### Notifications
+
+Pick the phones and what is worth a notification. A visit by someone who lives here can be left out.
+
 ![Settings](docs/page-settings.png)
+
+### Frigate and CompreFace – optional
+
+EufyNest recognises people, cars, animals and faces itself. If you run Frigate or CompreFace, a guide connects them – and
+says honestly when you don't need them.
+
+![Advanced: share the cameras with Frigate](docs/page-advanced.png)
+
+![The Frigate guide](docs/page-frigate.png)
+
+![The CompreFace guide](docs/page-compreface.png)
+
+### A guide the first time
+
+![The first-run guide](docs/page-guide.png)
+
+### Status
+
+The connection to Eufy and the HomeBase, and what the app itself uses.
 
 ![Status: the connection and what the app uses](docs/page-status.png)
 
