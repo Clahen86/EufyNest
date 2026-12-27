@@ -3,7 +3,7 @@
 const { make } = require("./fake-ui");
 
 (async () => {
-  const { ui } = make({ dir: process.argv[3], guideDone: process.argv[4] !== "guide", bigStore: true });
+  const { ui } = make({ dir: process.argv[3], guideDone: process.argv[4] !== "guide", bigStore: true, lang: process.argv[5] || "da" });
   await ui.listen(Number(process.argv[2]), "127.0.0.1");
   process.stdout.write(`ready ${process.pid}\n`);
 })();

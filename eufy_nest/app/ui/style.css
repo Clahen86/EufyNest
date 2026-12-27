@@ -35,7 +35,8 @@ button.on{background:var(--accent-2);border-color:var(--accent);color:var(--acce
 button.danger{color:var(--bad)}
 button:disabled{opacity:.5;cursor:default}
 .visit img.pic{width:100%;border-radius:12px;display:block;aspect-ratio:16/9;object-fit:cover;background:#000}
-.visit video{width:100%;border-radius:12px;margin-top:8px;background:#000}
+.visit video{width:100%;border-radius:12px;display:block;aspect-ratio:16/9;object-fit:cover;background:#000}
+.visit video+video{margin-top:8px}
 .visit .when{font-weight:700}
 .visit .path{margin:4px 0 6px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}

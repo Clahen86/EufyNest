@@ -28,10 +28,11 @@ ${kind === "animal" ? '<ellipse cx="300" cy="290" rx="30" ry="14" fill="#8a6a4a"
 function make(opts = {}) {
   const { dir, now = Date.now(), fetchFn, guideDone = true, cameras } = opts;
   fs.mkdirSync(path.join(dir, "store"), { recursive: true });
+  const en = opts.lang === "en";
   const cams = cameras || [
-    { sn: "T8210AAAA0001", name: "Fordør", model: "T8210", doorbell: true, power: "battery", battery: 82, wifiSignalLevel: 3, chargingStatus: 0, hue: 205 },
-    { sn: "T8160AAAA0002", name: "Indkørsel", model: "T8160", power: "battery", battery: 64, powerSource: 1, wifiSignalLevel: 2, hue: 195 },
-    { sn: "T8600AAAA0003", name: "Have", model: "T8600", power: "battery", battery: 14, wifiSignalLevel: 1, hue: 215 },
+    { sn: "T8210AAAA0001", name: en ? "Front door" : "Fordør", model: "T8210", doorbell: true, power: "battery", battery: 82, wifiSignalLevel: 3, chargingStatus: 0, hue: 205 },
+    { sn: "T8160AAAA0002", name: en ? "Driveway" : "Indkørsel", model: "T8160", power: "battery", battery: 64, powerSource: 1, wifiSignalLevel: 2, hue: 195 },
+    { sn: "T8600AAAA0003", name: en ? "Garden" : "Have", model: "T8600", power: "battery", battery: 14, wifiSignalLevel: 1, hue: 215 },
     { sn: "T8400AAAA0004", name: "Garage", model: "T8400", power: "mains", wifiSignalLevel: 4, hue: 200 },
   ];
   fs.mkdirSync(path.join(dir, "snaps"), { recursive: true });
@@ -42,9 +43,9 @@ function make(opts = {}) {
       people: [{ name: null }], picture_ready: true, kind: "person", teachable: true, clips: [{ id: "c-0001", sn: cams[0].sn }] },
     { id: "v-0002", start: now - 1.5 * H, cameras: [cams[0]], kinds: ["person"], labels: ["person"], people: [{ name: "Anna" }], picture_ready: true, kind: "person",
       clips: [{ id: "c-0002", sn: cams[0].sn }] },
-    { id: "v-0003", start: now - 3 * H, cameras: [cams[1]], kinds: ["motion"], labels: ["car"], cars: [{ plate: "AB12345", name: "Familiebilen" }], picture_ready: true, kind: "car" },
+    { id: "v-0003", start: now - 3 * H, cameras: [cams[1]], kinds: ["motion"], labels: ["car"], cars: [{ plate: "AB12345", name: en ? "Family car" : "Familiebilen" }], picture_ready: true, kind: "car" },
     { id: "v-0004", start: now - 20 * H, cameras: [cams[2]], kinds: ["motion"], labels: ["animal"], picture_ready: true, kind: "night" },
-    { id: "v-0005", start: now - 26 * H, cameras: [cams[2], cams[1]], kinds: ["person"], labels: ["person"], people: [{ name: "Bo", maybe: true }], picture_ready: true, kind: "person" },
+    { id: "v-0005", start: now - 26 * H, cameras: [cams[2], cams[1]], kinds: ["person"], labels: ["person"], people: [{ name: en ? "Ben" : "Bo", maybe: true }], picture_ready: true, kind: "person" },
   ].map((v) => { pic(v.id, v.kind); return { clips: [], cars: [], ...v, cameras: v.cameras.map((c) => ({ sn: c.sn, name: c.name })) }; });
   const devices = new Map(cams.map((c) => [c.sn, c]));
   const bridge = {
@@ -55,7 +56,7 @@ function make(opts = {}) {
     login: async () => { bridge.auth = null; },
   };
   const settings = new Settings(dir, {});
-  if (guideDone) settings.set({ guide_done: true, clips: true, detect: true, faces: true, plates: true, household: ["Anna", "Bo", "Ida"], notify: ["mobile_app_annas_telefon"] });
+  if (guideDone) settings.set({ guide_done: true, clips: true, detect: true, faces: true, plates: true, household: en ? ["Anna", "Ben", "Ida"] : ["Anna", "Bo", "Ida"], notify: ["mobile_app_annas_telefon"] });
   const { ClipStore } = require("../src/clips");
   const store = new ClipStore(path.join(dir, "store"), { maxMb: 500 });
   fs.writeFileSync(store.file("c-0001"), Buffer.alloc(2000, 1));
@@ -76,10 +77,10 @@ function make(opts = {}) {
   };
   const actions = [];
   const api = {
-    mirror: { at: now, language: "da", country: "DK", frigate: false, host: "homeassistant.local",
-              phones: [{ service: "mobile_app_annas_telefon", name: "Annas telefon" }, { service: "mobile_app_bos_telefon", name: "Bos telefon" }],
-              cars: [{ plate: "AB12345", name: "Familiebilen", make: "Volkswagen", model: "ID.3", colour: "Grå", year: 2022 }],
-              taught: { Anna: { total: 6, night: 1 }, Bo: { total: 2, night: 0 } } },
+    mirror: { at: now, language: en ? "en" : "da", country: "DK", frigate: false, host: "homeassistant.local",
+              phones: [{ service: "mobile_app_annas_telefon", name: en ? "Anna's phone" : "Annas telefon" }, { service: "mobile_app_bos_telefon", name: en ? "Ben's phone" : "Bos telefon" }],
+              cars: [{ plate: "AB12345", name: en ? "Family car" : "Familiebilen", make: "Volkswagen", model: "ID.3", colour: en ? "Grey" : "Grå", year: 2022 }],
+              taught: { Anna: { total: 6, night: 1 }, [en ? "Ben" : "Bo"]: { total: 2, night: 0 } } },
     actions,
     async uiAction(action, args) { actions.push([action, args]); return {}; },
     settingsChanged() { actions.push(["settings_changed"]); },

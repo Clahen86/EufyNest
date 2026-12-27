@@ -322,11 +322,11 @@ function pageVisits() {
       const hasFiles = (v.clips || []).length || v.picture_ready;
       const actions = teach || hasFiles ? `<div class="actions">${teach}${hasFiles ? `<button class="danger" data-delvisit="${esc(v.id)}">${t.delVisit}</button>` : ""}</div>` : "";
       return `<div class="card visit">
-        ${v.picture_ready ? `<img class="pic" alt="" loading="lazy" src="api/visit/${esc(v.id)}.jpg">` : ""}
-        <div class="row" style="margin-top:${v.picture_ready ? 10 : 0}px"><div class="grow"><div class="when">${clock(v.start)}</div>
+        ${v.picture_ready && !(v.clips || []).length ? `<img class="pic" alt="" loading="lazy" src="api/visit/${esc(v.id)}.jpg">` : ""}
+        <div class="row" style="margin-top:${v.picture_ready || (v.clips || []).length ? 10 : 0}px"><div class="grow"><div class="when">${clock(v.start)}</div>
         <div class="path muted">${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div></div></div>
         <div>${visitWho(v)}</div>
-        ${(v.clips || []).map((c) => `<video controls playsinline preload="none" src="api/clip/${esc(c.id)}.mp4"></video>`).join("")}
+        ${(v.clips || []).map((c, i) => `<video controls playsinline preload="none" ${i === 0 && v.picture_ready ? `poster="api/visit/${esc(v.id)}.jpg"` : ""} src="api/clip/${esc(c.id)}.mp4"></video>`).join("")}
         ${v.deleted ? `<div class="muted small" style="margin-top:6px">${t.clipDeleted}</div>` : ""}
         ${actions}
       </div>`;
