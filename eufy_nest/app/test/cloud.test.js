@@ -147,3 +147,14 @@ test("'Who is it?' without a face: the visit gets the name, nothing is taught", 
   raw.kinds = ["motion"]; raw.people = [];
   await assert.rejects(api._cmd({ cmd: "teach_face", visit: "v-0001", name: "Anna" }), /no face/, "nobody there: still the error");
 });
+
+test("regression 0.14.2: the face settings Home Assistant sent are kept across an add-on restart", () => {
+  const dir = tmp();
+  const store = new ClipStore(dir);
+  const a = new Faces({ dataDir: dir, store, bank: new FaceBank(dir), printer: async () => null });
+  a.configure({ enabled: true, cameras: { CAM1: true, CAM2: false }, engines: "builtin" });
+  const b = new Faces({ dataDir: dir, store, bank: new FaceBank(dir), printer: async () => null });  // (restarted, no integration yet)
+  assert.equal(b.allowed("CAM1"), true, "faces stay on for the camera that had them");
+  assert.equal(b.allowed("CAM2"), false, "and off where they were off");
+  assert.equal(fs.statSync(path.join(dir, "faces_config.json")).mode & 0o777, 0o600);
+});

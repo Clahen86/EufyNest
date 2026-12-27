@@ -106,6 +106,17 @@ class AddonClient:
             raise AddonError(msg.get("error") or cmd)
         return msg.get("result") or {}
 
+    async def _reconnected(self) -> None:
+        """Back in touch with the add-on: its state taken again, and everyone told."""
+        try:
+            self._take(await self.call("state"))
+        except AddonError:
+            if self._ws is not None:
+                await self._ws.close()  # (the reader loop tries again)
+            return
+        self.online = True
+        self._tell("online", {"online": True})
+
     async def _read(self) -> None:
         delay = 2
         while not self._closing:
@@ -126,12 +137,12 @@ class AddonClient:
             self.online = False
             self._tell("online", {"online": False})
             await asyncio.sleep(delay)
-            delay = min(delay * 2, 60)
+            delay = min(delay * 2, 30)  # (tried again at least every 30 s - an updated add-on is found by itself)
             try:
                 self._ws = await self.session.ws_connect(f"{self.base}/ws", headers=self.headers, heartbeat=30)
-                self.online = True
-                self._take(await self.call("state"))
-                self._tell("online", {"online": True})
+                # the state is asked from ANOTHER task: its answer comes in through this reader loop. Asked from here
+                # (0.14.1 and before) the loop waited on itself - 60 s, then "no_addon" until the entry was reloaded
+                asyncio.get_running_loop().create_task(self._reconnected())
             except (aiohttp.ClientError, TimeoutError, AddonError):
                 self._ws = None
 

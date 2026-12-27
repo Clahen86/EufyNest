@@ -39,7 +39,7 @@ async def test_off_by_default_and_the_switch_follows(hass, addon):
 async def test_on_only_when_every_camera_switch_is_known(hass, addon):
     await setup(hass, faces=True, compreface_url="http://cf:8000", compreface_key="k")
     calls = faces_calls(addon)
-    assert calls[0]["enabled"] is False, "before the switches are loaded: not on yet"
+    assert all(set(c["cameras"]) >= {CAM, MAINS} for c in calls), "sent only once every camera's switch is known (0.14.2)"
     last = calls[-1]
     assert last["enabled"] is True and last["url"] == "http://cf:8000" and last["threshold"] == 0.85
     assert last["cameras"][CAM] is True, "on by itself when faces are on"
@@ -107,3 +107,17 @@ async def test_no_notification_for_known_people(hass, addon):
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
         await hass.async_block_till_done()
         assert [c.data["message"] for c in calls] == [text(hass.config.language, stranger)], "only the unknown person"
+
+
+async def test_regression_0142_no_faces_off_before_the_switches_are_known(hass, addon):
+    """0.14.1 sent enabled=False to the add-on at each start (the camera switches weren't known yet): faces were skipped as
+    "off for this camera" until the entry was reloaded. Now nothing is sent until they are - the add-on keeps its last."""
+    from custom_components.eufy_nest import send_faces
+
+    entry = await setup(hass, faces=True)
+    a = addon.instances[-1]
+    before = len(faces_calls(addon))
+    a.face_cameras.clear()
+    await send_faces(entry)
+    assert len(faces_calls(addon)) == before, "not sent while a camera's switch is unknown"
+    assert all(s["enabled"] for s in faces_calls(addon)), "never 'off' because of it"

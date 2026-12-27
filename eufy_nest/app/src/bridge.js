@@ -49,6 +49,7 @@ class Bridge extends EventEmitter {
     this.snapAt = new Map();    // sn -> ms of the last picture
     this._probes = new Map();   // sn -> resolve
     this._queries = new Map();  // station sn -> resolve(rows)
+    this._local = new Map();    // station sn -> resolve(records): the HomeBase's local list
     this.timeZone = opts.timeZone || process.env.TZ || null;  // the home's zone (Home Assistant's): the HomeBase's clock
     this._downloads = new Map(); // device sn -> {start, finish}
   }
@@ -125,6 +126,10 @@ class Bridge extends EventEmitter {
       const done = this._queries.get(s.getSerial());
       // (the HomeBase's local times, read again in the home's zone - see localtime.js)
       if (done) { this._queries.delete(s.getSerial()); done(fixRows(Array.isArray(data) ? data : [], this.timeZone), code); }
+    });
+    c.on("station database query local", (s, code, data) => {
+      const done = this._local.get(s.getSerial());
+      if (done) { this._local.delete(s.getSerial()); done(Array.isArray(data) ? data : [], code); }
     });
     c.on("station download start", (s, d, meta, video, audio) => {
       const w = this._downloads.get(d.getSerial());
@@ -258,24 +263,26 @@ class Bridge extends EventEmitter {
    * answered). Rows: {start_time, end_time, storage_path, cipher_id, ...} - read only, nothing is woken.
    */
   async queryClips(deviceSn, from, to, answerMs = 30e3) {
-    // The HomeBase answers for one date at a time (the query's start date), in its own (the home's) calendar: each home date
-    // the window spans is asked - after midnight that's two (0.12.x asked the UTC date: clips after midnight weren't found).
-    // A clip the Eufy app could play wasn't found (#: "0 rows" all morning): no answer, a "not ready" code and an empty list
-    // all looked the same. Now: asked again on no answer or an error code, and an empty day asked as the day before to that
-    // day too (a HomeBase that reads the dates its own way). The result carries why, for the log.
+    // The HomeBase answers by the home's dates, and its END DATE ISN'T INCLUDED: 27th-27th is an empty range (0 rows), 26th-27th
+    // only the 26th. 0.13.0-0.14.1 asked each day as day-to-day, so no clip of the day was ever found (the 26th's rows came only
+    // through the "day before" retry). Each home date the window spans is now asked as that day to the next.
+    // Nothing there: the HomeBase's other list (query local - what the Eufy app's event list uses) is asked for that day too.
     const rows = [];
     const why = [];
     for (const day of localDays(from, to, this.timeZone)) {
-      let r = await this._askDay(deviceSn, day.date, day.date, answerMs);
+      const next = new Date(day.date.getTime() + 24 * 3600e3);
+      let r = await this._askDay(deviceSn, day.date, next, answerMs);
+      let how = "by date";
       if (r.ok && !r.rows.length) {
-        const before = new Date(day.date.getTime() - 24 * 3600e3);
-        const r2 = await this._askDay(deviceSn, before, day.date, answerMs);
-        if (r2.ok && r2.rows.length) r = { ...r2, how: "the day before to this day" };
+        const r2 = await this._askLocal(deviceSn, day.date, next, answerMs);
+        if (r2.ok && r2.rows.length) { r = r2; how = "local list"; }
+        else why.push(`${day.key} local list: ${r2.ok ? `${r2.rows.length} rows` : r2.why}`);
       }
-      why.push(r.ok ? `${day.key}: ${r.rows.length} rows${r.how ? ` (${r.how})` : ""}` : `${day.key}: ${r.why}`);
+      why.push(r.ok ? `${day.key}: ${r.rows.length} rows (${how})` : `${day.key}: ${r.why}`);
       rows.push(...r.rows);
     }
     rows.why = why.join("; ");
+    debug(`clips for a camera ending ${String(deviceSn).slice(-4)}: ${rows.why}`);
     return rows;
   }
 
@@ -288,6 +295,34 @@ class Bridge extends EventEmitter {
       if (last.ok) return last;
     }
     return last;
+  }
+
+  /**
+   * The HomeBase's "local" list (CMD_DATABASE_QUERY_LOCAL, the Eufy app's event list): records with their history row
+   * (start, end, storage path, cipher) - in the same shape as the by-date rows, the same time-zone fix.
+   */
+  _askLocal(deviceSn, start, end, answerMs) {
+    const d = (this.devices.get(deviceSn) || {}).obj;
+    const stationSn = d && d.getStationSerial ? d.getStationSerial() : null;
+    const s = (this.stationsMap.get(stationSn) || {}).obj;
+    if (!s) return Promise.resolve({ ok: false, rows: [], why: "no connection to the HomeBase" });
+    try { if (s.hasCommand && !s.hasCommand("stationDatabaseQueryLocal")) return Promise.resolve({ ok: false, rows: [], why: "not on this station" }); } catch (_e) { /* tried */ }
+    return new Promise((resolve) => {
+      const t = setTimeout(() => { this._local.delete(stationSn); resolve({ ok: false, rows: [], why: `no answer in ${Math.round(answerMs / 1000)} s` }); }, answerMs);
+      this._local.set(stationSn, (records, code) => {
+        clearTimeout(t);
+        const c = Number(code);
+        if (Number.isFinite(c) && c !== 0) { resolve({ ok: false, rows: [], why: `the HomeBase answered code ${c}` }); return; }
+        const rows = (records || []).filter((x) => x && x.history && (!x.device_sn || x.device_sn === deviceSn)).map((x) => ({
+          device_sn: x.device_sn || deviceSn, start_time: x.history.start_time, end_time: x.history.end_time, storage_path: x.history.storage_path || null,
+          cipher_id: Number(x.history.cipher_id) || 0, record_id: x.record_id,
+          cloud_path: !x.history.storage_path && x.history.cloud_path ? String(x.history.cloud_path) : null,
+        }));
+        resolve({ ok: true, rows: fixRows(rows, this.timeZone) });
+      });
+      try { s.databaseQueryLocal([deviceSn], start, end); }
+      catch (e) { clearTimeout(t); this._local.delete(stationSn); resolve({ ok: false, rows: [], why: `couldn't ask: ${e && e.message}` }); }
+    });
   }
 
   _queryDay(deviceSn, start, end, answerMs) {

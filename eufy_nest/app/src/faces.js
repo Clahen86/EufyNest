@@ -15,6 +15,7 @@
 const { spawn } = require("node:child_process");
 const { matchPrint, cosine, SAME } = require("./faceprint");
 const fs = require("node:fs");
+const path = require("node:path");
 const os = require("node:os");
 
 const EUFY_CONFIDENCE = 0.9;
@@ -99,7 +100,7 @@ class Faces {
   /**
    * @param {object} opts  store (ClipStore), ffmpeg, fetchFn (tests), cropFn (tests: (frameFile, box, out) -> bool)
    */
-  constructor({ store, ffmpeg = "ffmpeg", fetchFn = fetch, cropFn = null, printer = null, bank = null, clipFace = null } = {}) {
+  constructor({ store, ffmpeg = "ffmpeg", fetchFn = fetch, cropFn = null, printer = null, bank = null, clipFace = null, dataDir = null } = {}) {
     this.store = store;
     this.clipFace = clipFace;  // (clip file, crop out) -> {print, size} | null: a face from the clip's whole frames (the fallback)
     this.printer = printer;  // crop file -> {print, score, size} | null (the built-in engine: YuNet + SFace)
@@ -109,14 +110,23 @@ class Faces {
     this._crop = cropFn;
     this.cfg = { enabled: false, url: null, key: null, threshold: 0.85, cameras: {}, engines: "builtin", builtin_threshold: SAME };
     this.byVisit = new Map();  // visit -> {eufy: [names], sent: n, matches: [], crops: [files], prints: [..]} - memory only
+    // the last settings Home Assistant sent, kept: an add-on started (updated) before the integration is back keeps faces
+    // on for the cameras that had them (0.14.1 switched them off: "off for this camera" until the entry was reloaded)
+    this.cfgFile = dataDir ? path.join(dataDir, "faces_config.json") : null;
+    if (this.cfgFile) {
+      try { this.configure(JSON.parse(fs.readFileSync(this.cfgFile, "utf8")), { keep: false }); } catch (_e) { /* first start */ }
+    }
   }
 
   /** Home Assistant's settings: on/off, CompreFace (url + key), threshold, and which cameras may. */
-  configure(c) {
+  configure(c, { keep = true } = {}) {
     this.cfg = { enabled: !!c.enabled, url: c.url ? String(c.url).replace(/\/+$/, "") : null, key: c.key || null,
                  threshold: Number(c.threshold) > 0 ? Number(c.threshold) : 0.85, cameras: { ...(c.cameras || {}) },
                  engines: ["builtin", "compreface", "both"].includes(c.engines) ? c.engines : (c.url && c.key ? "both" : "builtin"),
                  builtin_threshold: Number(c.builtin_threshold) > 0 ? Number(c.builtin_threshold) : SAME };
+    if (keep && this.cfgFile) {
+      try { fs.writeFileSync(`${this.cfgFile}.tmp`, JSON.stringify(this.cfg), { mode: 0o600 }); fs.renameSync(`${this.cfgFile}.tmp`, this.cfgFile); } catch (_e) { /* memory */ }
+    }
   }
 
   allowed(sn) { return this.cfg.enabled && this.cfg.cameras[sn] !== false; }

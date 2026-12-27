@@ -453,9 +453,12 @@ async def send_faces(entry: EufyNestConfigEntry) -> None:
     o, client = entry.options, entry.runtime_data.client
     # on only once every camera's own switch is known - a camera switched off is never briefly "allowed" at a start
     cams = [sn for sn, d in client.devices.items() if d.get("camera")]
-    ready = all(sn in client.face_cameras for sn in cams)
+    if not all(sn in client.face_cameras for sn in cams):
+        # not every camera's switch is known yet: nothing sent - the add-on keeps the settings it had (0.14.1 sent "off"
+        # here at each start, and the add-on skipped faces as "off for this camera" until the entry was reloaded)
+        return
     try:
-        await client.call("set_faces", enabled=bool(o.get("faces")) and ready, url=o.get("compreface_url") or None, key=o.get("compreface_key") or None,
+        await client.call("set_faces", enabled=bool(o.get("faces")), url=o.get("compreface_url") or None, key=o.get("compreface_key") or None,
                           threshold=float(o.get("face_threshold") or 0.85), cameras=dict(client.face_cameras),
                           engines=o.get("face_engines") or None, builtin_threshold=float(o.get("builtin_threshold") or 0.363))
     except AddonError:

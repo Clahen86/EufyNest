@@ -6,6 +6,12 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.14.2 – 2026-12-27
+- Today's clips are found again: the HomeBase leaves out the end date of a query, and each day was asked as "that day to that day" – an empty range – since 0.13.0. A day is now asked as that day to the next
+- When the HomeBase still lists nothing, its other list (the one the Eufy app's event list uses) is asked too
+- After the app is updated, the integration comes back by itself within half a minute – it could stay "no add-on" until the integration was reloaded
+- The app keeps the face settings it got last, so a restart no longer switches face recognition off until Home Assistant is back
+
 ## 0.14.1 – 2026-12-27
 - Clips that are only in Eufy's cloud (the HomeBase listed none for the day, but the Eufy app plays them) are fetched over HTTPS and kept like the others. Not tried on a real cloud clip yet – if it fails, the visit is handled as before
 - The visit's own picture is searched for a face again – it never was (a still picture gave no frame), so "Who is it?" was missing on visits that clearly showed one

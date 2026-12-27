@@ -72,7 +72,7 @@ test("a window across the home's midnight asks both dates", async () => {
   const event = Date.UTC(2026, 11, 26, 22, 59, 50);  // 23:59:50 local
   const hit = await new ClipFetcher(bridge, null).find(sn, event - 30e3, event + 30e3);
   assert.ok(hit, "the clip that began before midnight");
-  assert.deepEqual(fake.daysAsked.slice(0, 2), ["2026-12-26", "2026-12-27"]);  // (then the empty 27th from the day before)
+  assert.deepEqual(fake.daysAsked.slice(0, 2), ["2026-12-26", "2026-12-27"]);
 });
 
 test("across the clocks going forward (29 March) the right date and time", async () => {
@@ -82,4 +82,27 @@ test("across the clocks going forward (29 March) the right date and time", async
   assert.ok(hit);
   assert.equal(hit.start_time, "2026-03-29T01:10:00.000Z");
   assert.deepEqual(fake.daysAsked, ["2026-03-29"]);
+});
+
+test("regression 0.14.2: today's clips - the HomeBase leaves the end date out, so a day is asked as that day to the next", async () => {
+  // live: 27th-27th gave 0 rows and 26th-27th only the 26th, while the Eufy app played the 27th's clips
+  const { fake, bridge, sn } = await bridgeWith([["2026-12-26 20:13:00", "2026-12-26 20:13:20"], ["2026-12-27 10:21:05", "2026-12-27 10:21:30"]]);
+  const event = Date.UTC(2026, 11, 27, 9, 21, 10);
+  const hit = await new ClipFetcher(bridge, null).find(sn, event - 30e3, event + 30e3);
+  assert.ok(hit, "today's clip found");
+  assert.equal(hit.start_time, "2026-12-27T09:21:05.000Z");
+  const ymd = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+  assert.deepEqual([ymd(fake.byDate.from), ymd(fake.byDate.to)], ["2026-12-27", "2026-12-28"]);
+});
+
+test("nothing by date: the HomeBase's local list (the Eufy app's) is asked, rows in the same shape and time zone", async () => {
+  const { fake, bridge, sn } = await bridgeWith([]);
+  fake.localRows = [{ device_sn: sn, start_time: "2026-12-27 10:21:05", end_time: "2026-12-27 10:21:30", storage_path: "/zx/a.zxvideo", cipher_id: 3 }];
+  const event = Date.UTC(2026, 11, 27, 9, 21, 10);
+  const hit = await new ClipFetcher(bridge, null).find(sn, event - 30e3, event + 30e3);
+  assert.ok(hit);
+  assert.equal(hit.start_time, "2026-12-27T09:21:05.000Z");
+  assert.equal(hit.storage_path, "/zx/a.zxvideo");
+  assert.equal(hit.cipher_id, 3);
+  assert.deepEqual(fake.localAsked, ["2026-12-27"]);
 });
