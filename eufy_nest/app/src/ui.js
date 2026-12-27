@@ -82,7 +82,7 @@ class Ui {
       people: { names: s.household, taught: m.taught || {}, prints: rt.faces.bank ? rt.faces.bank.names() : {},
                 // each person's learnt pictures (only what was taught; delete one under People)
                 gallery: rt.faces.bank && rt.faces.bank.gallery ? Object.fromEntries(s.household.map((n) => [n, rt.faces.bank.gallery(n).slice(0, 12)])) : {} },
-      cars: m.cars || [], phones: m.phones || [], ha: !!m.at,
+      cars: m.cars || [], phones: m.phones || [], ha: !!m.at, presence: m.presence || {},
       suggest: suggest(cams), roles: guessRoles(cams, s.camera_roles),
       missing: missing(s, caps, { loggedIn: !!st.connected, needsCode: !!st.auth, country: m.country }),
       status: status.get(), frigate_ha: !!m.frigate,

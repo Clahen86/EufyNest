@@ -383,9 +383,16 @@ async def mirror(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
                 name = d.name_by_user or d.name
         phones.append({"service": svc, "name": name})
     cars = [{"plate": p, **{k: c.get(k) for k in ("name", "make", "model", "colour", "year")}} for p, c in (rt.plates.saved if rt.plates else {}).items()]
+    # who is home, from the cameras (the presence trackers): for the People cards on the app's page
+    presence = {}
+    for st in hass.states.async_all("device_tracker"):
+        who = st.attributes.get("person")
+        if who and "(EufyNest)" in str(st.attributes.get("friendly_name") or ""):
+            presence[who] = {"home": st.state == "home" if st.state in ("home", "not_home") else None,
+                             "when": st.attributes.get("when"), "camera": st.attributes.get("last_seen")}
     try:
         await rt.client.call("mirror", data={
-            "phones": phones, "cars": cars, "taught": dict(rt.teacher.counts if rt.teacher else {}),
+            "phones": phones, "cars": cars, "taught": dict(rt.teacher.counts if rt.teacher else {}), "presence": presence,
             "language": hass.config.language, "country": str(hass.config.country or "").upper() or None,
             "frigate": "frigate" in hass.config.components, "host": host_of(hass)})
     except AddonError:

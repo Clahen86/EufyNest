@@ -384,11 +384,11 @@ test("several faces: each one's picture, and the count on the visit", async () =
 test("a person's learnt pictures: shown, and one can be deleted", async () => {
   const s = await serve();
   let { body } = await s.call("/api/state");
-  assert.equal(body.people.gallery.Anna.length, 2);
+  assert.equal(body.people.gallery.Anna.length, 3);
   assert.equal((await fetch(`${s.base}/api/learnt/pA1aaaa.jpg`)).status, 200);
   const r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "delete_print", args: { name: "Anna", id: "pA1aaaa" } }) });
   assert.equal(r.status, 200);
-  assert.equal(r.body.state.people.gallery.Anna.length, 1);
+  assert.equal(r.body.state.people.gallery.Anna.length, 2);
   await s.ui.close();
 });
 
@@ -441,5 +441,14 @@ test("face photos: several faces - tap one, only that one is taught; none or too
   assert.equal(bad.status, 400);
   const big = await fetch(`${s.base}/api/people/Ida/photo`, { method: "POST", body: Buffer.alloc(11 * 1024 * 1024) }).catch(() => ({ status: 413 }));
   assert.equal(big.status, 413);
+  await s.ui.close();
+});
+
+test("the People cards get presence from the integration (home, last seen, where)", async () => {
+  const s = await serve();
+  const { body } = await s.call("/api/state");
+  assert.equal(body.presence.Anna.home, true);
+  assert.ok(body.presence.Anna.camera);
+  assert.equal(body.presence.Bo.home, false);
   await s.ui.close();
 });

@@ -10,6 +10,7 @@ Newest first. Each version lists what changed since the one before.
 - Car lookup key on the page: Settings → Number plates has a field for your country's key (Denmark MotorAPI, Norway Statens vegvesen, UK DVLA; the Netherlands needs none), with a link to get one. It is tested before it's kept, and saved cars without a make or model are looked up at once
 - Every face in a visit can be named: "Who is it?" stays open after a name, ticks the named face and moves to the next – up to 5 faces. The visit shows "Anna and Bo", the notification, sensors and home/away get every name, and "Not X?" works per name
 - "Look up again" on a car says why: found (colour, make, model, year), no key, no such plate, wrong key, no answer, or no lookup for your country. MotorAPI answers that come as a list are read too
+- Visits and People redesigned: visits are compact rows grouped by day (Today, Yesterday, …) with a picture, who and the cameras, and an "Unknown" filter; tapping one opens a sheet with one player and a button per camera's clip. People are cards with their face, whether they're home, and how well their face is known; tapping one shows their learnt faces, add picture and their last visits
 - Add pictures under People: take or pick photos of a household member and their face is learnt (tap the right face when there are several). The photo itself is never kept – only the face print and a small picture
 
 ## 0.15.0 – 2026-12-27

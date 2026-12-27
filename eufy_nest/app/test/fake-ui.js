@@ -25,6 +25,14 @@ ${kind === "animal" ? '<ellipse cx="300" cy="290" rx="30" ry="14" fill="#8a6a4a"
 </svg>`;
 }
 
+/** A drawn placeholder face (no real faces anywhere) - for the learnt-faces gallery and the avatars. */
+function cartoonFace(skin, hair, shirt) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><rect width="96" height="96" fill="#cfd8e3"/>
+<rect x="20" y="70" width="56" height="30" rx="20" fill="${shirt}"/><circle cx="48" cy="44" r="22" fill="${skin}"/>
+<path d="M26 40 Q30 18 48 18 Q68 18 70 40 Q62 28 48 28 Q34 28 26 40Z" fill="${hair}"/>
+<circle cx="40" cy="45" r="2.5" fill="#333"/><circle cx="56" cy="45" r="2.5" fill="#333"/><path d="M41 54 Q48 59 55 54" stroke="#a0524b" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg>`;
+}
+
 function make(opts = {}) {
   const { dir, now = Date.now(), fetchFn, guideDone = true, cameras } = opts;
   fs.mkdirSync(path.join(dir, "store"), { recursive: true });
@@ -46,7 +54,16 @@ function make(opts = {}) {
     { id: "v-0003", start: now - 3 * H, cameras: [cams[1]], kinds: ["motion"], labels: ["car"], cars: [{ plate: "AB12345", name: en ? "Family car" : "Familiebilen" }], picture_ready: true, kind: "car" },
     { id: "v-0004", start: now - 20 * H, cameras: [cams[2]], kinds: ["motion"], labels: ["animal"], picture_ready: true, kind: "night" },
     { id: "v-0005", start: now - 26 * H, cameras: [cams[2], cams[1]], kinds: ["person"], labels: ["person"], people: [{ name: en ? "Ben" : "Bo", maybe: true }], picture_ready: true, kind: "person" },
+    // (screenshots: a fuller house - two cameras' clips on one visit, two people, older days)
+    ...(opts.rich ? [
+      { id: "v-0006", start: now - 50 * H, cameras: [cams[1], cams[0]], kinds: ["person"], labels: ["person"], people: [{ name: "Anna" }, { name: en ? "Ben" : "Bo" }],
+        picture_ready: true, kind: "person", clips: [{ id: "c-0006", sn: cams[1].sn }, { id: "c-0007", sn: cams[0].sn }] },
+      { id: "v-0007", start: now - 52 * H, cameras: [cams[0]], kinds: ["person", "ring"], rang: true, labels: ["person"], people: [{ name: null }], picture_ready: true, kind: "person",
+        teachable: true, clips: [{ id: "c-0008", sn: cams[0].sn }] },
+      { id: "v-0008", start: now - 75 * H, cameras: [cams[1]], kinds: ["motion"], labels: ["car"], cars: [{ plate: null, colour: "white" }], picture_ready: true, kind: "car" },
+    ] : []),
   ].map((v) => { pic(v.id, v.kind); return { clips: [], cars: [], ...v, cameras: v.cameras.map((c) => ({ sn: c.sn, name: c.name })) }; });
+  if (opts.rich) visits[0].clips.push({ id: "c-0009", sn: cams[1].sn });
   const devices = new Map(cams.map((c) => [c.sn, c]));
   // Eufy's own settings for these made-up models (what the add-on gets from eufy-security-client)
   const META = {
@@ -99,7 +116,7 @@ function make(opts = {}) {
       bank: {
         names: () => ({ Anna: 6, Bo: 2 }), rename() {},
         gallery: (n) => (gallery[n] || []).map((g) => ({ ...g, picture: true })),
-        thumb: (id) => path.join(dir, "store", `c-0001-face.jpg`),
+        thumb: (id) => path.join(dir, "faces", `${id}.svg`),
         removeId: (n, id) => { const g = gallery[n] || []; const i = g.findIndex((x) => x.id === id); if (i < 0) return false; g.splice(i, 1); return true; },
         removeFrom: () => 1,
       },
@@ -123,12 +140,17 @@ function make(opts = {}) {
   const corrections = [];
   const photos = [];
   const seenUploads = [];
-  const gallery = { Anna: [{ id: "pA1aaaa", visit: "v-0002", at: now - 2 * H }, { id: "pA2bbbb", visit: "v-0005", at: now - 26 * H }] };
+  const gallery = { Anna: [{ id: "pA1aaaa", visit: "v-0002", at: now - 2 * H }, { id: "pA2bbbb", visit: "v-0005", at: now - 26 * H }, { id: "pA3cccc", visit: null, at: now - 50 * H }],
+                    [en ? "Ben" : "Bo"]: [{ id: "pB1dddd", visit: "v-0005", at: now - 26 * H }] };
+  fs.mkdirSync(path.join(dir, "faces"), { recursive: true });
+  for (const [id, f] of [["pA1aaaa", ["#f1c7a5", "#6b3e26", "#c2185b"]], ["pA2bbbb", ["#f1c7a5", "#6b3e26", "#1565c0"]], ["pA3cccc", ["#f1c7a5", "#6b3e26", "#2e7d32"]],
+                          ["pB1dddd", ["#d9a27a", "#222", "#455a64"]]]) fs.writeFileSync(path.join(dir, "faces", `${id}.svg`), cartoonFace(...f));
   const api = {
     mirror: { at: now, language: en ? "en" : "da", country: "DK", frigate: false, host: "homeassistant.local",
               phones: [{ service: "mobile_app_annas_telefon", name: en ? "Anna's phone" : "Annas telefon" }, { service: "mobile_app_bos_telefon", name: en ? "Ben's phone" : "Bos telefon" }],
               cars: [{ plate: "AB12345", name: en ? "Family car" : "Familiebilen", make: "Volkswagen", model: "ID.3", colour: en ? "Grey" : "Grå", year: 2022 }],
-              taught: { Anna: { total: 6, night: 1 }, [en ? "Ben" : "Bo"]: { total: 2, night: 0 } } },
+              taught: { Anna: { total: 6, night: 1 }, [en ? "Ben" : "Bo"]: { total: 2, night: 0 } },
+              presence: { Anna: { home: true, when: new Date(now - 0.3 * H).toISOString(), camera: en ? "Front door" : "Fordør" }, [en ? "Ben" : "Bo"]: { home: false } } },
     actions,
     answers: {},  // (tests: what the integration answers per action)
     async uiAction(action, args) { actions.push([action, args]); return api.answers[action] || {}; },

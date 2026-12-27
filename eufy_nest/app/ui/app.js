@@ -8,8 +8,11 @@ const T = {
     signal: ["Intet signal", "Svagt signal", "Godt signal", "Stærkt signal", "Fuldt signal"],
     live: "Live", close: "Luk", liveLeft: "Stopper om {s} sek. for at spare batteriet", liveMains: "Fast strøm – ingen tidsgrænse", liveStart: "Henter live …", liveFailed: "Kameraet svarede ikke. Prøv igen om lidt.", liveNoHa: "Live kan ikke åbnes her. Åbn live fra kortet på dit dashboard.", liveEnded: "Live er stoppet for at spare batteriet.",
     noCams: "Ingen kameraer endnu. Er appen logget ind hos Eufy?",
-    all: "Alle", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
-    likely: "sandsynligvis", carUnknown: "Bil, ukendt plade", and: "og",
+    all: "Alle", fUnknown: "Ukendte", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
+    likely: "sandsynligvis", carUnknown: "Bil, ukendt plade", and: "og", clip: "Klip",
+    home: "Hjemme", away: "Ude", homeSeen: "Hjemme · sidst set {t} ved {c}", learntShort: "{n} billeder · {nt} om natten",
+    learntFaces: "Lærte ansigter", noFacesYet: "Ingen endnu – tilføj et billede eller navngiv et besøg.", lastVisits: "Seneste besøg",
+    addPerson: "Tilføj person", removePerson: "Fjern", delVisitSheet: "Slet besøg",
     lookup2: { ok: "Fundet: {w}", no_key: "Ingen nøgle – skriv den under Indstillinger → Læs nummerplader",
                not_found: "Pladen {p} findes ikke – er den læst rigtigt? Ret den under Biler", bad_key: "Forkert nøgle",
                no_answer: "Ingen svar fra {p}", no_country: "Bilopslag findes ikke for dit land", done: "Slået op" },
@@ -102,8 +105,11 @@ const T = {
     signal: ["No signal", "Weak signal", "Good signal", "Strong signal", "Full signal"],
     live: "Live", close: "Close", liveLeft: "Stops in {s} s to save the battery", liveMains: "Mains – no time limit", liveStart: "Getting live …", liveFailed: "The camera didn't answer. Try again in a moment.", liveNoHa: "Live can't be opened here. Open live from the card on your dashboard.", liveEnded: "Live stopped to save the battery.",
     noCams: "No cameras yet. Is the app logged in to Eufy?",
-    all: "All", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
-    likely: "probably", carUnknown: "Car, plate unknown", and: "and",
+    all: "All", fUnknown: "Unknown", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
+    likely: "probably", carUnknown: "Car, plate unknown", and: "and", clip: "Clip",
+    home: "Home", away: "Away", homeSeen: "Home · last seen {t} at {c}", learntShort: "{n} pictures · {nt} at night",
+    learntFaces: "Learnt faces", noFacesYet: "None yet – add a picture or name a visit.", lastVisits: "Last visits",
+    addPerson: "Add person", removePerson: "Remove", delVisitSheet: "Delete visit",
     lookup2: { ok: "Found: {w}", no_key: "No key – enter it under Settings → Read number plates",
                not_found: "The plate {p} doesn't exist – was it read right? Fix it under Cars", bad_key: "Wrong key",
                no_answer: "No answer from {p}", no_country: "Car lookup isn't available for your country", done: "Looked up" },
@@ -370,6 +376,7 @@ function joinNames(list) {
 }
 
 function visitMatches(v) {
+  if (filter === "unknown") return isUnknown(v);
   const labels = new Set(v.labels || []);
   if ((v.kinds || []).includes("person")) labels.add("person");
   if (filter === "people") return labels.has("person");
@@ -379,50 +386,118 @@ function visitMatches(v) {
   return true;
 }
 
+/** Someone there nobody named yet (an unknown or "maybe" face, or Eufy's person without a face read). */
+function isUnknown(v) {
+  return (v.people || []).some((p) => !p.name || p.maybe)
+    || (!(v.people || []).length && ((v.kinds || []).includes("person") || (v.labels || []).includes("person") || v.rang));
+}
+
+function dayLabel(ms) {
+  const d = new Date(ms), today = new Date();
+  if (d.toDateString() === today.toDateString()) return t.today;
+  if (d.toDateString() === new Date(Date.now() - 864e5).toDateString()) return t.yesterday;
+  const s = d.toLocaleDateString(lang === "da" ? "da-DK" : "en-GB", { weekday: "long", day: "numeric", month: "long" });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+const hhmm = (ms) => new Date(ms).toLocaleTimeString(lang === "da" ? "da-DK" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+
+/** One visit as a compact row: its picture (▶ and the number of clips), the time, who, the cameras. */
+function visitRow(v) {
+  const clips = (v.clips || []).length;
+  const who = isUnknown(v) && (v.teachable || S.settings.faces) ? `<button class="whochip" data-who="${esc(v.id)}">${t.itsWho}</button>` : "";
+  return `<div class="vrow" data-key="${esc(v.id)}" data-visitrow="${esc(v.id)}" role="button" tabindex="0">
+    <div class="vthumb">${v.picture_ready ? `<img alt="" loading="lazy" src="api/visit/${esc(v.id)}.jpg">` : `<span class="noimg"></span>`}
+      ${clips ? `<span class="play"><i></i></span>` : ""}${clips > 1 ? `<span class="nclips">${clips}</span>` : ""}</div>
+    <div class="vbody"><div class="vtop"><b>${hhmm(v.start)}</b><span class="chips">${visitWho(v)}</span></div>
+      <div class="vpath">${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div>${who}</div></div>`;
+}
+
 function pageVisits() {
-  const f = [["all", t.all], ["people", t.fPeople], ["cars", t.fCars], ["animals", t.fAnimals], ["rang", t.fRang]];
+  const f = [["all", t.all], ["unknown", t.fUnknown], ["people", t.fPeople], ["cars", t.fCars], ["animals", t.fAnimals], ["rang", t.fRang]];
   const list = S.visits.filter(visitMatches);
-  const names = S.settings.household || [];
+  const days = [];
+  for (const v of list) {
+    const key = new Date(v.start).toDateString();
+    if (!days.length || days[days.length - 1].key !== key) days.push({ key, label: dayLabel(v.start), items: [] });
+    days[days.length - 1].items.push(v);
+  }
   return `<div class="filters">${f.map(([k, l]) => `<button class="${filter === k ? "on" : ""}" data-filter="${k}">${l}</button>`).join("")}</div>
-    ${list.length ? list.map((v) => {
-      const unknown = (v.people || []).some((p) => !p.name || p.maybe)
-        || (!(v.people || []).length && ((v.kinds || []).includes("person") || (v.labels || []).includes("person") || v.rang));
-      // "Who is it?": with a usable face it teaches it; without one a name only names the visit
-      const teach = unknown && (v.teachable || S.settings.faces) ? `<button class="primary" data-who="${esc(v.id)}">${t.itsWho}</button>` : "";
-      const hasFiles = (v.clips || []).length || v.picture_ready;
-      // "Ikke X?" for each sure name (several people: one each)
-      const sureAll = [...new Set((v.people || []).filter((p) => p.name && !p.maybe).map((p) => p.name))];
-      const notBtn = sureAll.map((nm) => `<button data-notname="${esc(v.id)}" data-name="${esc(nm)}">${fmt(t.notX, { n: nm })}</button>`).join("");
-      const actions = teach || hasFiles || notBtn ? `<div class="actions">${teach}${notBtn}${hasFiles ? `<button class="danger" data-delvisit="${esc(v.id)}">${t.delVisit}</button>` : ""}</div>` : "";
-      return `<div class="card visit">
-        ${v.picture_ready && !(v.clips || []).length ? `<img class="pic" alt="" loading="lazy" src="api/visit/${esc(v.id)}.jpg">` : ""}
-        <div class="row" style="margin-top:${v.picture_ready || (v.clips || []).length ? 10 : 0}px"><div class="grow"><div class="when">${clock(v.start)}</div>
-        <div class="path muted">${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div></div></div>
-        <div>${visitWho(v)}</div>
-        ${(v.clips || []).map((c, i) => `<video controls playsinline preload="none" ${i === 0 && v.picture_ready ? `poster="api/visit/${esc(v.id)}.jpg"` : ""} src="api/clip/${esc(c.id)}.mp4"></video>`).join("")}
-        ${v.deleted ? `<div class="muted small" style="margin-top:6px">${t.clipDeleted}</div>` : ""}
-        ${actions}
-      </div>`;
-    }).join("") : `<div class="empty">${t.noVisits}</div>`}`;
+    ${days.length ? `<div class="vdays">${days.map((d) => `<section class="vday" data-key="${esc(d.key)}"><h2>${esc(d.label)}</h2>
+      <div class="vlist">${d.items.map(visitRow).join("")}</div></section>`).join("")}</div>` : `<div class="empty">${t.noVisits}</div>`}`;
+}
+
+/** A visit's sheet: ONE player (a button per clip/camera to switch), the time, the cameras, who - and what can be done. */
+function openVisit(vid, clipIndex = 0) {
+  const v = S.visits.find((x) => x.id === vid);
+  if (!v) { toast(t.visitGone); return; }
+  const clips = v.clips || [];
+  const camName = (sn) => ((v.cameras || []).find((c) => c.sn === sn) || {}).name || "";
+  const i = Math.min(clipIndex, Math.max(0, clips.length - 1));
+  const poster = v.picture_ready ? ` poster="api/visit/${esc(v.id)}.jpg"` : "";
+  const media = clips.length ? `<video id="vplayer" controls playsinline preload="metadata"${poster} src="api/clip/${esc(clips[i].id)}.mp4"></video>`
+    : v.picture_ready ? `<img class="vpic" alt="" src="api/visit/${esc(v.id)}.jpg">` : "";
+  const seg = clips.length > 1 ? `<div class="seg">${clips.map((c, k) => `<button class="${k === i ? "on" : ""}" data-vclip="${k}" data-vid="${esc(v.id)}">${esc(camName(c.sn) || `${t.clip} ${k + 1}`)}</button>`).join("")}</div>` : "";
+  const sure = [...new Set((v.people || []).filter((p) => p.name && !p.maybe).map((p) => p.name))];
+  const acts = [isUnknown(v) && (v.teachable || S.settings.faces) ? `<button class="primary" data-who="${esc(v.id)}">${t.itsWho}</button>` : "",
+    ...sure.map((nm) => `<button data-notname="${esc(v.id)}" data-name="${esc(nm)}">${fmt(t.notX, { n: nm })}</button>`),
+    clips.length || v.picture_ready ? `<button class="danger" data-delvisit="${esc(v.id)}">${t.delVisitSheet}</button>` : ""].join("");
+  $("#sheet").innerHTML = `<div class="panel vsheet">${media}${seg}
+    <div class="vmeta"><b>${dayLabel(v.start)} ${hhmm(v.start)}</b><div class="muted vpath">${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div>
+      <div class="chips" style="margin-top:6px">${visitWho(v)}</div>${v.deleted ? `<div class="muted small">${t.clipDeleted}</div>` : ""}</div>
+    ${acts ? `<div class="actions">${acts}</div>` : ""}<div class="actions"><button data-close>${t.close}</button></div></div>`;
+  $("#sheet").hidden = false;
+}
+
+/* People: a card per person - their newest learnt face (or initial), presence, how well the face is known. */
+function personStats(n) {
+  const c = (S.people.taught || {})[n] || { total: (S.people.prints || {})[n] || 0, night: 0 };
+  const total = c.total || 0, night = c.night || 0, day = Math.max(0, total - night);
+  const nudge = !total ? t.nudgeFirst : !night ? t.nudgeNight : total < 5 ? t.nudgeMore : "";
+  return { total, night, day, nudge, dayPct: Math.min(100, Math.round((day / 4) * 100)), nightPct: night ? 100 : 0 };
+}
+
+function presenceText(n) {
+  const p = (S.presence || {})[n];
+  if (!p || p.home === null || p.home === undefined) return "";
+  if (!p.home) return t.away;
+  return p.when ? fmt(t.homeSeen, { t: hhmm(Date.parse(p.when)), c: p.camera || "" }).replace(/&amp;/g, "&").replace(/ ved $| at $/, "") : t.home;
+}
+
+function avatar(n, big = false) {
+  const face = ((S.people.gallery || {})[n] || []).find((g) => g.picture);
+  return face ? `<span class="avatar${big ? " big" : ""}"><img alt="" src="api/learnt/${esc(face.id)}.jpg"></span>`
+    : `<span class="avatar initial${big ? " big" : ""}">${esc((n || "?").charAt(0).toUpperCase())}</span>`;
 }
 
 function pagePeople() {
   const names = S.settings.household || [];
-  const taught = S.people.taught || {};
   return `<h2>${t.household}</h2>
-    ${names.length ? names.map((n) => {
-      const c = taught[n] || { total: (S.people.prints || {})[n] || 0, night: 0 };
-      const day = Math.max(0, (c.total || 0) - (c.night || 0));
-      const nudge = !c.total ? t.nudgeFirst : !c.night ? t.nudgeNight : (c.total || 0) < 5 ? t.nudgeMore : "";
-      const gal = ((S.people.gallery || {})[n] || []).filter((g) => g.picture);
-      const galHtml = gal.length ? `<div class="gallery">${gal.map((g) => `<span class="thumb"><img alt="" loading="lazy" src="api/learnt/${esc(g.id)}.jpg"><button class="x" data-delprint="${esc(g.id)}" data-pname="${esc(n)}" aria-label="${t.remove}">×</button></span>`).join("")}</div>` : "";
-      return `<div class="card"><div class="row"><div class="grow"><b>${esc(n)}</b><div class="muted small">${fmt(t.learnt, { n: c.total || 0, d: day, nt: c.night || 0 })}</div>
-        ${nudge ? `<div class="small" style="color:var(--warn);margin-top:4px">${nudge}</div>` : ""}</div></div>
-        ${galHtml}<div class="actions"><label class="btn upload">${t.addPhoto}<input type="file" accept="image/*" multiple data-photo="${esc(n)}" hidden></label>
-          <button data-rename="${esc(n)}">${t.rename}</button><button class="danger" data-forget="${esc(n)}">${t.remove}</button></div></div>`;
-    }).join("") : `<div class="card muted">${t.noPeople}</div>`}
-    <div class="card"><div class="row"><input id="newname" type="text" placeholder="${t.addName}" autocomplete="off" maxlength="40"><button class="primary" id="addname">${t.add}</button></div></div>
+    ${names.length ? `<div class="pgrid">${names.map((n) => {
+      const st = personStats(n), pres = presenceText(n);
+      return `<div class="pcard" data-key="${esc(n)}" data-person="${esc(n)}" role="button" tabindex="0">${avatar(n)}
+        <b class="pname">${esc(n)}</b>${pres ? `<span class="pres ${((S.presence || {})[n] || {}).home ? "home" : ""}">${esc(pres)}</span>` : ""}
+        <div class="known"><i class="d" style="width:${st.dayPct * 0.75}%"></i><i class="n" style="width:${st.nightPct * 0.25}%"></i></div>
+        <span class="muted tiny">${fmt(t.learntShort, { n: st.total, nt: st.night })}</span>${st.nudge ? `<span class="nudge">${st.nudge}</span>` : ""}</div>`;
+    }).join("")}</div>` : `<div class="card muted">${t.noPeople}</div>`}
+    <div class="card"><div class="row"><input id="newname" type="text" placeholder="${t.addName}" autocomplete="off" maxlength="40"><button class="primary" id="addname">${t.addPerson}</button></div></div>
     <p class="muted small" style="margin:6px 4px">${t.howTeach}</p>`;
+}
+
+/** A person's sheet: the learnt faces (× to delete), add a picture, rename/remove, their last visits. */
+function openPerson(n) {
+  const st = personStats(n), pres = presenceText(n);
+  const gal = ((S.people.gallery || {})[n] || []).filter((g) => g.picture);
+  const visits = S.visits.filter((v) => (v.people || []).some((p) => p.name === n && !p.maybe)).slice(0, 5);
+  $("#sheet").innerHTML = `<div class="panel"><div class="row" style="gap:14px">${avatar(n, true)}<div class="grow"><h3 style="margin:0">${esc(n)}</h3>
+      ${pres ? `<div class="muted small">${esc(pres)}</div>` : ""}<div class="muted small">${fmt(t.learnt, { n: st.total, d: st.day, nt: st.night })}</div></div></div>
+    ${st.nudge ? `<p class="nudge">${st.nudge}</p>` : ""}
+    <h2>${t.learntFaces}</h2>${gal.length ? `<div class="gallery">${gal.map((g) => `<span class="thumb"><img alt="" loading="lazy" src="api/learnt/${esc(g.id)}.jpg"><button class="x" data-delprint="${esc(g.id)}" data-pname="${esc(n)}" aria-label="${t.remove}">×</button></span>`).join("")}</div>` : `<p class="muted small">${t.noFacesYet}</p>`}
+    <div class="actions"><label class="btn upload">${t.addPhoto}<input type="file" accept="image/*" multiple data-photo="${esc(n)}" hidden></label>
+      <button data-rename="${esc(n)}">${t.rename}</button><button class="danger" data-forget="${esc(n)}">${t.removePerson}</button></div>
+    ${visits.length ? `<h2>${t.lastVisits}</h2><div class="vlist">${visits.map(visitRow).join("")}</div>` : ""}
+    <div class="actions"><button data-close>${t.close}</button></div></div>`;
+  $("#sheet").hidden = false;
 }
 
 function pageCars() {
@@ -539,6 +614,22 @@ function morph(from, to) {
     if (sel) from.value = sel.value;
   }
   if (from.nodeName === "VIDEO" || from.nodeName === "IMG") return;  // (their attributes are enough: the picture isn't reloaded)
+  const kb = [...to.children];
+  const onlyKeyed = [...to.childNodes].every((n) => (n.nodeType === 1 ? n.dataset && n.dataset.key : n.nodeType === 3 && !n.nodeValue.trim()));
+  if (kb.length && onlyKeyed) {
+    // rows with a key (a visit, a person): matched by it, not by place - a new visit on top doesn't reload every thumbnail
+    const old = new Map([...from.children].filter((c) => c.dataset && c.dataset.key).map((c) => [c.dataset.key, c]));
+    kb.forEach((n, i) => {
+      const was = old.get(n.dataset.key);
+      if (was) { old.delete(n.dataset.key); morph(was, n); } else { /* new */ }
+      const el = was && was.isConnected ? was : n;
+      if (from.children[i] !== el) from.insertBefore(el, from.children[i] || null);
+    });
+    for (const rest of old.values()) rest.remove();
+    while (from.children.length > kb.length) from.lastElementChild.remove();
+    for (const node of [...from.childNodes]) if (node.nodeType !== 1) node.remove();
+    return;
+  }
   const a = [...from.childNodes], b = [...to.childNodes];
   for (let i = 0; i < b.length; i++) {
     if (i < a.length) morph(a[i], b[i]);
@@ -793,7 +884,9 @@ function route() {
   route.done = id;
   tab = "visits";
   render();
-  openWho(id);
+  const v = S.visits.find((x) => x.id === id);
+  // (the notification's "Vælg…": straight to naming when someone is still unknown; else the visit's own sheet)
+  if (v && isUnknown(v)) openWho(id); else openVisit(id);
 }
 
 /* ---------- guide ---------- */
@@ -900,6 +993,10 @@ async function openCompre() {
 
 document.addEventListener("click", async (ev) => {
   const el = ev.target.closest("button, a");
+  const row = !el && ev.target.closest("[data-visitrow]");
+  if (row) { openVisit(row.dataset.visitrow); return; }
+  const card = !el && ev.target.closest("[data-person]");
+  if (card && !ev.target.closest("label")) { openPerson(card.dataset.person); return; }
   if (!el) {
     if (ev.target.id === "sheet") closeSheet();
     return;
@@ -909,6 +1006,7 @@ document.addEventListener("click", async (ev) => {
   if (d.filter) { filter = d.filter; render(); return; }
   if (d.live) { openLive(d.live); return; }
   if ("close" in d) { closeSheet(); return; }
+  if (d.vclip !== undefined && d.vid) { openVisit(d.vid, Number(d.vclip)); const p = $("#vplayer"); if (p) p.play().catch(() => {}); return; }
   if (d.who) { openWho(d.who); return; }
   if (d.notname) { openWho(d.notname, d.name); return; }
   if (d.face !== undefined && el.classList.contains("facebtn")) {
