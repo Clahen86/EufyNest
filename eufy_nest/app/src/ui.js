@@ -34,6 +34,20 @@ async function json(req) {
   return b ? JSON.parse(b) : {};
 }
 
+/** ffmpeg: clips one after the other, each scaled and padded to 1280x720 at 15 fps (the cameras' sizes differ), no sound. */
+function joinClips(ffmpeg, files, out) {
+  const scale = files.map((_f, i) => `[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=15[v${i}]`).join(";");
+  const args = ["-v", "error", "-y", ...files.flatMap((f) => ["-i", f]), "-filter_complex", `${scale};${files.map((_f, i) => `[v${i}]`).join("")}concat=n=${files.length}:v=1:a=0[v]`,
+    "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-movflags", "+faststart", "-f", "mp4", out];
+  return new Promise((ok, fail) => {
+    const { spawn } = require("node:child_process");
+    const p = spawn(ffmpeg, args, { stdio: "ignore" });
+    try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    p.on("exit", (code) => (code === 0 ? ok() : fail(new Error(`ffmpeg ${code}`))));
+    p.on("error", fail);
+  });
+}
+
 class Ui {
   /**
    * @param {object} ctx  bridge, rt (Runtime), settings, api (its mirror, uiAction, settingsChanged), status, version,
@@ -121,6 +135,13 @@ class Ui {
     if (m && ID.test(m[1])) return this._file(req, res, this._faceFile(m[1], Number(url.searchParams.get("i") || 0)), "image/jpeg");
     m = /^\/api\/learnt\/([A-Za-z0-9]{4,40})\.jpg$/.exec(p);
     if (m && rt.faces.bank && rt.faces.bank.thumb) return this._file(req, res, rt.faces.bank.thumb(m[1]), "image/jpeg");
+    m = /^\/api\/visitclip\/([^/]+)\.mp4$/.exec(p);
+    if (m && ID.test(m[1])) {
+      // "Hele besøget": the visit's clips from several cameras as one video, in time order - made the first time it's asked
+      let f = null;
+      try { f = await this._joined(m[1]); } catch (e) { send(res, 500, { error: String(e.message || e) }); return; }
+      return this._file(req, res, f, "video/mp4");
+    }
     m = /^\/api\/clip\/([^/]+)\.mp4$/.exec(p);
     if (m && ID.test(m[1])) return this._file(req, res, rt.store.file(m[1]), "video/mp4");
     if (p === "/api/frigate" && req.method === "GET") return this._frigate(res);
@@ -189,6 +210,29 @@ class Ui {
       for (const f of pnd.faces) { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } }
     }
     send(res, 200, { status: body.i === null || body.i === undefined ? "skipped" : "taught", state: this.state() });
+  }
+
+  /**
+   * The whole visit as one video: its clips in time order, each scaled to a common size (the cameras differ), kept next to
+   * the clips as <visit>-all.mp4 (it counts toward the storage cap and goes with the visit). Made once; asked again while
+   * it's being made: the same wait.
+   */
+  async _joined(visitId) {
+    const { rt } = this.c;
+    const raw = rt.visits.raw ? rt.visits.raw(visitId) : null;
+    if (!raw) return null;
+    const clips = [...(raw.clips || [])].sort((a, b) => (a.start || 0) - (b.start || 0)).map((c) => rt.store.file(c.id)).filter((f) => f && fs.existsSync(f));
+    if (clips.length < 2) return clips[0] || null;
+    const out = rt.store.file(`${visitId}-all`);
+    if (fs.existsSync(out)) return out;
+    this.joining = this.joining || new Map();
+    if (!this.joining.has(visitId)) {
+      const make = this.c.joinFn ? this.c.joinFn(clips, `${out}.tmp`) : joinClips(this.c.ffmpeg || "ffmpeg", clips, `${out}.tmp`);
+      this.joining.set(visitId, make.then(() => { fs.renameSync(`${out}.tmp`, out); return out; })
+        .catch((e) => { try { fs.unlinkSync(`${out}.tmp`); } catch (_e) { /* none */ } throw e; })
+        .finally(() => this.joining.delete(visitId)));
+    }
+    return this.joining.get(visitId);
   }
 
   /** The visit's face picture (what teaching would use) - for the page's "Who is it?". */

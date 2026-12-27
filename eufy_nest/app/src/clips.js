@@ -54,7 +54,8 @@ class ClipStore {
     for (const id of clipIds) this.removeClip(id);
     const pic = this.file(visitId, "jpg");
     if (pic) this._rm(pic);
-    for (const x of this.files()) if (x.name.startsWith(`${visitId}-`) && x.name.endsWith(".jpg")) this._rm(x.path);
+    // its pictures, and the whole visit's joined clip (<visit>-all.mp4)
+    for (const x of this.files()) if (x.name.startsWith(`${visitId}-`) && (x.name.endsWith(".jpg") || x.name === `${visitId}-all.mp4`)) this._rm(x.path);
     return Math.max(0, before - this.bytes());
   }
 

@@ -8,6 +8,7 @@ const T = {
     signal: ["Intet signal", "Svagt signal", "Godt signal", "Stærkt signal", "Fuldt signal"],
     live: "Live", close: "Luk", liveLeft: "Stopper om {s} sek. for at spare batteriet", liveMains: "Fast strøm – ingen tidsgrænse", liveStart: "Henter live …", liveFailed: "Kameraet svarede ikke. Prøv igen om lidt.", liveNoHa: "Live kan ikke åbnes her. Åbn live fra kortet på dit dashboard.", liveEnded: "Live er stoppet for at spare batteriet.",
     noCams: "Ingen kameraer endnu. Er appen logget ind hos Eufy?",
+    searchPh: "Søg: navn, bil, kamera, i dag, dyr …", noMatch: "Ingen besøg passer på søgningen.",
     all: "Alle", fUnknown: "Ukendte", fPackages: "Pakker", pkgDelivered: "Pakke leveret", pkgTaken: "Pakke taget", pkgStranded: "Pakke ligger der stadig", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
     likely: "sandsynligvis", carUnknown: "Bil, ukendt plade", and: "og", clip: "Klip",
     cv: { soon: "Syn snart", nextInspection: "Næste syn", inDays: "om {n} dage", hp: "hk", firstReg: "Første registrering", fuel: "Drivmiddel",
@@ -27,6 +28,8 @@ const T = {
     itsWho: "Hvem er det?", itsX: "Det er {n}", taught: "Lært: {n} ✓", newPerson: "Ny person…", noFace: "Kunne ikke finde et ansigt i klippet.",
     addPhoto: "Tilføj billede", photoBusy: "Lærer billede {i} af {n} …", photoDone: "{k} af {n} lært", photoNone: "Intet tydeligt ansigt i billedet",
     photoWhich: "Hvilket ansigt?", photoNoneOf: "Ingen af dem", photoBig: "Billedet er for stort (højst 10 MB)", photoBad: "Filen kunne ikke læses som et billede",
+    wholeVisit: "Hele besøget",
+    tl: { title: "Dagen", home: "Hjem", out: "Ud", seen: "Set", none: "Intet set den dag." },
     addPersonVisit: "Tilføj person", noFaceOpt: "Uden ansigt", unknownShort: "Ukendt",
     notX: "Ikke {n}?", pickFace: "Tryk på ansigtet – så navnet:", unknownBtn: "Ukendt",
     correctTxt: "Det, der blev lært om {n} fra dette besøg, fjernes. Vælg det rigtige navn.", corrected: "Rettet – ikke {n}",
@@ -113,6 +116,7 @@ const T = {
     signal: ["No signal", "Weak signal", "Good signal", "Strong signal", "Full signal"],
     live: "Live", close: "Close", liveLeft: "Stops in {s} s to save the battery", liveMains: "Mains – no time limit", liveStart: "Getting live …", liveFailed: "The camera didn't answer. Try again in a moment.", liveNoHa: "Live can't be opened here. Open live from the card on your dashboard.", liveEnded: "Live stopped to save the battery.",
     noCams: "No cameras yet. Is the app logged in to Eufy?",
+    searchPh: "Search: name, car, camera, today, animal …", noMatch: "No visits match the search.",
     all: "All", fUnknown: "Unknown", fPackages: "Packages", pkgDelivered: "Package delivered", pkgTaken: "Package taken", pkgStranded: "Package still there", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
     likely: "probably", carUnknown: "Car, plate unknown", and: "and", clip: "Clip",
     cv: { soon: "Inspection soon", nextInspection: "Next inspection", inDays: "in {n} days", hp: "hp", firstReg: "First registered", fuel: "Fuel",
@@ -132,6 +136,8 @@ const T = {
     itsWho: "Who is it?", itsX: "It's {n}", taught: "Learnt: {n} ✓", newPerson: "New person…", noFace: "Couldn't find a face in the clip.",
     addPhoto: "Add picture", photoBusy: "Learning picture {i} of {n} …", photoDone: "{k} of {n} learnt", photoNone: "No clear face in the picture",
     photoWhich: "Which face?", photoNoneOf: "None of them", photoBig: "The picture is too big (at most 10 MB)", photoBad: "The file couldn't be read as a picture",
+    wholeVisit: "Whole visit",
+    tl: { title: "The day", home: "Home", out: "Out", seen: "Seen", none: "Nothing seen that day." },
     addPersonVisit: "Add person", noFaceOpt: "No face", unknownShort: "Unknown",
     notX: "Not {n}?", pickFace: "Tap the face – then the name:", unknownBtn: "Unknown",
     correctTxt: "What was learnt about {n} from this visit is removed. Pick the right name.", corrected: "Corrected – not {n}",
@@ -226,6 +232,7 @@ const ICONS = {
 let S = null;          // the add-on's state
 let tab = "cams";
 let filter = "all";
+let query = "";  // the Visits page's search
 let lang = "en";
 let t = T.en;
 let guideStep = 0;
@@ -461,29 +468,36 @@ function visitRow(v) {
 function pageVisits() {
   const f = [["all", t.all], ["unknown", t.fUnknown], ["people", t.fPeople], ["cars", t.fCars], ["animals", t.fAnimals], ["rang", t.fRang],
     ...(S.visits.some(hasPackage) ? [["packages", t.fPackages]] : [])];  // (packages: only once there is a package visit)
-  const list = S.visits.filter(visitMatches);
+  const terms = searchTerms(query);
+  const list = S.visits.filter(visitMatches).filter((v) => !terms.length || visitMatchesSearch(v, terms, { cars: S.cars || [] }))
+    .sort((a, b) => (b.start || 0) - (a.start || 0));  // (newest first - each day once)
   const days = [];
   for (const v of list) {
     const key = new Date(v.start).toDateString();
     if (!days.length || days[days.length - 1].key !== key) days.push({ key, label: dayLabel(v.start), items: [] });
     days[days.length - 1].items.push(v);
   }
-  return `<div class="filters">${f.map(([k, l]) => `<button class="${filter === k ? "on" : ""}" data-filter="${k}">${l}</button>`).join("")}</div>
+  return `<div class="searchbox"><input id="vsearch" type="search" autocomplete="off" placeholder="${t.searchPh}" value="${esc(query)}"></div>
+    <div class="filters">${f.map(([k, l]) => `<button class="${filter === k ? "on" : ""}" data-filter="${k}">${l}</button>`).join("")}</div>
     ${days.length ? `<div class="vdays">${days.map((d) => `<section class="vday" data-key="${esc(d.key)}"><h2>${esc(d.label)}</h2>
-      <div class="vlist">${d.items.map(visitRow).join("")}</div></section>`).join("")}</div>` : `<div class="empty">${t.noVisits}</div>`}`;
+      <div class="vlist">${d.items.map(visitRow).join("")}</div></section>`).join("")}</div>` : `<div class="empty">${terms.length ? t.noMatch : t.noVisits}</div>`}`;
 }
 
 /** A visit's sheet: ONE player (a button per clip/camera to switch), the time, the cameras, who - and what can be done. */
-function openVisit(vid, clipIndex = 0) {
+function openVisit(vid, clipIndex = null) {
   const v = S.visits.find((x) => x.id === vid);
   if (!v) { toast(t.visitGone); return; }
   const clips = v.clips || [];
   const camName = (sn) => ((v.cameras || []).find((c) => c.sn === sn) || {}).name || "";
-  const i = Math.min(clipIndex, Math.max(0, clips.length - 1));
+  // clips from two or more cameras: "Hele besøget" first - one video of them all, in time order
+  const multi = new Set(clips.map((c) => c.sn)).size >= 2;
+  const all = multi && clipIndex === "all";
+  const i = all ? 0 : Math.min(Number(clipIndex) || 0, Math.max(0, clips.length - 1));
   const poster = v.picture_ready ? ` poster="api/visit/${esc(v.id)}.jpg"` : "";
-  const media = clips.length ? `<video id="vplayer" controls playsinline preload="metadata"${poster} src="api/clip/${esc(clips[i].id)}.mp4"></video>`
+  const src = all ? `api/visitclip/${esc(v.id)}.mp4` : clips.length ? `api/clip/${esc(clips[i].id)}.mp4` : "";
+  const media = clips.length ? `<video id="vplayer" controls playsinline preload="metadata"${poster} src="${src}"></video>`
     : v.picture_ready ? `<img class="vpic" alt="" src="api/visit/${esc(v.id)}.jpg">` : "";
-  const seg = clips.length > 1 ? `<div class="seg">${clips.map((c, k) => `<button class="${k === i ? "on" : ""}" data-vclip="${k}" data-vid="${esc(v.id)}">${esc(camName(c.sn) || `${t.clip} ${k + 1}`)}</button>`).join("")}</div>` : "";
+  const seg = clips.length > 1 ? `<div class="seg">${multi ? `<button class="${all ? "on" : ""}" data-vclip="all" data-vid="${esc(v.id)}">${t.wholeVisit}</button>` : ""}${clips.map((c, k) => `<button class="${!all && k === i ? "on" : ""}" data-vclip="${k}" data-vid="${esc(v.id)}">${esc(camName(c.sn) || `${t.clip} ${k + 1}`)}</button>`).join("")}</div>` : "";
   const sure = [...new Set((v.people || []).filter((p) => p.name && !p.maybe).map((p) => p.name))];
   // every face found: its name (or "Ukendt") under it - tap it to name or correct that face
   const fnames = v.face_names || [];
@@ -536,7 +550,38 @@ function pagePeople() {
     <p class="muted small" style="margin:6px 4px">${t.howTeach}</p>`;
 }
 
-/** A person's sheet: the learnt faces (× to delete), add a picture, rename/remove, their last visits. */
+/**
+ * A person's day: "Hjem 15.40 · Fordør", "Ud 18.20", "Set 21.00 · Baghave" - from the visits with their name and their
+ * home/away changes (when home/away is on). A change within 3 minutes of a visit at the same time is one entry (it opens
+ * the visit). dayOffset 0 = today, 1 = yesterday.
+ */
+function personTimeline(n, dayOffset = 0) {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const from = start.getTime() - dayOffset * 864e5, to = from + 864e5;
+  const visits = S.visits.filter((v) => v.start >= from && v.start < to && (v.people || []).some((p) => p.name === n && !p.maybe));
+  const out = visits.map((v) => ({ at: v.start, kind: "seen", cam: ((v.cameras || [])[(v.cameras || []).length - 1] || {}).name, vid: v.id }));
+  for (const c of (((S.presence || {})[n] || {}).changes || [])) {
+    const at = Date.parse(c.when);
+    if (!(at >= from && at < to)) continue;
+    const near = out.find((e) => e.kind === "seen" && Math.abs(e.at - at) < 180e3);
+    if (near) { near.kind = c.home ? "home" : "out"; near.cam = c.camera || near.cam; }
+    else out.push({ at, kind: c.home ? "home" : "out", cam: c.camera || null, vid: null });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+function timelineHtml(n, dayOffset) {
+  const items = personTimeline(n, dayOffset);
+  const L = t.tl;
+  return `<div class="seg tlseg"><button class="${dayOffset === 0 ? "on" : ""}" data-tlday="0" data-pname="${esc(n)}">${t.today}</button>
+      <button class="${dayOffset === 1 ? "on" : ""}" data-tlday="1" data-pname="${esc(n)}">${t.yesterday}</button></div>
+    ${items.length ? `<div class="vlist tl">${items.map((e) => `<div class="tlrow ${e.vid ? "" : "novisit"}" ${e.vid ? `data-visitrow="${esc(e.vid)}" role="button" tabindex="0"` : ""}>
+      <span class="tldot ${e.kind}"></span><b>${L[e.kind]}</b><span class="tltime">${hhmm(e.at)}</span>${e.cam ? `<span class="muted">· ${esc(e.cam)}</span>` : ""}</div>`).join("")}</div>`
+      : `<p class="muted small">${L.none}</p>`}`;
+}
+
+/** A person's sheet: the learnt faces (× to delete), add a picture, rename/remove, their day, their last visits. */
+let personDay = 0;
 function openPerson(n) {
   const st = personStats(n), pres = presenceText(n);
   const gal = ((S.people.gallery || {})[n] || []).filter((g) => g.picture);
@@ -547,6 +592,7 @@ function openPerson(n) {
     <h2>${t.learntFaces}</h2>${gal.length ? `<div class="gallery">${gal.map((g) => `<span class="thumb"><img alt="" loading="lazy" src="api/learnt/${esc(g.id)}.jpg"><button class="x" data-delprint="${esc(g.id)}" data-pname="${esc(n)}" aria-label="${t.remove}">×</button></span>`).join("")}</div>` : `<p class="muted small">${t.noFacesYet}</p>`}
     <div class="actions"><label class="btn upload">${t.addPhoto}<input type="file" accept="image/*" multiple data-photo="${esc(n)}" hidden></label>
       <button data-rename="${esc(n)}">${t.rename}</button><button class="danger" data-forget="${esc(n)}">${t.removePerson}</button></div>
+    <h2>${t.tl.title}</h2><div id="tlbox">${timelineHtml(n, personDay)}</div>
     ${visits.length ? `<h2>${t.lastVisits}</h2><div class="vlist">${visits.map(visitRow).join("")}</div>` : ""}
     <div class="actions"><button data-close>${t.close}</button></div></div>`;
   $("#sheet").hidden = false;
@@ -592,6 +638,7 @@ function openCar(plate) {
       ${row(L.mot, c.mot_status)}${row(L.tax, c.tax_status)}</div>
     <div class="actions"><button data-carfix="${esc(c.plate)}">${t.fixPlate}</button><button data-carlookup="${esc(c.plate)}">${t.lookup}</button>
       <button data-carrename="${esc(c.plate)}" data-name="${esc(c.name)}">${t.rename}</button><button class="danger" data-carforget="${esc(c.plate)}">${t.remove}</button></div>
+    <h2>${t.tl.title}</h2><div id="tlbox">${timelineHtml(n, personDay)}</div>
     ${visits.length ? `<h2>${t.lastVisits}</h2><div class="vlist">${visits.map(visitRow).join("")}</div>` : ""}
     <div class="actions"><button data-close>${t.close}</button></div></div>`;
   $("#sheet").hidden = false;
@@ -1104,7 +1151,8 @@ document.addEventListener("click", async (ev) => {
   if (d.filter) { filter = d.filter; render(); return; }
   if (d.live) { openLive(d.live); return; }
   if ("close" in d) { closeSheet(); return; }
-  if (d.vclip !== undefined && d.vid) { openVisit(d.vid, Number(d.vclip)); const p = $("#vplayer"); if (p) p.play().catch(() => {}); return; }
+  if (d.vclip !== undefined && d.vid) { openVisit(d.vid, d.vclip === "all" ? "all" : Number(d.vclip)); const p = $("#vplayer"); if (p) p.play().catch(() => {}); return; }
+  if (d.tlday !== undefined && d.pname) { personDay = Number(d.tlday); const b = $("#tlbox"); if (b) b.innerHTML = timelineHtml(d.pname, personDay); return; }
   if (d.addperson) { openWho(d.addperson, null, null, true); return; }
   if (d.vface !== undefined && d.vid) { const k = Number(d.vface); if (d.fname) openWho(d.vid, d.fname, k); else openWho(d.vid, null, k); return; }
   if (d.who) { openWho(d.who); return; }
@@ -1293,6 +1341,7 @@ document.addEventListener("change", async (ev) => {
 
 document.addEventListener("input", (ev) => {
   const el = ev.target;
+  if (el.id === "vsearch") { query = el.value; clearTimeout(window.__qt); window.__qt = setTimeout(render, 150); return; }
   if (el.dataset && el.dataset.ptype === "number") { const o = document.getElementById(`pv-${el.dataset.prop}`); if (o) o.textContent = el.value; }
 });
 

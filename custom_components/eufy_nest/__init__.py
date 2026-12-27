@@ -415,7 +415,8 @@ async def mirror(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
         who = st.attributes.get("person")
         if who and "(EufyNest)" in str(st.attributes.get("friendly_name") or ""):
             presence[who] = {"home": st.state == "home" if st.state in ("home", "not_home") else None,
-                             "when": st.attributes.get("when"), "camera": st.attributes.get("last_seen")}
+                             "when": st.attributes.get("when"), "camera": st.attributes.get("last_seen"),
+                             "changes": list(st.attributes.get("changes") or [])[-20:]}
     try:
         await rt.client.call("mirror", data={
             "phones": phones, "cars": cars, "taught": dict(rt.teacher.counts if rt.teacher else {}), "presence": presence,

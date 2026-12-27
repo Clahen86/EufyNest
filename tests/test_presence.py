@@ -102,3 +102,15 @@ async def test_options_camera_roles(hass, addon):
     await hass.async_block_till_done()
     assert entry.options["presence"] is True
     assert entry.options["camera_roles"] == {CAM: "outside_in", BELL: "door", MAINS: "none"}
+
+
+def test_0180_the_tracker_keeps_its_home_away_changes_for_the_timeline():
+    from types import SimpleNamespace
+
+    from custom_components.eufy_nest.device_tracker import EufyNestPresence
+
+    t = EufyNestPresence(SimpleNamespace(entry_id="x"), "Anna")
+    t.seen("home", {"camera": "Fordør"})
+    t.seen("home", {"camera": "Fordør"})
+    t.seen("not_home", {"camera": "Indkørsel"})
+    assert [(c["home"], c["camera"]) for c in t._changes] == [(True, "Fordør"), (False, "Indkørsel")], "only changes, in order"

@@ -34,7 +34,7 @@ class Pipeline {
     this.detectOn = () => !!this.detector;  // (the runtime says when detection is on)
     bridge.on("snapshot", (sn) => { this.visits.picture(sn); this._keepPicture(); });
     visits.on("visit", (v) => { if (v.open) this._keepPicture(v); });
-    if (queue) queue.on("clip", (c) => { if (c.visit) visits.clip(c.visit, { id: c.id, sn: c.sn, seconds: c.seconds, bytes: c.bytes }); });
+    if (queue) queue.on("clip", (c) => { if (c.visit) visits.clip(c.visit, { id: c.id, sn: c.sn, seconds: c.seconds, bytes: c.bytes, start: c.start }); });
     if (queue && detector) queue.afterSave = (clip, file) => this._detect(clip, file);
   }
 

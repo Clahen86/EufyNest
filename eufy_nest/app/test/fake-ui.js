@@ -154,7 +154,9 @@ function make(opts = {}) {
                        variant: "Pro Performance", fuel_type: en ? "Electric" : "El", power_kw: 150, hp: 204, first_registration: "2022-03-14", body: "Hatchback",
                        doors: 5, seats: 5, own_weight: 1772, total_weight: 2260, coupling: false, next_inspection: new Date(now + 40 * 864e5).toISOString().slice(0, 10) }],
               taught: { Anna: { total: 6, night: 1 }, [en ? "Ben" : "Bo"]: { total: 2, night: 0 } },
-              presence: { Anna: { home: true, when: new Date(now - 0.3 * H).toISOString(), camera: en ? "Front door" : "Fordør" }, [en ? "Ben" : "Bo"]: { home: false } } },
+              presence: { Anna: { home: true, when: new Date(now - 0.3 * H).toISOString(), camera: en ? "Front door" : "Fordør",
+                                  changes: [{ home: false, when: new Date(now - 6 * H).toISOString(), camera: en ? "Driveway" : "Indkørsel" },
+                                            { home: true, when: new Date(now - 1.5 * H - 60e3).toISOString(), camera: en ? "Front door" : "Fordør" }] }, [en ? "Ben" : "Bo"]: { home: false } } },
     actions,
     answers: {},  // (tests: what the integration answers per action)
     async uiAction(action, args) { actions.push([action, args]); return api.answers[action] || {}; },

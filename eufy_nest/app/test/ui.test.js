@@ -475,3 +475,25 @@ test("'Add person' on a visit without a face: the name goes on the visit, nothin
   assert.ok(!s.api.actions.some((a) => a[0] === "teach"), "nothing taught");
   await s.ui.close();
 });
+
+// ---- 0.18.0: the whole visit as one video ----
+
+test("'Whole visit': the clips joined in time order once, kept with the clips, gone with the visit", async () => {
+  const s = await serve();
+  const st = s.rt.store;
+  const v = s.visits.find((x) => x.id === "v-0001");
+  v.clips = [{ id: "c-0001", sn: "B", start: 2000 }, { id: "c-0002", sn: "A", start: 1000 }];
+  fs.writeFileSync(st.file("c-0002"), Buffer.alloc(100, 2));
+  const made = [];
+  s.ui.c.joinFn = async (files, out) => { made.push(files.map((f) => path.basename(f))); fs.writeFileSync(out, "JOINED"); };
+  const [a, b] = await Promise.all([fetch(`${s.base}/api/visitclip/v-0001.mp4`), fetch(`${s.base}/api/visitclip/v-0001.mp4`)]);
+  assert.equal(await a.text(), "JOINED");
+  assert.equal(await b.text(), "JOINED");
+  assert.deepEqual(made, [["c-0002.mp4", "c-0001.mp4"]], "made once, in time order");
+  await fetch(`${s.base}/api/visitclip/v-0001.mp4`);
+  assert.equal(made.length, 1, "kept: not made again");
+  assert.ok(fs.existsSync(st.file("v-0001-all")));
+  st.removeVisit("v-0001", ["c-0001", "c-0002"]);
+  assert.ok(!fs.existsSync(st.file("v-0001-all")), "gone with the visit");
+  await s.ui.close();
+});

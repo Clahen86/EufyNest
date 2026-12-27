@@ -66,6 +66,7 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
         self._uid = f"{entry.entry_id}_presence_{slug(name)}"
         self._home: bool | None = None
         self._info: dict[str, Any] = {}
+        self._changes: list[dict[str, Any]] = []  # the last home/away changes (for the person's timeline on the app's page)
 
     @property
     def unique_id(self) -> str:
@@ -88,7 +89,7 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
         lang = self.hass.config.language if self.hass else None
         # how well its face is taught: "lært 4 billeder (1 om natten)" - more are suggested until about 5, one at night
         return {"person": self.person, **self._info, "taught": count_text(c, lang), "taught_pictures": c.get("total", 0),
-                "taught_night": c.get("night", 0), "suggest_more": wants_more(c)}
+                "taught_night": c.get("night", 0), "suggest_more": wants_more(c), "changes": self._changes[-20:]}
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -97,9 +98,13 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
                 self._home = last.state == "home"
             self._info = {k: v for k, v in last.attributes.items()
                           if k in ("last_seen", "direction", "how", "confidence", "when", "uncertain")}
+            self._changes = list(last.attributes.get("changes") or [])[-20:]
 
     @callback
     def seen(self, state: str, info: dict[str, Any]) -> None:
+        if self._home != (state == "home"):
+            self._changes = (self._changes + [{"home": state == "home", "when": datetime.now(UTC).isoformat(timespec="seconds"),
+                                               "camera": info.get("camera")}])[-20:]
         self._home = state == "home"
         self._info = {"last_seen": info.get("camera"), "direction": info.get("direction"), "how": info.get("how"),
                       "confidence": info.get("confidence"), "when": datetime.now(UTC).isoformat(timespec="seconds"), "uncertain": None}
