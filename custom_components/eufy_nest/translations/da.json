@@ -97,6 +97,42 @@
           "events": "Eufys hændelsesliste",
           "none": "Ingen endnu"
         }
+      },
+      "person": {
+        "name": "Person"
+      },
+      "battery_temperature": {
+        "name": "Batteritemperatur"
+      },
+      "charging_status": {
+        "name": "Opladningsstatus"
+      },
+      "power_source": {
+        "name": "Strømkilde"
+      },
+      "last_charging_days": {
+        "name": "Dage siden opladning"
+      },
+      "events_since_charging": {
+        "name": "Hændelser siden opladning"
+      },
+      "recordings_since_charging": {
+        "name": "Optagelser siden opladning"
+      },
+      "false_events_since_charging": {
+        "name": "Falske alarmer siden opladning"
+      },
+      "working_days": {
+        "name": "Arbejdsdage"
+      },
+      "detected_events": {
+        "name": "Registrerede hændelser"
+      },
+      "recorded_events": {
+        "name": "Optagede hændelser"
+      },
+      "last_event": {
+        "name": "Seneste hændelse"
       }
     },
     "event": {
@@ -130,6 +166,216 @@
       },
       "faces": {
         "name": "Ansigtsgenkendelse"
+      },
+      "enabled": {
+        "name": "Tændt"
+      },
+      "motion_detection": {
+        "name": "Bevægelsesregistrering"
+      },
+      "detect_person": {
+        "name": "Personregistrering"
+      },
+      "detect_face": {
+        "name": "Ansigtsgenkendelse (Eufy)"
+      },
+      "detect_pet": {
+        "name": "Dyreregistrering"
+      },
+      "detect_vehicle": {
+        "name": "Bilregistrering"
+      },
+      "detect_other": {
+        "name": "Anden bevægelse"
+      },
+      "pet_detection": {
+        "name": "Dyreregistrering"
+      },
+      "sound_detection": {
+        "name": "Lydregistrering"
+      },
+      "audio_recording": {
+        "name": "Lydoptagelse"
+      },
+      "status_led": {
+        "name": "Status-LED"
+      },
+      "auto_night_vision": {
+        "name": "Automatisk nattesyn"
+      },
+      "anti_theft": {
+        "name": "Tyverialarm"
+      },
+      "light": {
+        "name": "Lys"
+      },
+      "microphone": {
+        "name": "Mikrofon"
+      },
+      "speaker": {
+        "name": "Højttaler"
+      },
+      "motion_tracking": {
+        "name": "Bevægelsessporing"
+      },
+      "wdr": {
+        "name": "WDR"
+      },
+      "end_clip_when_motion_stops": {
+        "name": "Stop klip når bevægelsen stopper"
+      },
+      "chime_indoor": {
+        "name": "Indendørs ringeklokke"
+      },
+      "chime_homebase": {
+        "name": "Ringelyd på HomeBase"
+      },
+      "notify_person": {
+        "name": "Eufy-besked: person"
+      },
+      "notify_pet": {
+        "name": "Eufy-besked: dyr"
+      },
+      "notify_vehicle": {
+        "name": "Eufy-besked: bil"
+      },
+      "notify_ring": {
+        "name": "Eufy-besked: ringer"
+      },
+      "notify_motion": {
+        "name": "Eufy-besked: bevægelse"
+      },
+      "notify_other": {
+        "name": "Eufy-besked: anden bevægelse"
+      },
+      "auto_end_alarm": {
+        "name": "Stop alarm automatisk"
+      },
+      "alarm_off_button": {
+        "name": "Sluk alarm med knap"
+      },
+      "notify_mode_app": {
+        "name": "Besked ved tilstandsskift: app"
+      },
+      "notify_mode_schedule": {
+        "name": "Besked ved tilstandsskift: tidsplan"
+      },
+      "notify_mode_geofence": {
+        "name": "Besked ved tilstandsskift: geofence"
+      }
+    },
+    "select": {
+      "power_mode": {
+        "name": "Strømtilstand"
+      },
+      "streaming_quality": {
+        "name": "Streamingkvalitet"
+      },
+      "recording_quality": {
+        "name": "Optagekvalitet"
+      },
+      "night_vision": {
+        "name": "Nattesyn"
+      },
+      "motion_sensitivity": {
+        "name": "Bevægelsesfølsomhed"
+      },
+      "motion_type": {
+        "name": "Registreringstype"
+      },
+      "notification_type": {
+        "name": "Beskedtype"
+      },
+      "speaker_volume": {
+        "name": "Højttalerlydstyrke"
+      },
+      "ringtone_volume": {
+        "name": "Ringetonens lydstyrke"
+      },
+      "homebase_ringtone_volume": {
+        "name": "Ringetonens lydstyrke på HomeBase"
+      },
+      "clip_length": {
+        "name": "Kliplængde"
+      },
+      "retrigger_interval": {
+        "name": "Tid før ny optagelse"
+      },
+      "notification_interval": {
+        "name": "Tid mellem beskeder"
+      },
+      "alarm_volume": {
+        "name": "Alarmlydstyrke"
+      },
+      "prompt_volume": {
+        "name": "Lydstyrke for meddelelser"
+      },
+      "alarm_tone": {
+        "name": "Alarmtone"
+      },
+      "time_format": {
+        "name": "Tidsformat"
+      }
+    },
+    "number": {
+      "power_mode": {
+        "name": "Strømtilstand"
+      },
+      "streaming_quality": {
+        "name": "Streamingkvalitet"
+      },
+      "recording_quality": {
+        "name": "Optagekvalitet"
+      },
+      "night_vision": {
+        "name": "Nattesyn"
+      },
+      "motion_sensitivity": {
+        "name": "Bevægelsesfølsomhed"
+      },
+      "motion_type": {
+        "name": "Registreringstype"
+      },
+      "notification_type": {
+        "name": "Beskedtype"
+      },
+      "speaker_volume": {
+        "name": "Højttalerlydstyrke"
+      },
+      "ringtone_volume": {
+        "name": "Ringetonens lydstyrke"
+      },
+      "homebase_ringtone_volume": {
+        "name": "Ringetonens lydstyrke på HomeBase"
+      },
+      "clip_length": {
+        "name": "Kliplængde"
+      },
+      "retrigger_interval": {
+        "name": "Tid før ny optagelse"
+      },
+      "notification_interval": {
+        "name": "Tid mellem beskeder"
+      },
+      "alarm_volume": {
+        "name": "Alarmlydstyrke"
+      },
+      "prompt_volume": {
+        "name": "Lydstyrke for meddelelser"
+      },
+      "alarm_tone": {
+        "name": "Alarmtone"
+      },
+      "time_format": {
+        "name": "Tidsformat"
+      }
+    },
+    "button": {
+      "reboot": {
+        "name": "Genstart"
+      },
+      "alarm_off": {
+        "name": "Stop alarm"
       }
     }
   },

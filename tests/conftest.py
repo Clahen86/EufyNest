@@ -17,7 +17,16 @@ def devices() -> dict[str, dict[str, Any]]:
     return {
         CAM: {"sn": CAM, "name": "Garden", "model": "T8173", "stationSerialNumber": STATION, "battery": 80, "chargingStatus": 1,
               "powerSource": 1, "wifiSignalLevel": 3, "wifiRssi": -60, "state": 1, "camera": True, "doorbell": False,
-              "battery_powered": True, "snapshot_at": 1, "power": "solar", "rtsp_url": "rtsp://10.0.0.9/live0"},
+              "battery_powered": True, "snapshot_at": 1, "power": "solar", "rtsp_url": "rtsp://10.0.0.9/live0",
+              # Eufy's own settings for this model (the add-on sends only what the model has, with Eufy's description)
+              "props": {"personName": "Unknown", "batteryTemperature": 11, "statusLed": False, "powerWorkingMode": 0, "speakerVolume": 50},
+              "props_meta": {"personName": {"type": "string", "writeable": False},
+                             "batteryTemperature": {"type": "number", "writeable": False, "unit": "°C"},
+                             "statusLed": {"type": "boolean", "writeable": True},
+                             "powerWorkingMode": {"type": "number", "writeable": True,
+                                                  "states": {"0": "Optimal Battery Life", "1": "Optimal Surveillance", "2": "Custom Recording"}},
+                             "speakerVolume": {"type": "number", "writeable": True, "min": 0, "max": 100},
+                             "rtspStreamUrl": {"type": "string", "writeable": True}}},
         BELL: {"sn": BELL, "name": "Door", "model": "T8224", "stationSerialNumber": STATION, "battery": 0, "chargingStatus": 0,
                "wifiSignalLevel": 2, "wifiRssi": -65, "state": 3, "camera": True, "doorbell": True, "battery_powered": True,
                "power": "battery"},
@@ -36,7 +45,9 @@ class FakeAddon:
     def __init__(self, session, host, port, token) -> None:
         self.host, self.port, self.token = host, port, token
         self.devices = devices()
-        self.stations = {STATION: {"sn": STATION, "name": "HomeBase", "model": "T8030", "guardMode": 1, "connected": True}}
+        self.stations = {STATION: {"sn": STATION, "name": "HomeBase", "model": "T8030", "guardMode": 1, "connected": True,
+                                   "props": {"alarmVolume": 10}, "props_meta": {"alarmVolume": {"type": "number", "writeable": True, "min": 0, "max": 26}},
+                                   "commands": ["stationReboot", "stationTriggerAlarmSound"]}}
         self.health = {STATION: {"state": "ok"}}
         self.auth = FakeAddon.auth
         self.online = True

@@ -304,6 +304,16 @@ class Api {
         if (this.visits.teachable) this.visits.teachable(raw.id, this.faces.teachable(raw.id));
         return taught;
       }
+      case "set_property": {
+        // a camera or HomeBase setting from Home Assistant (its switches, choices, numbers)
+        if (!SN.test(String(msg.sn || "")) || typeof msg.name !== "string") throw new Error("bad setting");
+        await this.bridge.setProperty(msg.sn, msg.name, msg.value);
+        return {};
+      }
+      case "station_command":
+        if (!SN.test(String(msg.sn || ""))) throw new Error("bad station");
+        await this.bridge.stationCommand(msg.sn, String(msg.command || ""));
+        return {};
       case "live_start":
         if (SN.test(String(msg.sn || ""))) this.live.allow(msg.sn);
         return {};

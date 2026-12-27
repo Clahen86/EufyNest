@@ -334,3 +334,27 @@ test("delete all clips: every clip and picture, the space freed told; face print
   assert.equal((await fetch(`${s.base}/api/snapshot/T8210AAAA0001.jpg`)).status, 200, "the cameras' last pictures aren't clips");
   await s.ui.close();
 });
+
+// ---- 0.14.0: each camera's own settings on the page ----
+
+test("a camera's settings and details reach the page; changes go through the same set-property action", async () => {
+  const s = await serve();
+  let { body } = await s.call("/api/state");
+  const cam = body.cameras.find((c) => c.name === "Have" || c.name === "Garden");
+  assert.equal(cam.props.personName, "Anna");
+  assert.equal(cam.props_meta.powerWorkingMode.states[1], "Optimal Surveillance");
+  assert.equal(cam.temperature, 9);
+  assert.equal(body.stations[0].commands.length, 2);
+  s.bridge.emit("event", { sn: cam.sn, kind: "person", state: true, at: 1798000000000 });
+  ({ body } = await s.call("/api/state"));
+  assert.deepEqual(body.cameras.find((c) => c.sn === cam.sn).last_event, { kind: "person", at: 1798000000000 });
+  let r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "set_property", args: { sn: cam.sn, name: "statusLed", value: true } }) });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.state.cameras.find((c) => c.sn === cam.sn).props.statusLed, true);
+  r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "station_command", args: { sn: "T8030AAAA0000", command: "reboot" } }) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(s.bridge.sets, [[cam.sn, "statusLed", true], ["T8030AAAA0000", "reboot"]]);
+  r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "set_property", args: { sn: "../x", name: "statusLed", value: true } }) });
+  assert.equal(r.status, 400);
+  await s.ui.close();
+});

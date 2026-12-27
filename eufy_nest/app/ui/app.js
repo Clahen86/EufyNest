@@ -73,6 +73,13 @@ const T = {
       orKey: "Eller indsæt en nøgle til genkendelse", key: "Nøgle", connected: "CompreFace er forbundet.",
       copyTaught: "Personer, du allerede har lært, kan ikke flyttes: EufyNest gemmer kun aftryk, ikke billeder. Det, du lærer fra nu af, læres begge steder.",
     },
+    cs: {
+      open: "Kameraets indstillinger", person: "Seneste genkendte person (Eufy)", noPerson: "Ingen endnu", lastEvent: "Seneste hændelse",
+      none: "Ingen endnu", info: "Oplysninger", switches: "Til og fra", choices: "Valg", temperature: "Batteritemperatur", rssi: "Wi-fi (dBm)",
+      battery: "Batteri", signal: "Signal", charging: "Lader", saved: "Gemt", reboot: "Genstart HomeBase", rebootAsk: "Genstarte HomeBase'en? Kameraerne er væk et par minutter.",
+      alarmOff: "Stop alarmen", done: "Sendt", wakes: "En ændring sendes til kameraet – et batterikamera vækkes én gang.",
+      kinds: { motion: "Bevægelse", person: "Person", ring: "Ringede", pet: "Dyr", vehicle: "Bil" },
+    },
     err: { no_ha: "Home Assistant er ikke forbundet til appen lige nu.", needed: "Kan ikke slås fra, fordi det bruges af: {x}", failed: "Det lykkedes ikke: {x}" },
     ago: { s: "lige nu", m: "{n} min. siden", h: "{n} t. siden", d: "{n} d. siden" },
   },
@@ -146,6 +153,13 @@ const T = {
       connect: "Connect", email: "CompreFace e-mail", password: "CompreFace password", once: "Used only now – not kept.",
       orKey: "Or paste a recognition key", key: "Key", connected: "CompreFace is connected.",
       copyTaught: "People you already taught can't be moved: EufyNest keeps only prints, not pictures. What you teach from now on is learnt in both.",
+    },
+    cs: {
+      open: "Camera settings", person: "Last recognised person (Eufy)", noPerson: "None yet", lastEvent: "Last event",
+      none: "None yet", info: "Details", switches: "On and off", choices: "Choices", temperature: "Battery temperature", rssi: "Wi-Fi (dBm)",
+      battery: "Battery", signal: "Signal", charging: "Charging", saved: "Saved", reboot: "Reboot HomeBase", rebootAsk: "Reboot the HomeBase? The cameras are gone for a few minutes.",
+      alarmOff: "Stop the alarm", done: "Sent", wakes: "A change is sent to the camera – a battery camera is woken once.",
+      kinds: { motion: "Motion", person: "Person", ring: "Rang", pet: "Animal", vehicle: "Vehicle" },
     },
     err: { no_ha: "Home Assistant isn't connected to the app right now.", needed: "Can't be turned off: it's used by {x}", failed: "That didn't work: {x}" },
     ago: { s: "just now", m: "{n} min ago", h: "{n} h ago", d: "{n} d ago" },
@@ -377,8 +391,12 @@ function pageSettings() {
   const kinds = ["person", "car", "animal", "ring"];
   const camRows = S.cameras.map((c) => `<div class="switch"><div class="txt"><b>${esc(c.name)}</b>
       <span class="muted small">${c.power === "mains" ? `${t.mains} · ${t.s.alwaysLive}` : c.solar ? t.solar : t.battery}</span>
+      <div><button class="link" data-cam="${esc(c.sn)}">${t.cs.open}</button></div>
       ${s.presence ? `<div style="margin-top:8px"><label class="muted small">${t.s.role}</label><select data-role="${esc(c.sn)}">${Object.entries(t.s.roles).map(([k, l]) => `<option value="${k}" ${(S.roles[c.sn] || "none") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}</div>
       ${c.power === "mains" ? `<span class="tg" title="${t.s.alwaysLive}"><input type="checkbox" data-live-sw="${esc(c.sn)}" ${c.always_live ? "checked" : ""}><span></span></span>` : ""}</div>`).join("");
+  const stationRows = (S.stations || []).filter((x) => Object.keys(x.props_meta || {}).length || (x.commands || []).length)
+    .map((x) => `<div class="switch"><div class="txt"><b>${esc(x.name)}</b><span class="muted small">HomeBase</span>
+      <div><button class="link" data-station="${esc(x.sn)}">${t.cs.open}</button></div></div></div>`).join("");
   return `<h2>${t.s.notify}</h2><div class="card">
       <div class="muted small" style="margin-bottom:6px">${t.s.phones}</div>
       ${phones.length ? phones.map((p) => `<label class="switch"><div class="txt"><b>${esc(p.name)}</b></div><span class="tg"><input type="checkbox" data-phone="${esc(p.service)}" ${(s.notify || []).includes(p.service) ? "checked" : ""}><span></span></span></label>`).join("") : `<div class="muted">${t.s.noPhones}</div>`}
@@ -391,7 +409,7 @@ function pageSettings() {
       <div class="switch mid"><div class="txt"><b>${t.s.keep}</b></div><select data-num="clip_hours" style="width:auto">${[6, 12, 24, 48, 72].map((h) => `<option value="${h}" ${s.clip_hours === h ? "selected" : ""}>${fmt(t.s.hours, { n: h })}</option>`).join("")}</select></div>
       <div class="switch mid"><div class="txt"><b>${t.s.maxMb}</b></div><select data-num="clip_max_mb" style="width:auto">${[250, 500, 1000, 2000].map((m) => `<option value="${m}" ${s.clip_max_mb === m ? "selected" : ""}>${m >= 1000 ? `${m / 1000} GB` : `${m} MB`}</option>`).join("")}</select></div>
     </div>
-    <h2>${t.s.cams}</h2><div class="card">${camRows || `<div class="muted">${t.noCams}</div>`}
+    <h2>${t.s.cams}</h2><div class="card">${camRows || `<div class="muted">${t.noCams}</div>`}${stationRows}
       ${S.cameras.some((c) => c.power === "mains") ? `<p class="muted small" style="margin-bottom:0">${t.s.alwaysLiveTxt}</p>` : ""}</div>
     <h2>${t.s.adv}</h2><div class="card">
       ${toggle("frigate", ...t.s.rtsp)}
@@ -491,6 +509,98 @@ function closeSheet() {
 }
 
 document.addEventListener("visibilitychange", () => { if (document.hidden && liveSession) closeSheet(); });
+
+/* ---------- a camera's (or HomeBase's) own settings: what Eufy has for the model, as the integration shows them ---------- */
+
+const PL = {  // property -> [Danish, English]
+  batteryTemperature: ["Batteritemperatur", "Battery temperature"], chargingStatus: ["Opladningsstatus", "Charging status"],
+  powerSource: ["Strømkilde", "Power source"], lastChargingDays: ["Dage siden opladning", "Days since charging"],
+  lastChargingTotalEvents: ["Hændelser siden opladning", "Events since charging"], lastChargingRecordedEvents: ["Optagelser siden opladning", "Recordings since charging"],
+  lastChargingFalseEvents: ["Falske alarmer siden opladning", "False alarms since charging"], detectionStatisticsWorkingDays: ["Arbejdsdage", "Working days"],
+  detectionStatisticsDetectedEvents: ["Registrerede hændelser", "Detected events"], detectionStatisticsRecordedEvents: ["Optagede hændelser", "Recorded events"],
+  enabled: ["Tændt", "Enabled"], motionDetection: ["Bevægelsesregistrering", "Motion detection"], motionDetectionTypeHuman: ["Personregistrering", "Person detection"],
+  motionDetectionTypeHumanRecognition: ["Ansigtsgenkendelse (Eufy)", "Face recognition (Eufy)"], motionDetectionTypePet: ["Dyreregistrering", "Pet detection"],
+  motionDetectionTypeVehicle: ["Bilregistrering", "Vehicle detection"], motionDetectionTypeAllOtherMotions: ["Anden bevægelse", "Other motion"],
+  petDetection: ["Dyreregistrering", "Pet detection"], soundDetection: ["Lydregistrering", "Sound detection"], audioRecording: ["Lydoptagelse", "Audio recording"],
+  statusLed: ["Status-LED", "Status LED"], autoNightvision: ["Automatisk nattesyn", "Auto night vision"], antitheftDetection: ["Tyverialarm", "Anti-theft detection"],
+  light: ["Lys", "Light"], microphone: ["Mikrofon", "Microphone"], speaker: ["Højttaler", "Speaker"], motionTracking: ["Bevægelsessporing", "Motion tracking"],
+  videoWdr: ["WDR", "WDR"], recordingEndClipMotionStops: ["Stop klip når bevægelsen stopper", "End clip when motion stops"],
+  chimeIndoor: ["Indendørs ringeklokke", "Indoor chime"], chimeHomebase: ["Ringelyd på HomeBase", "HomeBase chime"],
+  notificationPerson: ["Eufy-besked: person", "Eufy notification: person"], notificationPet: ["Eufy-besked: dyr", "Eufy notification: pet"],
+  notificationVehicle: ["Eufy-besked: bil", "Eufy notification: vehicle"], notificationRing: ["Eufy-besked: ringer", "Eufy notification: ring"],
+  notificationMotion: ["Eufy-besked: bevægelse", "Eufy notification: motion"], notificationAllOtherMotion: ["Eufy-besked: anden bevægelse", "Eufy notification: other motion"],
+  powerWorkingMode: ["Strømtilstand", "Power mode"], videoStreamingQuality: ["Streamingkvalitet", "Streaming quality"],
+  videoRecordingQuality: ["Optagekvalitet", "Recording quality"], nightvision: ["Nattesyn", "Night vision"], motionDetectionSensitivity: ["Bevægelsesfølsomhed", "Motion sensitivity"],
+  motionDetectionType: ["Registreringstype", "Motion detection type"], notificationType: ["Beskedtype", "Notification type"],
+  speakerVolume: ["Højttalerlydstyrke", "Speaker volume"], ringtoneVolume: ["Ringetonens lydstyrke", "Ringtone volume"],
+  chimeHomebaseRingtoneVolume: ["Ringetonens lydstyrke på HomeBase", "HomeBase ringtone volume"], recordingClipLength: ["Kliplængde (sek.)", "Clip length (s)"],
+  recordingRetriggerInterval: ["Tid før ny optagelse (sek.)", "Retrigger interval (s)"], notificationIntervalTime: ["Tid mellem beskeder", "Notification interval"],
+  alarmVolume: ["Alarmlydstyrke", "Alarm volume"], promptVolume: ["Lydstyrke for meddelelser", "Prompt volume"], alarmTone: ["Alarmtone", "Alarm tone"],
+  timeFormat: ["Tidsformat", "Time format"], autoEndAlarm: ["Stop alarm automatisk", "End alarm automatically"], turnOffAlarmWithButton: ["Sluk alarm med knap", "Turn off alarm with button"],
+  notificationSwitchModeApp: ["Besked ved tilstandsskift: app", "Notify on mode change: app"], notificationSwitchModeSchedule: ["Besked ved tilstandsskift: tidsplan", "Notify on mode change: schedule"],
+  notificationSwitchModeGeofence: ["Besked ved tilstandsskift: geofence", "Notify on mode change: geofence"],
+};
+const plabel = (n) => (PL[n] ? PL[n][lang === "da" ? 0 : 1] : n);
+
+/** The entity kind a property becomes - the same rule as the integration's (props.py). */
+function propKind(m) {
+  if (!m) return null;
+  if (m.writeable && m.type === "boolean") return "switch";
+  if (m.writeable && m.type === "number" && m.states) return "select";
+  if (m.writeable && m.type === "number") return m.min !== undefined && m.max !== undefined ? "number" : null;
+  if (!m.writeable && m.type !== undefined) return "info";
+  return null;
+}
+
+function propRows(sn, props, meta, skip = []) {
+  const names = Object.keys(meta).filter((n) => PL[n] && !skip.includes(n));
+  const of = (k) => names.filter((n) => propKind(meta[n]) === k);
+  const info = of("info").filter((n) => props[n] !== undefined).map((n) => {
+    const m = meta[n], v = m.states ? (m.states[String(props[n])] ?? props[n]) : props[n];
+    return `<div class="kv"><span>${esc(plabel(n))}</span><span>${esc(v)}${m.unit && !m.states ? ` ${esc(m.unit)}` : ""}</span></div>`;
+  }).join("");
+  const sw = of("switch").map((n) => `<label class="switch"><div class="txt"><b>${esc(plabel(n))}</b></div><span class="tg"><input type="checkbox" data-prop="${esc(n)}" data-psn="${esc(sn)}" ${props[n] ? "checked" : ""}><span></span></span></label>`).join("");
+  const sel = of("select").map((n) => `<div class="switch mid"><div class="txt"><b>${esc(plabel(n))}</b></div><select data-prop="${esc(n)}" data-psn="${esc(sn)}" data-ptype="select" style="width:auto;max-width:55%">${Object.entries(meta[n].states).map(([k, l]) => `<option value="${esc(k)}" ${String(props[n]) === String(k) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`).join("");
+  const num = of("number").map((n) => { const m = meta[n], v = props[n] ?? m.min; return `<div class="switch" style="display:block"><div class="row"><b class="grow">${esc(plabel(n))}</b><span class="muted" id="pv-${esc(n)}">${esc(v)}</span></div>
+    <input type="range" min="${m.min}" max="${m.max}" step="${m.step || 1}" value="${esc(v)}" data-prop="${esc(n)}" data-psn="${esc(sn)}" data-ptype="number" style="width:100%"></div>`; }).join("");
+  return { info, controls: sw + sel + num };
+}
+
+function openCam(sn) {
+  const c = S.cameras.find((x) => x.sn === sn);
+  if (!c) return;
+  const cs = t.cs, p = c.props || {}, rows = propRows(sn, p, c.props_meta || {}, c.temperature != null ? ["batteryTemperature"] : []);
+  const person = p.personName && !/^(unknown|ukendt)$/i.test(p.personName) ? p.personName : null;
+  const ev = c.last_event;
+  const top = [
+    `<div class="kv"><span>${cs.person}</span><span>${person ? esc(person) : `<span class="muted">${cs.noPerson}</span>`}</span></div>`,
+    `<div class="kv"><span>${cs.lastEvent}</span><span>${ev ? `${esc(cs.kinds[ev.kind] || ev.kind)} · ${ago(ev.at)}` : `<span class="muted">${cs.none}</span>`}</span></div>`,
+    c.battery != null && c.power !== "mains" ? `<div class="kv"><span>${cs.battery}</span><span>${c.battery}%${c.charging ? ` · ${cs.charging}` : ""}</span></div>` : "",
+    c.temperature != null ? `<div class="kv"><span>${cs.temperature}</span><span>${esc(c.temperature)} °C</span></div>` : "",
+    c.signal != null ? `<div class="kv"><span>${cs.signal}</span><span>${t.signal[c.signal] || c.signal}${c.rssi != null ? ` · ${esc(c.rssi)} dBm` : ""}</span></div>` : "",
+  ].join("");
+  $("#sheet").innerHTML = `<div class="panel"><h3>${esc(c.name)}</h3><div class="card">${top}${rows.info}</div>
+    ${rows.controls ? `<div class="card">${rows.controls}</div><p class="muted small">${c.power !== "mains" ? cs.wakes : ""}</p>` : ""}
+    <div class="actions"><button data-close>${t.close}</button></div></div>`;
+  $("#sheet").hidden = false;
+}
+
+function openStation(sn) {
+  const x = (S.stations || []).find((y) => y.sn === sn);
+  if (!x) return;
+  const cs = t.cs, rows = propRows(sn, x.props || {}, x.props_meta || {});
+  const btn = [(x.commands || []).includes("stationTriggerAlarmSound") ? `<button data-scmd="alarm_off" data-ssn="${esc(sn)}">${cs.alarmOff}</button>` : "",
+               (x.commands || []).includes("stationReboot") ? `<button class="danger" data-scmd="reboot" data-ssn="${esc(sn)}">${cs.reboot}</button>` : ""].join("");
+  $("#sheet").innerHTML = `<div class="panel"><h3>${esc(x.name)}</h3>${rows.info ? `<div class="card">${rows.info}</div>` : ""}
+    ${rows.controls ? `<div class="card">${rows.controls}</div>` : ""}${btn ? `<div class="actions">${btn}</div>` : ""}
+    <div class="actions"><button data-close>${t.close}</button></div></div>`;
+  $("#sheet").hidden = false;
+}
+
+async function setProp(sn, name, value) {
+  const r = await act("set_property", { sn, name, value });
+  if (r) toast(t.cs.saved);
+}
 
 /* ---------- "Who is it?": the visit's face and every name (the notification's "Vælg…" opens here) ---------- */
 
@@ -656,6 +766,13 @@ document.addEventListener("click", async (ev) => {
   if (d.live) { openLive(d.live); return; }
   if ("close" in d) { closeSheet(); return; }
   if (d.who) { openWho(d.who); return; }
+  if (d.cam) { openCam(d.cam); return; }
+  if (d.station) { openStation(d.station); return; }
+  if (d.scmd) {
+    if (d.scmd === "reboot" && !confirm(t.cs.rebootAsk)) return;
+    if (await act("station_command", { sn: d.ssn, command: d.scmd })) toast(t.cs.done);
+    return;
+  }
   if (d.teach) { await teachFromSheet(d.teach, d.name, false); return; }
   if (el.id === "whonew") {
     const v = $("#whoname").value.trim();
@@ -712,6 +829,11 @@ document.addEventListener("click", async (ev) => {
 
 document.addEventListener("change", async (ev) => {
   const el = ev.target, d = el.dataset;
+  if (d.prop) {
+    const v = el.type === "checkbox" ? el.checked : Number(el.value);
+    await setProp(d.psn, d.prop, v);
+    return;
+  }
   if (d.set) { await setSettings({ [d.set]: el.checked }); return; }
   if (d.num) { await setSettings({ [d.num]: Number(el.value) }); return; }
   if (d.str) { await setSettings({ [d.str]: el.value }); return; }
@@ -729,6 +851,11 @@ document.addEventListener("change", async (ev) => {
     if (el.checked && ["faces", "plates", "presence", "detect"].includes(d.gf)) { draft.clips = true; if (d.gf !== "detect") draft.detect = true; if (d.gf === "presence") draft.faces = true; }
     renderGuide();
   }
+});
+
+document.addEventListener("input", (ev) => {
+  const el = ev.target;
+  if (el.dataset && el.dataset.ptype === "number") { const o = document.getElementById(`pv-${el.dataset.prop}`); if (o) o.textContent = el.value; }
 });
 
 document.addEventListener("keydown", (ev) => {

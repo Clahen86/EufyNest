@@ -22,6 +22,9 @@ names and features, with suggestions from your cameras. You can run it again fro
 - **People** and **Cars**: names, learnt pictures, saved cars. Rename, delete, look up again.
 - **Settings**: plain switches. A feature turns on what it needs, and what is still needed can't be turned off (the page
   says why). Phones, what to be told about, each camera's role for home/away, *Always live* for mains cameras.
+- **Camera settings** (Settings → Cameras): Eufy's last recognised person, last event, battery, temperature and signal, and
+  every switch, choice and number Eufy has for that model. The HomeBase has its volumes, *Reboot* and *Stop alarm*. The same
+  settings are entities in Home Assistant. Values are what Eufy sends – nothing is polled.
 - **Status**: the connection, the app's processor, memory and disk use, recent problems, what's missing, and *Delete all
   clips*.
 

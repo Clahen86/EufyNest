@@ -6,6 +6,12 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.14.0 – 2026-12-27
+- Every setting Eufy has for your camera and HomeBase, as entities – only the ones your model has: Eufy's recognised person, last event, battery temperature, charging details, switches (motion, person, pet and vehicle detection, status LED, night vision, audio recording, light …), choices (power mode, video quality, night vision, sensitivity …), numbers (volumes, clip length …) and the HomeBase's Reboot and Stop alarm buttons
+- Eufy's person name that arrives a moment after the event (HomeBase 3) now also reaches the visit and the "Person" sensor
+- The same settings on EufyNest's page: Settings → Cameras → Camera settings, and the HomeBase
+- Nothing is polled: the values are what Eufy sends, so no battery camera is woken for them
+
 ## 0.13.1 – 2026-12-27
 - Clips the Eufy app can play are found more often: when the HomeBase doesn't answer or says it's busy, EufyNest asks again, an empty day is asked once more from the day before, and a missing clip is looked for over 30 minutes instead of 4. The log says why a clip wasn't found
 - "Who is it?" also when there is no clip: the visit's own picture is searched for a face

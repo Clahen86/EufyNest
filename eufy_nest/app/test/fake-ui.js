@@ -48,13 +48,35 @@ function make(opts = {}) {
     { id: "v-0005", start: now - 26 * H, cameras: [cams[2], cams[1]], kinds: ["person"], labels: ["person"], people: [{ name: en ? "Ben" : "Bo", maybe: true }], picture_ready: true, kind: "person" },
   ].map((v) => { pic(v.id, v.kind); return { clips: [], cars: [], ...v, cameras: v.cameras.map((c) => ({ sn: c.sn, name: c.name })) }; });
   const devices = new Map(cams.map((c) => [c.sn, c]));
-  const bridge = {
-    devices, auth: null,
-    device: (sn) => { const c = devices.get(sn); return c && { ...c, camera: true, snapshot_at: now - 0.4 * H, state: 1 }; },
-    state: () => ({ connected: true, auth: bridge.auth, stations: [{ sn: "T8030AAAA0000", name: "HomeBase", model: "T8030" }] }),
+  // Eufy's own settings for these made-up models (what the add-on gets from eufy-security-client)
+  const META = {
+    personName: { type: "string", writeable: false }, batteryTemperature: { type: "number", writeable: false, unit: "°C" },
+    lastChargingDays: { type: "number", writeable: false },
+    motionDetection: { type: "boolean", writeable: true }, statusLed: { type: "boolean", writeable: true },
+    autoNightvision: { type: "boolean", writeable: true }, audioRecording: { type: "boolean", writeable: true },
+    powerWorkingMode: { type: "number", writeable: true, states: { 0: en ? "Optimal Battery Life" : "Optimal Battery Life", 1: "Optimal Surveillance", 2: "Custom Recording" } },
+    videoRecordingQuality: { type: "number", writeable: true, states: { 1: "2K", 2: "1080p" } },
+    speakerVolume: { type: "number", writeable: true, min: 0, max: 100 },
+    recordingClipLength: { type: "number", writeable: true, min: 5, max: 120 },
+  };
+  const PROPS = { personName: "Anna", batteryTemperature: 9, lastChargingDays: 12, motionDetection: true, statusLed: false, autoNightvision: true,
+                  audioRecording: true, powerWorkingMode: 0, videoRecordingQuality: 1, speakerVolume: 60, recordingClipLength: 30 };
+  const camProps = new Map(cams.map((c) => [c.sn, { ...PROPS }]));
+  const stationProps = { alarmVolume: 12 };
+  const sets = [];
+  const { EventEmitter } = require("node:events");
+  const bridge = Object.assign(new EventEmitter(), {
+    devices, auth: null, sets,
+    device: (sn) => { const c = devices.get(sn); return c && { ...c, camera: true, snapshot_at: now - 0.4 * H, state: 1, batteryTemperature: 9, wifiRssi: -61,
+                                                                 props: camProps.get(sn), props_meta: c.power === "mains" ? { motionDetection: META.motionDetection, statusLed: META.statusLed } : META }; },
+    state: () => ({ connected: true, auth: bridge.auth, stations: [{ sn: "T8030AAAA0000", name: "HomeBase", model: "T8030", props: stationProps,
+                                                                     props_meta: { alarmVolume: { type: "number", writeable: true, min: 0, max: 26 } },
+                                                                     commands: ["stationReboot", "stationTriggerAlarmSound"] }] }),
+    setProperty: async (sn, name, value) => { sets.push([sn, name, value]); if (camProps.has(sn)) camProps.get(sn)[name] = value; else stationProps[name] = value; },
+    stationCommand: async (sn, command) => { sets.push([sn, command]); },
     snapshotFile: (sn) => path.join(dir, "snaps", `snap-${sn}.svg`),
     login: async () => { bridge.auth = null; },
-  };
+  });
   const settings = new Settings(dir, {});
   if (guideDone) settings.set({ guide_done: true, clips: true, detect: true, faces: true, plates: true, household: en ? ["Anna", "Ben", "Ida"] : ["Anna", "Bo", "Ida"], notify: ["mobile_app_annas_telefon"] });
   const { ClipStore } = require("../src/clips");

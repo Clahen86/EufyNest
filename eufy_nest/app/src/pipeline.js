@@ -25,11 +25,24 @@ class Pipeline {
     this.now = now;
     this.active = new Map();  // sn -> {start, visit, timer}
     bridge.on("event", (e) => this._event(e));
+    bridge.on("person_name", (e) => this._personName(e));
     this._picFace = new Set();  // visits whose own picture was searched for a face
     bridge.on("snapshot", (sn) => { this.visits.picture(sn); this._keepPicture(); });
     visits.on("visit", (v) => { if (v.open) this._keepPicture(v); });
     if (queue) queue.on("clip", (c) => { if (c.visit) visits.clip(c.visit, { id: c.id, sn: c.sn, seconds: c.seconds, bytes: c.bytes }); });
     if (queue && detector) queue.afterSave = (clip, file) => this._detect(clip, file);
+  }
+
+  /**
+   * Eufy's name came after the person event (HomeBase 3 often sends it a moment later): the camera's latest visit (if it
+   * is recent) learns it too - the faces combine it with the built-in engine's answer.
+   */
+  _personName(e) {
+    if (!e || !e.sn || !this.faces || !this.visits.recent) return;
+    const v = this.visits.recent.find((x) => (x.cameras || []).includes(e.sn) && (e.at || this.now()) - (x.end || x.start || 0) < 180e3);
+    if (!v) return;
+    const people = this.faces.eufy(v.id, e.sn, e.person);
+    if (people) this.visits.people(v.id, people);
   }
 
   _event(e) {

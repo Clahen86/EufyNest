@@ -9,6 +9,7 @@
 const { EventEmitter } = require("node:events");
 const { classify } = require("./power");
 const { fixRows, localDays } = require("./localtime");
+const PROPS = require("./props");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -101,10 +102,12 @@ class Bridge extends EventEmitter {
     c.on("device removed", (d) => { this.devices.delete(d.getSerial()); this.emit("removed", d.getSerial()); });
     c.on("device property changed", (d, name, value) => {
       if (name === "picture") { this._picture(d.getSerial(), value); return; }
-      if (DEVICE_PROPS.includes(name) || name === "rtspStreamUrl") this.emit("device", this.device(d.getSerial()));
+      // Eufy's name for a person often comes a little after the person event (HomeBase 3): passed on, so the visit learns it
+      if (name === "personName") this.emit("person_name", { sn: d.getSerial(), person: value, at: Date.now() });
+      if (DEVICE_PROPS.includes(name) || PROPS.DEVICE.includes(name) || name === "rtspStreamUrl") this.emit("device", this.device(d.getSerial()));
     });
     c.on("station property changed", (s, name) => {
-      if (STATION_PROPS.includes(name)) this.emit("station", this.station(s.getSerial()));
+      if (STATION_PROPS.includes(name) || PROPS.STATION.includes(name)) this.emit("station", this.station(s.getSerial()));
     });
     c.on("station guard mode", (s) => this.emit("station", this.station(s.getSerial())));
     c.on("station connect", (s) => this.emit("station_link", s.getSerial(), true));
@@ -165,14 +168,18 @@ class Bridge extends EventEmitter {
     const power = classify(battery, all);
     // The camera's own RTSP (only used for mains cameras: the HomeBase isn't loaded). Over this socket only, never an attribute.
     const rtsp = all.rtspStream === true && typeof all.rtspStreamUrl === "string" && /^rtsps?:\/\//.test(all.rtspStreamUrl) ? all.rtspStreamUrl : null;
+    const ex = PROPS.exposed(d, PROPS.DEVICE);
     return { sn, ...props, camera: is("isCamera"), doorbell: is("isDoorbell"), battery_powered: battery !== false || power !== "mains",
-             power, rtsp_url: rtsp, snapshot_at: this.snapAt.get(sn) || null };
+             power, rtsp_url: rtsp, snapshot_at: this.snapAt.get(sn) || null, props: ex.values, props_meta: ex.meta };
   }
 
   station(sn) {
     const s = (this.stationsMap.get(sn) || {}).obj;
     if (!s) return null;
-    return { sn, ...pick(s.getProperties(), STATION_PROPS), connected: (() => { try { return s.isConnected(); } catch (_e) { return false; } })() };
+    const ex = PROPS.exposed(s, PROPS.STATION);
+    const can = (c) => { try { return s.hasCommand(c); } catch (_e) { return false; } };
+    return { sn, ...pick(s.getProperties(), STATION_PROPS), connected: (() => { try { return s.isConnected(); } catch (_e) { return false; } })(),
+             props: ex.values, props_meta: ex.meta, commands: ["stationReboot", "stationTriggerAlarmSound"].filter(can) };
   }
 
   stations() { return [...this.stationsMap.keys()]; }
@@ -189,6 +196,43 @@ class Bridge extends EventEmitter {
     if (code) opts.verifyCode = String(code).trim();
     if (captcha && this.auth && this.auth.type === "captcha") opts.captcha = { captchaId: this.auth.id, captchaCode: String(captcha).trim() };
     await this.client.connect(opts);
+  }
+
+  /**
+   * A setting changed from Home Assistant: only a listed one, only one Eufy says can be written, a value of its kind. The
+   * client sends it to the device or station (that may wake a battery camera once - asked for on purpose).
+   */
+  async setProperty(sn, name, value) {
+    const d = (this.devices.get(sn) || {}).obj, s = (this.stationsMap.get(sn) || {}).obj;
+    const obj = d || s, list = d ? PROPS.DEVICE : PROPS.STATION;
+    if (!obj || !list.includes(name)) throw new Error("not a setting EufyNest changes");
+    let m = null;
+    try { m = obj.hasProperty(name) ? obj.getPropertyMetadata(name) : null; } catch (_e) { m = null; }
+    if (!m || !m.writeable) throw new Error("this setting can't be changed");
+    if (m.type === "boolean" && typeof value !== "boolean") throw new Error("on or off");
+    if (m.type === "number") {
+      if (typeof value !== "number" || !Number.isFinite(value)) throw new Error("a number");
+      if (m.states && !Object.keys(m.states).map(Number).includes(value)) throw new Error("not one of the choices");
+      if ((m.min !== undefined && value < m.min) || (m.max !== undefined && value > m.max)) throw new Error("out of range");
+    }
+    if (m.type === "string" && typeof value !== "string") throw new Error("text");
+    if (d) await this.client.setDeviceProperty(sn, name, value);
+    else await this.client.setStationProperty(sn, name, value);
+  }
+
+  /** A HomeBase command: reboot, or the alarm off (never on - a siren isn't a button to press by accident). */
+  stationCommand(sn, command) {
+    const s = (this.stationsMap.get(sn) || {}).obj;
+    if (!s) throw new Error("no such station");
+    if (command === "reboot") {
+      if (!s.hasCommand("stationReboot")) throw new Error("this station can't be rebooted from here");
+      return s.rebootHUB();
+    }
+    if (command === "alarm_off") {
+      if (!s.hasCommand("stationTriggerAlarmSound")) throw new Error("this station has no alarm");
+      return s.resetStationAlarmSound();
+    }
+    throw new Error("unknown command");
   }
 
   /** The question the watchdog asks: answered by the HomeBase itself. */

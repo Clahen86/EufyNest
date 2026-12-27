@@ -14,6 +14,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .client import AddonError
 from .const import SIGNAL_UPDATE
+from .props import PropMixin, found
 from .entity import EufyNestEntity
 
 
@@ -21,6 +22,7 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
     client = entry.runtime_data.client
     add(EufyNestAlwaysLive(entry, sn) for sn, d in client.devices.items() if d.get("camera"))
     add(EufyNestFaces(entry, sn) for sn, d in client.devices.items() if d.get("camera"))
+    add(EufyNestPropSwitch(entry, sn, name, station, meta) for sn, name, station, meta in found(client, "switch"))
 
 
 class EufyNestAlwaysLive(EufyNestEntity, SwitchEntity, RestoreEntity):
@@ -108,3 +110,26 @@ class EufyNestFaces(EufyNestEntity, SwitchEntity, RestoreEntity):
         self._attr_is_on = False
         await self._tell()
         self.async_write_ha_state()
+
+
+
+class EufyNestPropSwitch(PropMixin, EufyNestEntity, SwitchEntity):
+    """One of Eufy's own on/off settings (motion detection, status LED, night vision …), only those the model has."""
+
+    def __init__(self, entry, sn: str, name: str, station: bool, meta: dict) -> None:
+        super().__init__(entry, sn, f"prop_{name}", station)
+        self._setup(name, meta)
+
+    @property
+    def available(self) -> bool:
+        return self.client.online and bool(self.data)
+
+    @property
+    def is_on(self) -> bool | None:
+        return None if self.raw is None else bool(self.raw)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._write(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._write(False)

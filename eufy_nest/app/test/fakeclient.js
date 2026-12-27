@@ -7,6 +7,16 @@ function localDate(wall) {
   return new Date(y, mo - 1, da, h, mi, se);
 }
 
+const FAKE_META = {
+  personName: { name: "personName", type: "string", readable: true, writeable: false },
+  batteryTemperature: { name: "batteryTemperature", type: "number", readable: true, writeable: false, unit: "°C" },
+  wifiRssi: { name: "wifiRssi", type: "number", readable: true, writeable: false, unit: "dBm" },
+  motionDetection: { name: "motionDetection", type: "boolean", readable: true, writeable: true },
+  statusLed: { name: "statusLed", type: "boolean", readable: true, writeable: true },
+  powerWorkingMode: { name: "powerWorkingMode", type: "number", readable: true, writeable: true, states: { 0: "Optimal Battery Life", 1: "Optimal Surveillance", 2: "Custom Recording" } },
+  speakerVolume: { name: "speakerVolume", type: "number", readable: true, writeable: true, min: 0, max: 100 },
+};
+
 class FakeStation {
   constructor(c, sn) { this.c = c; this.sn = sn; this.connected = true; this.props = { name: "HomeBase", model: "T8030", serialNumber: sn, guardMode: 1, currentMode: 1 }; }
   getSerial() { return this.sn; }
@@ -23,6 +33,11 @@ class FakeStation {
     const rows = (this.c.dbRows || []).filter((r) => r.start_time.startsWith(day)).map((r) => ({ ...r, start_time: localDate(r.start_time), end_time: localDate(r.end_time) }));
     setImmediate(() => this.c.emit("station database query by date", this, 0, rows));
   }
+  hasProperty(n) { return n === "alarmVolume"; }
+  getPropertyMetadata(n) { return n === "alarmVolume" ? { type: "number", writeable: true, min: 0, max: 26 } : undefined; }
+  hasCommand(c) { return ["stationReboot", "stationTriggerAlarmSound", "stationDatabaseQueryByDate", "stationDatabaseQueryLatestInfo"].includes(c); }
+  rebootHUB() { this.c.reboots = (this.c.reboots || 0) + 1; }
+  resetStationAlarmSound() { this.c.alarmOff = (this.c.alarmOff || 0) + 1; }
   databaseQueryLatestInfo() { this.c.probes += 1; if (this.c.answers) setImmediate(() => this.c.emit("station database query latest", this, 0, [])); }
 }
 
@@ -30,7 +45,7 @@ class FakeDevice {
   constructor(sn, model, { doorbell = false } = {}) {
     this.sn = sn; this.doorbell = doorbell;
     this.props = { name: doorbell ? "Doorbell" : "Garden", model, serialNumber: sn, stationSerialNumber: "T8030P0000000001",
-      battery: 80, chargingStatus: 1, powerSource: 1, wifiSignalLevel: 3, wifiRssi: -60, state: 1, motionDetected: false,
+      battery: 80, chargingStatus: 1, motionDetection: true, statusLed: false, powerWorkingMode: 0, speakerVolume: 50, batteryTemperature: 12, powerSource: 1, wifiSignalLevel: 3, wifiRssi: -60, state: 1, motionDetected: false,
       picture: { data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), type: { ext: "jpg", mime: "image/jpeg" } }, motionZone: "lots" };
   }
   getSerial() { return this.sn; }
@@ -38,6 +53,9 @@ class FakeDevice {
   getProperties() { return this.props; }
   getPropertyValue(n) { return this.props[n]; }
   isCamera() { return true; }
+  // a few of Eufy's properties with its own descriptions (only these: "has" is per model)
+  hasProperty(n) { return n in FAKE_META; }
+  getPropertyMetadata(n) { return FAKE_META[n]; }
   isDoorbell() { return this.doorbell; }
   hasBattery() { return true; }
 }
@@ -60,6 +78,7 @@ class FakeClient extends EventEmitter {
   async startStationLivestream(sn) { this.lives.push(sn); }
   async stopStationLivestream(sn) { this.stops.push(sn); }
   async setStationProperty(sn, name, v) { this.guard.push([sn, name, v]); }
+  async setDeviceProperty(sn, name, v) { (this.sets = this.sets || []).push([sn, name, v]); }
   close() { this.closed = true; }
 }
 

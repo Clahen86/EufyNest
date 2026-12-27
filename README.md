@@ -24,6 +24,8 @@
 - **Cameras, doorbells and HomeBase**: pictures, live video, motion, person, ring, battery, charging, signal, and guard mode
   as an alarm panel.
 - **Clips after events**: fetched from the HomeBase (HomeBase 3 tested), kept for the hours you choose, with a size cap.
+- **Every Eufy setting** for your model as entities and on the page: Eufy's recognised person, battery details, motion /
+  person / pet / vehicle detection, status LED, night vision, power mode, video quality, volumes, HomeBase reboot.
 - **Detection**: person, car and animal on each clip – fewer false alarms from leaves and shadows.
 - **Faces**: Eufy's own names, EufyNest's built-in recognition, and CompreFace if you run it. You teach a face with one tap
   on the notification.

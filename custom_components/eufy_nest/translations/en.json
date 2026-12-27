@@ -97,6 +97,42 @@
           "events": "Eufy's event list",
           "none": "None yet"
         }
+      },
+      "person": {
+        "name": "Person"
+      },
+      "battery_temperature": {
+        "name": "Battery temperature"
+      },
+      "charging_status": {
+        "name": "Charging status"
+      },
+      "power_source": {
+        "name": "Power source"
+      },
+      "last_charging_days": {
+        "name": "Days since charging"
+      },
+      "events_since_charging": {
+        "name": "Events since charging"
+      },
+      "recordings_since_charging": {
+        "name": "Recordings since charging"
+      },
+      "false_events_since_charging": {
+        "name": "False alarms since charging"
+      },
+      "working_days": {
+        "name": "Working days"
+      },
+      "detected_events": {
+        "name": "Detected events"
+      },
+      "recorded_events": {
+        "name": "Recorded events"
+      },
+      "last_event": {
+        "name": "Last event"
       }
     },
     "event": {
@@ -130,6 +166,216 @@
       },
       "faces": {
         "name": "Face recognition"
+      },
+      "enabled": {
+        "name": "Enabled"
+      },
+      "motion_detection": {
+        "name": "Motion detection"
+      },
+      "detect_person": {
+        "name": "Person detection"
+      },
+      "detect_face": {
+        "name": "Face recognition (Eufy)"
+      },
+      "detect_pet": {
+        "name": "Pet detection"
+      },
+      "detect_vehicle": {
+        "name": "Vehicle detection"
+      },
+      "detect_other": {
+        "name": "Other motion"
+      },
+      "pet_detection": {
+        "name": "Pet detection"
+      },
+      "sound_detection": {
+        "name": "Sound detection"
+      },
+      "audio_recording": {
+        "name": "Audio recording"
+      },
+      "status_led": {
+        "name": "Status LED"
+      },
+      "auto_night_vision": {
+        "name": "Auto night vision"
+      },
+      "anti_theft": {
+        "name": "Anti-theft detection"
+      },
+      "light": {
+        "name": "Light"
+      },
+      "microphone": {
+        "name": "Microphone"
+      },
+      "speaker": {
+        "name": "Speaker"
+      },
+      "motion_tracking": {
+        "name": "Motion tracking"
+      },
+      "wdr": {
+        "name": "WDR"
+      },
+      "end_clip_when_motion_stops": {
+        "name": "End clip when motion stops"
+      },
+      "chime_indoor": {
+        "name": "Indoor chime"
+      },
+      "chime_homebase": {
+        "name": "HomeBase chime"
+      },
+      "notify_person": {
+        "name": "Eufy notification: person"
+      },
+      "notify_pet": {
+        "name": "Eufy notification: pet"
+      },
+      "notify_vehicle": {
+        "name": "Eufy notification: vehicle"
+      },
+      "notify_ring": {
+        "name": "Eufy notification: ring"
+      },
+      "notify_motion": {
+        "name": "Eufy notification: motion"
+      },
+      "notify_other": {
+        "name": "Eufy notification: other motion"
+      },
+      "auto_end_alarm": {
+        "name": "End alarm automatically"
+      },
+      "alarm_off_button": {
+        "name": "Turn off alarm with button"
+      },
+      "notify_mode_app": {
+        "name": "Notify on mode change: app"
+      },
+      "notify_mode_schedule": {
+        "name": "Notify on mode change: schedule"
+      },
+      "notify_mode_geofence": {
+        "name": "Notify on mode change: geofence"
+      }
+    },
+    "select": {
+      "power_mode": {
+        "name": "Power mode"
+      },
+      "streaming_quality": {
+        "name": "Streaming quality"
+      },
+      "recording_quality": {
+        "name": "Recording quality"
+      },
+      "night_vision": {
+        "name": "Night vision"
+      },
+      "motion_sensitivity": {
+        "name": "Motion sensitivity"
+      },
+      "motion_type": {
+        "name": "Motion detection type"
+      },
+      "notification_type": {
+        "name": "Notification type"
+      },
+      "speaker_volume": {
+        "name": "Speaker volume"
+      },
+      "ringtone_volume": {
+        "name": "Ringtone volume"
+      },
+      "homebase_ringtone_volume": {
+        "name": "HomeBase ringtone volume"
+      },
+      "clip_length": {
+        "name": "Clip length"
+      },
+      "retrigger_interval": {
+        "name": "Retrigger interval"
+      },
+      "notification_interval": {
+        "name": "Notification interval"
+      },
+      "alarm_volume": {
+        "name": "Alarm volume"
+      },
+      "prompt_volume": {
+        "name": "Prompt volume"
+      },
+      "alarm_tone": {
+        "name": "Alarm tone"
+      },
+      "time_format": {
+        "name": "Time format"
+      }
+    },
+    "number": {
+      "power_mode": {
+        "name": "Power mode"
+      },
+      "streaming_quality": {
+        "name": "Streaming quality"
+      },
+      "recording_quality": {
+        "name": "Recording quality"
+      },
+      "night_vision": {
+        "name": "Night vision"
+      },
+      "motion_sensitivity": {
+        "name": "Motion sensitivity"
+      },
+      "motion_type": {
+        "name": "Motion detection type"
+      },
+      "notification_type": {
+        "name": "Notification type"
+      },
+      "speaker_volume": {
+        "name": "Speaker volume"
+      },
+      "ringtone_volume": {
+        "name": "Ringtone volume"
+      },
+      "homebase_ringtone_volume": {
+        "name": "HomeBase ringtone volume"
+      },
+      "clip_length": {
+        "name": "Clip length"
+      },
+      "retrigger_interval": {
+        "name": "Retrigger interval"
+      },
+      "notification_interval": {
+        "name": "Notification interval"
+      },
+      "alarm_volume": {
+        "name": "Alarm volume"
+      },
+      "prompt_volume": {
+        "name": "Prompt volume"
+      },
+      "alarm_tone": {
+        "name": "Alarm tone"
+      },
+      "time_format": {
+        "name": "Time format"
+      }
+    },
+    "button": {
+      "reboot": {
+        "name": "Reboot"
+      },
+      "alarm_off": {
+        "name": "Stop alarm"
       }
     }
   },

@@ -37,6 +37,8 @@ class Ui {
   constructor(ctx) {
     this.c = ctx;
     this.fetch = ctx.fetchFn || fetch;
+    this.lastEvent = new Map();  // sn -> {kind, at}: each camera's last event, for its settings sheet
+    if (ctx.bridge && ctx.bridge.on) ctx.bridge.on("event", (e) => { if (e && e.state && e.sn) this.lastEvent.set(e.sn, { kind: e.kind, at: e.at || Date.now() }); });
     this.server = http.createServer((req, res) => this._handle(req, res).catch((e) => send(res, 500, { error: String(e.message || e) })));
   }
 
@@ -51,6 +53,9 @@ class Ui {
       signal: d.wifiSignalLevel ?? null, power: d.power || "battery", doorbell: !!d.doorbell, online: d.state === undefined || d.state === 1,
       low_offline: d.state === 3, snapshot_at: d.snapshot_at || null, always_live: live.always.has(d.sn),
       live_max: d.power === "mains" && live.always.has(d.sn) ? null : live.maxSeconds,
+      // Eufy's own settings and details this model has (props.js) - the same ones the integration shows
+      props: d.props || {}, props_meta: d.props_meta || {}, last_event: this.lastEvent.get(d.sn) || null,
+      temperature: d.batteryTemperature ?? null, rssi: d.wifiRssi ?? null,
     }));
   }
 
@@ -65,7 +70,8 @@ class Ui {
       settings: { ...s, compreface_key: hide("compreface_key"), motorapi_key: hide("motorapi_key"), vegvesen_key: hide("vegvesen_key"), dvla_key: hide("dvla_key") },
       capabilities: caps, cameras: cams, visits: rt.visits.list(),
       login: { connected: !!st.connected, auth: st.auth ? { type: st.auth.type, image: st.auth.image } : null },
-      health: rt.watchdog.all(), stations: (st.stations || []).map((x) => ({ sn: x.sn, name: x.name, model: x.model })),
+      health: rt.watchdog.all(), stations: (st.stations || []).map((x) => ({ sn: x.sn, name: x.name, model: x.model, props: x.props || {},
+        props_meta: x.props_meta || {}, commands: x.commands || [] })),
       people: { names: s.household, taught: m.taught || {}, prints: rt.faces.bank ? rt.faces.bank.names() : {} },
       cars: m.cars || [], phones: m.phones || [], ha: !!m.at,
       suggest: suggest(cams), roles: guessRoles(cams, s.camera_roles),
@@ -175,6 +181,13 @@ class Ui {
       } else if (action === "delete_all_clips") {
         result = { freed: rt.store.removeAll() };
         rt.visits.clipsDeleted();
+      } else if (action === "set_property") {
+        // a camera or HomeBase setting (the same action the integration uses): checked against Eufy's description there
+        if (!SN.test(String(args.sn || ""))) throw new Error("bad camera");
+        await this.c.bridge.setProperty(args.sn, String(args.name || ""), args.value);
+      } else if (action === "station_command") {
+        if (!SN.test(String(args.sn || ""))) throw new Error("bad station");
+        await this.c.bridge.stationCommand(args.sn, String(args.command || ""));
       } else if (action === "code") {
         await this.c.bridge.login({ code: args.code, captcha: args.captcha });
       } else {

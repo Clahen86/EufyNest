@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .entity import EufyNestEntity
+from .props import PROPS, PropMixin, found, label, unit as prop_unit
 
 SIGNAL = {0: "none", 1: "weak", 2: "normal", 3: "strong", 4: "full"}
 
@@ -24,6 +25,9 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
             out.append(EufyNestSignal(entry, sn))
         if "wifiRssi" in d:
             out.append(EufyNestRssi(entry, sn))
+    # Eufy's own settings and details the model has (props.py), and each camera's last event
+    out += [EufyNestPropSensor(entry, sn, name, station, meta) for sn, name, station, meta in found(client, "sensor")]
+    out += [EufyNestLastEvent(entry, sn) for sn, d in client.devices.items() if d.get("camera")]
     out += [EufyNestHealth(entry, sn) for sn in client.stations]
     out += [EufyNestLastVisit(entry, sn) for sn in client.stations]
     out += [EufyNestDetectTime(entry, sn) for sn in client.stations]
@@ -202,3 +206,63 @@ class EufyNestClipMethod(EufyNestEntity, SensorEntity):
     def native_value(self) -> str:
         m = self.client.clip_methods.get(self.sn)
         return m if m in ("database", "events") else "none"
+
+
+class EufyNestPropSensor(PropMixin, EufyNestEntity, SensorEntity):
+    """A read-only Eufy property: Eufy's recognised person, battery temperature, charging, days since charging …"""
+
+    def __init__(self, entry, sn: str, name: str, station: bool, meta: dict) -> None:
+        super().__init__(entry, sn, f"prop_{name}", station)
+        self._setup(name, meta)
+        extra = PROPS[name][3]
+        if extra.get("device_class") == "temperature":
+            self._attr_device_class = SensorDeviceClass.TEMPERATURE
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+        unit = prop_unit(meta, name)
+        if unit == "d":
+            self._attr_native_unit_of_measurement = UnitOfTime.DAYS
+        elif unit and not meta.get("states"):
+            self._attr_native_unit_of_measurement = unit
+
+    @property
+    def available(self) -> bool:
+        return self.client.online and bool(self.data)  # (a setting: also while the camera sleeps or is offline)
+
+    @property
+    def native_value(self) -> Any:
+        v = label(self.meta, self.raw)
+        if self.prop == "personName":
+            # Eufy's last recognised name; "Unknown" / nothing: unknown
+            return None if not v or str(v).strip().lower() in ("unknown", "ukendt", "stranger") else str(v)
+        return v
+
+
+class EufyNestLastEvent(EufyNestEntity, SensorEntity):
+    """When the camera last saw something, and what (motion, person, ring, pet, vehicle)."""
+
+    _attr_translation_key = "last_event"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, entry, sn: str) -> None:
+        super().__init__(entry, sn, "last_event")
+        self._at = None
+        self._kind = None
+
+    @property
+    def available(self) -> bool:
+        return self.client.online and bool(self.data)
+
+    def on_change(self, kind: str, data: dict[str, Any]) -> None:
+        if kind == "event" and data.get("state") and data.get("sn") == self.sn:
+            from homeassistant.util import dt as dt_util
+
+            self._at = dt_util.utc_from_timestamp((data.get("at") or 0) / 1000) if data.get("at") else dt_util.utcnow()
+            self._kind = data.get("kind")
+
+    @property
+    def native_value(self):
+        return self._at
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"kind": self._kind}
