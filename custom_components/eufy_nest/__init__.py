@@ -13,7 +13,7 @@ from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -44,6 +44,7 @@ class Runtime:
     seen: dict | None = None  # the add-on's settings as last received (normalised) - what "no change" is measured against
     last_by: str | None = None  # who changed the settings last: "addon" (its page) or "integration" (the form)
     last_at: float | None = None
+    post: object | None = None  # PostGuess: when the post usually comes
 
 
 type EufyNestConfigEntry = ConfigEntry[Runtime]
@@ -226,6 +227,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     def visit_seen(visit: dict) -> None:
         client.visits[visit["id"]] = visit
         plates.visit(visit)
+        rt = getattr(entry, "runtime_data", None)
+        if rt and rt.post and rt.post.observe(visit):
+            hass.async_create_task(mirror(hass, entry))  # (the page's "Posten kommer nok …")
         notifier.visit(client, visit)
         async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id), "visit", {"visit": visit})
 
@@ -284,7 +288,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     frigate = FrigateFindings(hass, entry)
     frigate.on_change = lambda v: visit_seen(v)
     client.plates = plates  # (the visit's cars as shown: saved names only)
+    from .post import PostGuess
+
+    post = PostGuess(hass, entry)
+    await post.load()
+    for v in list(client.visits.values()):
+        post.observe(v)  # (the add-on's last visits, at a start)
     entry.runtime_data = Runtime(client, client.listen(changed), notifier, teacher, plates, frigate)
+    entry.runtime_data.post = post
+    # Assist: "Hvem var ved døren i dag?" … (its sentences once the conversation integration is there)
+    from .assist import register as assist_register
+
+    if "conversation" in hass.config.components:
+        assist_register(hass)
+    else:
+        from homeassistant.const import EVENT_COMPONENT_LOADED
+
+        @callback
+        def _loaded(event) -> None:
+            if event.data.get("component") == "conversation":
+                assist_register(hass)
+
+        entry.async_on_unload(hass.bus.async_listen(EVENT_COMPONENT_LOADED, _loaded))
     teacher.listen()
     plates.listen()
     await send_plates(entry)
@@ -484,6 +509,7 @@ async def mirror(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
                              "changes": list(st.attributes.get("changes") or [])[-20:]}
     try:
         await rt.client.call("mirror", data={
+            "post": rt.post.text(hass.config.language) if rt.post else None,
             "phones": phones, "cars": cars, "taught": dict(rt.teacher.counts if rt.teacher else {}), "presence": presence,
             "language": hass.config.language, "country": str(hass.config.country or "").upper() or None,
             "frigate": "frigate" in hass.config.components, "host": host_of(hass)})

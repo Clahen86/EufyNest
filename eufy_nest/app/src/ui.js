@@ -105,6 +105,7 @@ class Ui {
       health: rt.watchdog.all(), stations: (st.stations || []).map((x) => ({ sn: x.sn, name: x.name, model: x.model, props: x.props || {},
         props_meta: x.props_meta || {}, commands: x.commands || [] })),
       animals: rt.animals ? rt.animals.list() : [],
+      post: m.post || null,  // "Posten kommer nok mellem 11 og 12" (the integration learns it)
       people: { names: s.household, taught: m.taught || {}, prints: rt.faces.bank ? rt.faces.bank.names() : {},
                 // each person's learnt pictures (only what was taught; delete one under People)
                 gallery: rt.faces.bank && rt.faces.bank.gallery ? Object.fromEntries(s.household.map((n) => [n, rt.faces.bank.gallery(n).slice(0, 12)])) : {} },

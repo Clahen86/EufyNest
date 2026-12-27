@@ -504,7 +504,7 @@ function pageVisits() {
     if (!days.length || days[days.length - 1].key !== key) days.push({ key, label: dayLabel(v.start), items: [] });
     days[days.length - 1].items.push(v);
   }
-  return `<div class="searchbox"><input id="vsearch" type="search" autocomplete="off" placeholder="${t.searchPh}" value="${esc(query)}"></div>
+  return `${S.post ? `<div class="postline">📮 ${esc(S.post)}</div>` : ""}<div class="searchbox"><input id="vsearch" type="search" autocomplete="off" placeholder="${t.searchPh}" value="${esc(query)}"></div>
     <div class="filters">${f.map(([k, l]) => `<button class="${filter === k ? "on" : ""}" data-filter="${k}">${l}</button>`).join("")}</div>
     ${days.length ? `<div class="vdays">${days.map((d) => `<section class="vday" data-key="${esc(d.key)}"><h2>${esc(d.label)}</h2>
       <div class="vlist">${d.items.map(visitRow).join("")}</div></section>`).join("")}</div>` : `<div class="empty">${terms.length ? t.noMatch : t.noVisits}</div>`}`;

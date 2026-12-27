@@ -1,7 +1,7 @@
 {
   "domain": "eufy_nest",
   "name": "EufyNest",
-  "after_dependencies": ["hassio", "stream"],
+  "after_dependencies": ["hassio", "stream", "conversation"],
   "codeowners": ["@Clahen86"],
   "config_flow": true,
   "dependencies": ["http", "frontend"],

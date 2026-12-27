@@ -29,7 +29,7 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
     out += [EufyNestPropSensor(entry, sn, name, station, meta) for sn, name, station, meta in found(client, "sensor")]
     out += [EufyNestLastEvent(entry, sn) for sn, d in client.devices.items() if d.get("camera")]
     # the house's latest visit and the last 10, for the EufyNest card (and Dash Pilot): sensor.eufynest_last_visit / _visits
-    out += [EufyNestLatest(entry), EufyNestVisits(entry)]
+    out += [EufyNestLatest(entry), EufyNestVisits(entry), EufyNestPost(entry)]
     out += [EufyNestHealth(entry, sn) for sn in client.stations]
     out += [EufyNestLastVisit(entry, sn) for sn in client.stations]
     out += [EufyNestDetectTime(entry, sn) for sn in client.stations]
@@ -392,3 +392,35 @@ class EufyNestVisits(_HouseSensor):
 
                 home.append({"name": who, "picture": signed(self.hass, visit_path("person", quote(who, safe="")))})
         return {"visits": [visit_card(self.hass, self.entry, v) for v in self._visits()[:10]], "home": home}
+
+
+class EufyNestPost(_HouseSensor):
+    """sensor.eufynest_post_expected: when the post usually comes ("11-12"), learnt from the visits - unknown before 5 of them."""
+
+    _attr_icon = "mdi:mailbox"
+    _attr_name = "EufyNest post expected"
+
+    def __init__(self, entry) -> None:
+        super().__init__(entry)
+        self._attr_unique_id = f"{entry.entry_id}_eufynest_post_expected"
+        self.entity_id = "sensor.eufynest_post_expected"
+
+    def _post(self):
+        rt = getattr(self.entry, "runtime_data", None)
+        return getattr(rt, "post", None)
+
+    @property
+    def native_value(self) -> str | None:
+        p = self._post()
+        e = p.expected() if p else None
+        return f"{e['from']:02d}-{e['to']:02d}" if e else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        p = self._post()
+        if not p:
+            return {}
+        e = p.expected() or {}
+        came = p.came_today()
+        return {"from_hour": e.get("from"), "to_hour": e.get("to"), "observations": len(p.obs), "by_weekday": e.get("by_weekday"),
+                "came_today": came.isoformat() if came else None, "text": p.text(self.hass.config.language)}
