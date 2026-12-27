@@ -1,4 +1,5 @@
 "use strict";
+const fs = require("node:fs");
 /**
  * Visits: what all cameras saw close together is one visit. Someone walking round the house - garden, front door, ring - is
  * one visit with the cameras in the order they saw it, not three messages.
@@ -12,7 +13,7 @@ const { labelsOf, ORDER } = require("./labels");
 const BIG_ENOUGH = 0.02;  // a detected thing's box this share of the frame: its frame is a better picture than Eufy's (a person 20 m away on a real clip: 4 %)
 
 class Visits extends EventEmitter {
-  constructor({ gapMs = 90e3, keep = 30, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, info = () => ({}) } = {}) {
+  constructor({ gapMs = 90e3, keep = 30, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, info = () => ({}), file = null } = {}) {
     super();
     this.gapMs = gapMs;
     this.keep = keep;
@@ -24,6 +25,26 @@ class Visits extends EventEmitter {
     this.recent = [];  // the last `keep` visits, newest first
     this.timer = null;
     this.n = 0;
+    // the last visits kept in /data: after a restart (an update) the timeline is still there, and a visit without a clip
+    // can be checked again
+    this.file = file;
+    if (file) {
+      try {
+        const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (Array.isArray(saved)) this.recent = saved.filter((v) => v && v.id).slice(0, keep).map((v) => ({ ...v, open: false }));
+        this.n = this.recent.length;
+      } catch (_e) { /* first start */ }
+      this.on("visit", () => this._saveSoon());
+    }
+  }
+
+  _saveSoon() {
+    if (this._saveT) return;
+    this._saveT = setTimeout(() => {
+      this._saveT = null;
+      try { fs.writeFileSync(`${this.file}.tmp`, JSON.stringify(this.recent)); fs.renameSync(`${this.file}.tmp`, this.file); } catch (_e) { /* next time */ }
+    }, 1000);
+    if (this._saveT.unref) this._saveT.unref();
   }
 
   /** An event from a camera: {sn, kind, state, at}. Only starts (state true) make or extend a visit. */
@@ -172,7 +193,7 @@ class Visits extends EventEmitter {
 
   list() { return this.recent.map((v) => this.view(v)); }
 
-  stop() { if (this.timer) this.clearTimer(this.timer); }
+  stop() { if (this.timer) this.clearTimer(this.timer); if (this._saveT) clearTimeout(this._saveT); }
 }
 
 module.exports = { Visits };

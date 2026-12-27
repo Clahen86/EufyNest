@@ -145,6 +145,8 @@ async function main() {
   } else {
     await bridge.start();
     rt.watchdog.start();
+    // today's visits without a clip: asked again once the HomeBase connection has settled (after an update)
+    setTimeout(() => { try { rt.recheckAfterStart(); } catch (e) { console.log(`re-check after start failed: ${e.message}`); } }, 90e3).unref?.();
   }
   const bye = async () => { rt.stop(); bridge.close(); await api.close(); await ui.close(); process.exit(0); };
   process.on("SIGTERM", bye);

@@ -11,6 +11,7 @@ Newest first. Each version lists what changed since the one before.
 - When the HomeBase still lists nothing, its other list (the one the Eufy app's event list uses) is asked too
 - After the app is updated, the integration comes back by itself within half a minute – it could stay "no add-on" until the integration was reloaded
 - The app keeps the face settings it got last, so a restart no longer switches face recognition off until Home Assistant is back
+- After a start (an update), the last day's visits without a clip are checked again (at most 20, from the HomeBase only), with one log line per visit. The visits themselves are now kept across restarts
 
 ## 0.14.1 – 2026-12-27
 - Clips that are only in Eufy's cloud (the HomeBase listed none for the day, but the Eufy app plays them) are fetched over HTTPS and kept like the others. Not tried on a real cloud clip yet – if it fails, the visit is handled as before

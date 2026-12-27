@@ -34,7 +34,8 @@ class Runtime {
     this.watchdog = new Watchdog(bridge, { probeMs: s.check_minutes * 60e3 }).attach(bridge);
     this.live = new Live(bridge, { maxSeconds: s.live_max_seconds, keepReady: s.keep_ready });
     bridge.on("device", () => this.live.keepUpdate());
-    this.visits = new Visits({ gapMs: s.visit_gap_seconds * 1000, info: (sn) => bridge.device(sn) });
+    this.visits = new Visits({ gapMs: s.visit_gap_seconds * 1000, info: (sn) => bridge.device(sn),
+                               file: dataDir ? require("node:path").join(dataDir, "visits.json") : null });
     this.store = new ClipStore(path.join(dataDir, "clips"), { hours: s.clip_hours, maxMb: s.clip_max_mb });
     this.methods = new ClipMethods(dataDir);
     // the queue and the detector always exist - switched on and off (no rewiring when a setting changes)
@@ -65,6 +66,32 @@ class Runtime {
   get detectOn() { return !!(this.s.clips && this.s.detect); }
 
   /** What the add-on can do now - for the integration (it offers only what works). */
+  /**
+   * After a start (an update): today's visits without a clip are asked for again - through the normal queue (one at a
+   * time, never while a camera is live, from the HomeBase only: no camera is woken). One log line per visit's result.
+   */
+  recheckAfterStart({ maxAgeMs = 24 * 3600e3, max = 20 } = {}) {
+    if (!this.queue.enabled) return 0;
+    const now = Date.now();
+    const todo = this.visits.recent.filter((v) => !(v.clips || []).length && !v.deleted && now - (v.start || 0) < maxAgeMs).slice(0, max);
+    const waiting = new Map();  // "visit|sn" -> visit id
+    const done = (key, line) => { if (waiting.has(key)) { waiting.delete(key); this.log(line); } };
+    const onClip = (c) => done(`${c.visit}|${c.sn}`, `re-check after start: clip found for visit ${c.visit}`);
+    const onMissing = (j) => done(`${j.visit}|${j.sn}`, `re-check after start: still no clip for visit ${j.visit} (the HomeBase lists none)`);
+    const onFailed = (j, e) => done(`${j.visit}|${j.sn}`, `re-check after start: still no clip for visit ${j.visit} (${(e && e.message) || "failed"})`);
+    this.queue.on("clip", onClip);
+    this.queue.on("missing", onMissing);
+    this.queue.on("failed", onFailed);
+    for (const v of todo) {
+      for (const sn of v.cameras || []) {
+        waiting.set(`${v.id}|${sn}`, v.id);
+        this.queue.add({ sn, start: v.start, end: v.end || v.start + 30e3, visit: v.id, recheck: true });
+      }
+    }
+    if (todo.length) this.log(`re-check after start: ${todo.length} visit(s) of the last day without a clip`);
+    return todo.length;
+  }
+
   /** A known face Eufy recognised on an event, taught under the name Eufy gave that visit - its picture isn't kept. */
   async learnEufyFaces(sn, row) {
     if (!this.detectOn || !this.faces.cfg.enabled) return 0;

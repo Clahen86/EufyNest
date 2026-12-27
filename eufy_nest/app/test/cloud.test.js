@@ -158,3 +158,34 @@ test("regression 0.14.2: the face settings Home Assistant sent are kept across a
   assert.equal(b.allowed("CAM2"), false, "and off where they were off");
   assert.equal(fs.statSync(path.join(dir, "faces_config.json")).mode & 0o777, 0o600);
 });
+
+test("after a start: today's visits without a clip are queued again (normal queue) and each result logged", async () => {
+  const { Runtime } = require("../src/runtime");
+  const { Settings } = require("../src/settings");
+  const dir = tmp();
+  const now = Date.now();
+  // the visits kept from before the restart: one without a clip today, one with a clip, one from two days ago
+  fs.writeFileSync(path.join(dir, "visits.json"), JSON.stringify([
+    { id: "20261227100000-3", start: now - 3600e3, end: now - 3590e3, cameras: ["CAMA0001"], kinds: ["person"], clips: [], best: {}, people: null, cars: [], personHits: [], tracks: [] },
+    { id: "20261227090000-2", start: now - 7200e3, end: now - 7190e3, cameras: ["CAMB0002"], kinds: ["motion"], clips: [{ id: "c-1", sn: "CAMB0002" }], best: {}, cars: [], personHits: [], tracks: [] },
+    { id: "20261225090000-1", start: now - 50 * 3600e3, end: now - 50 * 3600e3, cameras: ["CAMA0001"], kinds: ["motion"], clips: [], best: {}, cars: [], personHits: [], tracks: [] },
+  ]));
+  const settings = new Settings(dir, { clips: true });
+  const b = new EventEmitter();
+  Object.assign(b, { devices: new Map(), device: () => null, stations: () => [], snapshotFile: () => null, client: { setCameraMaxLivestreamDuration() {} } });
+  const lines = [];
+  const rt = new Runtime(b, { dataDir: dir, settings, log: (l) => lines.push(l), makeDetector: () => ({ stop() {}, faceprint: async () => null }) });
+  rt.apply(settings.get(), true);
+  assert.equal(rt.visits.recent.length, 3, "the visits were kept across the restart");
+  const added = [];
+  const origAdd = rt.queue.add.bind(rt.queue);
+  rt.queue.add = (j) => { added.push(j); };
+  assert.equal(rt.recheckAfterStart(), 1);
+  assert.deepEqual(added.map((j) => [j.sn, j.visit, j.recheck]), [["CAMA0001", "20261227100000-3", true]], "only today's, only without a clip");
+  rt.queue.emit("clip", { id: "x", sn: "CAMA0001", visit: "20261227100000-3" });
+  assert.ok(lines.includes("re-check after start: clip found for visit 20261227100000-3"));
+  rt.queue.emit("missing", { sn: "CAMA0001", visit: "20261227100000-3" });
+  assert.equal(lines.filter((l) => /still no clip/.test(l)).length, 0, "one line per visit");
+  rt.queue.add = origAdd;
+  rt.stop();
+});
