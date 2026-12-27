@@ -79,3 +79,17 @@ add_car:
       example: "Familiebilen"
       selector:
         text:
+
+quick_response:
+  fields:
+    camera:
+      required: true
+      selector:
+        entity:
+          integration: eufy_nest
+          domain: camera
+    voice:
+      required: true
+      example: "Læg pakken ved døren"
+      selector:
+        text:

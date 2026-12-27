@@ -53,6 +53,7 @@ const T = {
       kinds: "Giv besked ved", kind: { person: "En person", car: "En bil", animal: "Et dyr", ring: "Nogen ringer på", package: "Pakker" },
       noPackages: "Ingen af dine kameraer kan se pakker",
       skipKnown: "Ingen besked, når det kun er nogen, der bor her",
+      quick: "Hurtige svar", quickTxt: "Når det ringer, får beskeden op til 3 knapper – tryk, og dørklokken siger svaret.", quickMax: "Højst 3 hurtige svar",
       recog: "Hvad skal appen gøre", clips: ["Hent klip efter bevægelse", "Optagelsen hentes fra HomeBase'en – kameraet vækkes ikke."],
       detect: ["Genkend personer, biler og dyr", "Færre falske beskeder: blade og skygger sorteres fra."],
       faces: ["Genkend ansigter", "\"Mor ved Fordør\" i stedet for \"Person\". Kun ansigter, du selv lærer den."],
@@ -163,6 +164,7 @@ const T = {
       kinds: "Notify me about", kind: { person: "A person", car: "A car", animal: "An animal", ring: "Someone rings", package: "Packages" },
       noPackages: "None of your cameras can see packages",
       skipKnown: "No notification when it's only someone who lives here",
+      quick: "Quick responses", quickTxt: "When someone rings, the notification gets up to 3 buttons – tap one and the doorbell says it.", quickMax: "At most 3 quick responses",
       recog: "What the app does", clips: ["Fetch clips after motion", "The recording is fetched from the HomeBase – the camera isn't woken."],
       detect: ["Recognise people, cars and animals", "Fewer false notifications: leaves and shadows are left out."],
       faces: ["Recognise faces", "\"Mum at the front door\" instead of \"Person\". Only faces you teach it."],
@@ -662,6 +664,19 @@ function toggle(key, label, txt) {
     <span class="tg"><input type="checkbox" data-set="${key}" ${s[key] ? "checked" : ""} ${s[key] && by.length ? "disabled" : ""}><span></span></span></label>`;
 }
 
+/** "Hurtige svar": per doorbell with quick responses, up to 3 of them as buttons on a ring's notification. */
+function quickRows() {
+  const bells = S.cameras.filter((c) => c.doorbell && (c.voices || []).length);
+  if (!bells.length) return "";
+  const picked = S.settings.quick_responses || {};
+  return `<div class="muted small" style="margin:12px 0 2px">${t.s.quick}</div><div class="muted small" style="margin-bottom:6px">${t.s.quickTxt}</div>
+    ${bells.map((c) => {
+      const on = picked[c.sn] || c.voices.slice(0, 3).map((v) => v.id);
+      return `${bells.length > 1 ? `<div class="small" style="margin:6px 0 4px"><b>${esc(c.name)}</b></div>` : ""}
+        <div class="filters" style="flex-wrap:wrap">${c.voices.map((v) => `<button class="${on.includes(v.id) ? "on" : ""}" data-qr="${v.id}" data-qrsn="${esc(c.sn)}">${esc(v.name)}</button>`).join("")}</div>`;
+    }).join("")}`;
+}
+
 function pageSettings() {
   const s = S.settings;
   const phones = S.phones || [];
@@ -683,6 +698,7 @@ function pageSettings() {
       <div class="filters" style="flex-wrap:wrap">${kinds.map((k) => `<button class="${(s.notify_on || []).includes(k) ? "on" : ""}" data-kind="${k}">${t.s.kind[k]}</button>`).join("")}</div>
       ${canPackages ? "" : `<div class="muted small">${t.s.noPackages}</div>`}
       <label class="switch"><div class="txt"><b>${t.s.skipKnown}</b></div><span class="tg"><input type="checkbox" data-set="notify_skip_known" ${s.notify_skip_known ? "checked" : ""}><span></span></span></label>
+      ${quickRows()}
     </div>
     <h2>${t.s.recog}</h2><div class="card">
       ${toggle("clips", ...t.s.clips)}${toggle("detect", ...t.s.detect)}${toggle("faces", ...t.s.faces)}${toggle("plates", ...t.s.plates)}${plateKeyRow()}${toggle("presence", ...t.s.presence)}
@@ -1259,6 +1275,17 @@ document.addEventListener("click", async (ev) => {
     return;
   }
   if (d.carforget) { if (confirm(fmt(t.confirmRemove, { n: d.carforget }).replace(/&[a-z#0-9]+;/g, ""))) await act("forget_plate", { plate: d.carforget }); return; }
+  if (d.qr !== undefined && d.qrsn) {
+    const c = S.cameras.find((x) => x.sn === d.qrsn);
+    const all = S.settings.quick_responses || {};
+    const on = [...(all[d.qrsn] || (c ? c.voices.slice(0, 3).map((v) => v.id) : []))];
+    const id = Number(d.qr), i = on.indexOf(id);
+    if (i >= 0) on.splice(i, 1);
+    else if (on.length >= 3) { toast(t.s.quickMax); return; }
+    else on.push(id);
+    await setSettings({ quick_responses: { ...all, [d.qrsn]: on } });
+    return;
+  }
   if (d.kind) {
     const on = new Set(S.settings.notify_on || []);
     on.has(d.kind) ? on.delete(d.kind) : on.add(d.kind);

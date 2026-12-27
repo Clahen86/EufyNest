@@ -99,6 +99,8 @@ class FakeAddon:
         if cmd == "login":
             self.auth = None
             return {"auth": None}
+        if cmd == "voices":
+            return {"voices": list(getattr(self, "voices", {}).get(args.get("sn"), []))}
         return {}
 
     async def get_settings(self):

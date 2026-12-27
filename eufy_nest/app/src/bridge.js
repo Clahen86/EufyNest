@@ -244,6 +244,39 @@ class Bridge extends EventEmitter {
     throw new Error("unknown command");
   }
 
+  /**
+   * A doorbell's own quick responses ("Læg pakken ved døren" …) as [{id, name}] - asked from Eufy once and kept (an hour);
+   * a camera without them (or not a doorbell): [].
+   */
+  async voices(sn, maxAgeMs = 3600e3) {
+    const d = (this.devices.get(sn) || {}).obj;
+    if (!d) return [];
+    const can = (() => { try { return d.isDoorbell() && d.hasCommand("deviceQuickResponse"); } catch (_e) { return false; } })();
+    if (!can) return [];
+    this._voices = this._voices || new Map();
+    const had = this._voices.get(sn);
+    if (had && Date.now() - had.at < maxAgeMs) return had.list;
+    let list = had ? had.list : [];
+    try {
+      const api = this.client.getApi ? this.client.getApi() : null;
+      const v = api && api.getVoices ? await api.getVoices(sn) : {};
+      list = Object.values(v || {}).filter((x) => x && Number.isInteger(x.voice_id))
+        .map((x) => ({ id: x.voice_id, name: String(x.desc || "").slice(0, 60) || `#${x.voice_id}` }));
+    } catch (_e) { /* the last list, or none */ }
+    this._voices.set(sn, { at: Date.now(), list });
+    return list;
+  }
+
+  /** Play one of the doorbell's quick responses on it now. */
+  quickResponse(sn, voiceId) {
+    const d = (this.devices.get(sn) || {}).obj;
+    if (!d) throw new Error("no such camera");
+    const s = (this.stationsMap.get(d.getStationSerial()) || {}).obj;
+    if (!s) throw new Error("its station isn't connected");
+    if (!d.hasCommand("deviceQuickResponse")) throw new Error("this camera has no quick responses");
+    return s.quickResponse(d, Number(voiceId));
+  }
+
   /** The question the watchdog asks: answered by the HomeBase itself. */
   probe(sn, answerMs = 30e3) {
     const s = (this.stationsMap.get(sn) || {}).obj;

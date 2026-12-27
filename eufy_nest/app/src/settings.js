@@ -34,6 +34,10 @@ const SPEC = {
   // ("package": only cameras with Eufy's package detection have it - on by default, nothing happens without one)
   notify_on: [["person", "ring", "package"], isList(isOneOf("person", "car", "animal", "ring", "package", "any"), 6)],
   notify_skip_known: [false, isBool],
+  // a ring's notification: the doorbell's own quick responses as buttons - per doorbell, up to 3 voice ids (none picked: its first 3)
+  quick_responses: [{}, (v) => v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every(isList(isInt(0, 2 ** 31), 3))],
+  // the household's animals: an animal nobody knows may notify (off by default)
+  animals_notify_unknown: [false, isBool],
   // faces
   faces: [false, isBool],
   face_engines: ["builtin", isOneOf("builtin", "compreface", "both")],
@@ -45,6 +49,8 @@ const SPEC = {
   household_persons: [[], isList(isStr(80), 20)],
   // home / away
   presence: [false, isBool],
+  // gait and body: who it probably was, from how they walk and their build (more CPU - off by default)
+  gait: [false, isBool],
   camera_roles: [{}, (v) => v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every(isOneOf("none", "door", "outside_in", "outside_out"))],
   // plates
   plates: [false, isBool],
@@ -65,6 +71,7 @@ const NEEDS = {
   faces: ["detect", "clips"],
   plates: ["detect", "clips"],
   presence: ["faces", "detect", "clips"],
+  gait: ["faces", "detect", "clips"],
   detect: ["clips"],
 };
 

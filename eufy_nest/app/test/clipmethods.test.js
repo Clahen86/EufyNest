@@ -90,3 +90,22 @@ test("the bridge: a standalone station's health is its link (no database to ask)
                             ai_faces: [{ is_stranger: 0, face_url: "https://cloud.example/f.jpg" }], has_human: true }],
   "seconds read as such; a cloud-only clip kept (0.14.1: Eufy's app plays those - the HomeBase had no rows); a row with neither left out");
 });
+
+test("0.19.0: a doorbell's quick responses - asked from Eufy once, kept; one plays on the doorbell; a camera has none", async () => {
+  const fake = new FakeClient();
+  const b = new Bridge({ username: "u", password: "p", dataDir: dir() }, async () => fake);
+  await b.start();
+  let asked = 0;
+  fake.getApi = () => ({ getVoices: async (sn) => { asked += 1; return sn === "T8224P0000000003" ? { 7: { voice_id: 7, desc: "Læg pakken ved døren" }, 8: { voice_id: 8, desc: "Vi kommer nu" } } : {}; } });
+  fake.bell.hasCommand = (c) => c === "deviceQuickResponse";
+  fake.cam.hasCommand = () => false;
+  assert.deepEqual(await b.voices("T8224P0000000003"), [{ id: 7, name: "Læg pakken ved døren" }, { id: 8, name: "Vi kommer nu" }]);
+  await b.voices("T8224P0000000003");
+  assert.equal(asked, 1, "kept");
+  assert.deepEqual(await b.voices("T8173P0000000002"), [], "not a doorbell");
+  const played = [];
+  fake.station.quickResponse = (d, id) => played.push([d.getSerial(), id]);
+  await b.quickResponse("T8224P0000000003", 8);
+  assert.deepEqual(played, [["T8224P0000000003", 8]]);
+  assert.throws(() => b.quickResponse("T8173P0000000002", 1), /no quick responses/);
+});

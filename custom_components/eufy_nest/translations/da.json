@@ -502,6 +502,20 @@
           "description": "Hvad I kalder bilen."
         }
       }
+    },
+    "quick_response": {
+      "name": "Hurtigt svar",
+      "description": "Afspil et af dørklokkens egne hurtige svar.",
+      "fields": {
+        "camera": {
+          "name": "Dørklokke",
+          "description": "Dørklokkens kamera."
+        },
+        "voice": {
+          "name": "Svar",
+          "description": "Ordene som i Eufy-appen, eller nummeret."
+        }
+      }
     }
   },
   "options": {

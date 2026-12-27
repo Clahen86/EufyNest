@@ -14,7 +14,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -137,6 +137,30 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
     hass.services.async_register(DOMAIN, "add_car", add_car, supports_response=SupportsResponse.OPTIONAL,
                                  schema=vol.Schema({vol.Required("plate"): cv.string, vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=60))}))
+    async def quick_response(call: ServiceCall) -> None:
+        """Play a doorbell's quick response: camera (its entity or serial) and voice (its id or its words)."""
+        from homeassistant.helpers import entity_registry as er
+
+        cam = str(call.data["camera"])
+        ent = er.async_get(hass).async_get(cam) if "." in cam else None
+        sn = (ent.unique_id.split("_", 1)[0] if ent else cam)
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            client = entry.runtime_data.client
+            if sn not in client.devices:
+                continue
+            voice = str(call.data["voice"]).strip()
+            if not voice.isdigit():
+                voices = (await client.call("voices", sn=sn)).get("voices") or []
+                hit = next((v for v in voices if str(v.get("name", "")).strip().lower() == voice.lower()), None)
+                if not hit:
+                    raise ServiceValidationError(f"No quick response called {voice!r} on this doorbell")
+                voice = str(hit["id"])
+            await client.call("quick_response", sn=sn, voice=int(voice))
+            return
+        raise ServiceValidationError("No such EufyNest doorbell")
+
+    hass.services.async_register(DOMAIN, "quick_response", quick_response,
+                                 schema=vol.Schema({vol.Required("camera"): cv.string, vol.Required("voice"): vol.Any(cv.string, int)}))
     hass.services.async_register(DOMAIN, "correct_plate", correct_plate,
                                  schema=vol.Schema({vol.Required("plate"): cv.string, vol.Required("to"): cv.string}))
     hass.services.async_register(DOMAIN, "teach_face", teach_face,
@@ -217,6 +241,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         return teach_actions(visit, teacher.household(), teacher.counts, hass.config.language, panel_uri(hass, client.slug, visit["id"]))
 
     notifier.actions_for = buttons
+
+    async def quick(visit: dict) -> list:
+        """A ring's buttons: the doorbell's own quick responses (none for a doorbell without them)."""
+        from .visits import quick_actions
+
+        bell = next((c.get("sn") for c in reversed(visit.get("cameras") or []) if (client.devices.get(c.get("sn")) or {}).get("doorbell")), None)
+        if not bell:
+            return []
+        try:
+            voices = (await client.call("voices", sn=bell)).get("voices") or []
+        except AddonError:
+            return []
+        return quick_actions(voices, (entry.options.get("quick_responses") or {}).get(bell), bell)
+
+    notifier.quick_for = quick
+
+    async def quick_pressed(event) -> None:
+        """A quick-response button on the phone: the doorbell says it."""
+        from .visits import QUICK
+
+        action = str(event.data.get("action") or "")
+        if not action.startswith(f"{QUICK}|"):
+            return
+        try:
+            _, sn, voice = action.split("|", 2)
+            await client.call("quick_response", sn=sn, voice=int(voice))
+        except (ValueError, AddonError) as err:
+            _LOGGER.warning("EufyNest: the quick response couldn't be played: %s", err)
+
+    entry.async_on_unload(hass.bus.async_listen("mobile_app_notification_action", quick_pressed))
     plates = Plates(hass, entry)
     await plates.load()
 

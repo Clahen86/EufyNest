@@ -502,6 +502,20 @@
           "description": "What you call the car."
         }
       }
+    },
+    "quick_response": {
+      "name": "Quick response",
+      "description": "Play one of the doorbell's own quick responses on it.",
+      "fields": {
+        "camera": {
+          "name": "Doorbell",
+          "description": "The doorbell camera."
+        },
+        "voice": {
+          "name": "Response",
+          "description": "Its words as in the Eufy app, or its number."
+        }
+      }
     }
   },
   "options": {

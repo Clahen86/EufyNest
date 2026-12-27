@@ -76,7 +76,17 @@ class Ui {
       props: d.props || {}, props_meta: d.props_meta || {}, last_event: this.lastEvent.get(d.sn) || null,
       temperature: d.batteryTemperature ?? null, rssi: d.wifiRssi ?? null,
       packages: !!d.packages,  // (Eufy's own package detection: delivered / taken / still there)
+      voices: d.doorbell ? this._voices(d.sn) : [],  // (a doorbell's own quick responses - for "Hurtige svar")
     }));
+  }
+
+  /** A doorbell's quick responses as known now; asked from Eufy in the background (the next state has them). */
+  _voices(sn) {
+    const b = this.c.bridge;
+    if (!b.voices) return [];
+    const had = b._voices && b._voices.get(sn);
+    if (!had || Date.now() - had.at > 3600e3) b.voices(sn).catch(() => {});
+    return had ? had.list : [];
   }
 
   state() {

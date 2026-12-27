@@ -347,6 +347,14 @@ class Api {
         if (!SN.test(String(msg.sn || ""))) throw new Error("bad station");
         await this.bridge.stationCommand(msg.sn, String(msg.command || ""));
         return {};
+      case "voices":
+        // a doorbell's quick responses (for the notification's buttons and the page's choice)
+        if (!SN.test(String(msg.sn || ""))) throw new Error("bad camera");
+        return { voices: await this.bridge.voices(msg.sn) };
+      case "quick_response":
+        if (!SN.test(String(msg.sn || "")) || !Number.isInteger(Number(msg.voice))) throw new Error("bad quick response");
+        await this.bridge.quickResponse(msg.sn, Number(msg.voice));
+        return {};
       case "live_start":
         if (SN.test(String(msg.sn || ""))) this.live.allow(msg.sn);
         return {};

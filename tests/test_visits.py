@@ -215,3 +215,47 @@ async def test_0180_face_pictures_only_with_login_or_signed(hass, addon, hass_cl
 
     for bad in ("/api/eufy_nest/face/..%2Fx_0.jpg", "/api/eufy_nest/face/v-1.mp4", "/api/eufy_nest/nope/v-0001.jpg"):
         assert (await anon.get(async_sign_path(hass, bad, timedelta(minutes=5)))).status in (401, 404)
+
+
+def test_0190_quick_actions_pick_up_to_three():
+    from custom_components.eufy_nest.visits import quick_actions
+
+    v = [{"id": 1, "name": "Læg pakken ved døren"}, {"id": 2, "name": "Vi kommer nu"}, {"id": 3, "name": "Ingen hjemme"}, {"id": 4, "name": "Tak"}]
+    assert [a["action"] for a in quick_actions(v, None, "S")] == ["EUFYNEST_QR|S|1", "EUFYNEST_QR|S|2", "EUFYNEST_QR|S|3"], "none picked: the first 3"
+    assert [a["title"] for a in quick_actions(v, [4, 2], "S")] == ["Tak", "Vi kommer nu"]
+    assert quick_actions([], [1], "S") == [], "a doorbell without quick responses: no buttons"
+
+
+async def test_0190_a_ring_gets_quick_response_buttons_and_a_tap_plays_it(hass, addon):
+    from unittest.mock import patch
+
+    calls = async_mock_service(hass, "notify", "mobile_app_x")
+    with patch("custom_components.eufy_nest.visits.DEBOUNCE_S", 0), patch("custom_components.eufy_nest.visits.PICTURE_WAIT_S", 0):
+        await setup(hass, ["notify.mobile_app_x"])
+        a = addon.instances[-1]
+        a.voices = {BELL: [{"id": 7, "name": "Læg pakken ved døren"}, {"id": 8, "name": "Vi kommer nu"}]}
+        a.push("visit", {"visit": visit(cams=(BELL,), rang=True)})
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+        await hass.async_block_till_done()
+    acts = calls[-1].data["data"]["actions"]
+    assert [x["title"] for x in acts[:2]] == ["Læg pakken ved døren", "Vi kommer nu"]
+    hass.bus.async_fire("mobile_app_notification_action", {"action": acts[1]["action"]})
+    await hass.async_block_till_done()
+    assert ("quick_response", {"sn": BELL, "voice": 8}) in a.calls
+    # the service: by its words
+    await hass.services.async_call("eufy_nest", "quick_response", {"camera": BELL, "voice": "læg pakken ved døren"}, blocking=True)
+    assert ("quick_response", {"sn": BELL, "voice": 7}) in a.calls
+
+
+async def test_0190_no_quick_buttons_without_quick_responses(hass, addon):
+    from unittest.mock import patch
+
+    calls = async_mock_service(hass, "notify", "mobile_app_x")
+    with patch("custom_components.eufy_nest.visits.DEBOUNCE_S", 0), patch("custom_components.eufy_nest.visits.PICTURE_WAIT_S", 0):
+        await setup(hass, ["notify.mobile_app_x"])
+        addon.instances[-1].push("visit", {"visit": visit(cams=(BELL,), rang=True)})
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+        await hass.async_block_till_done()
+    assert not any(str(x.get("action", "")).startswith("EUFYNEST_QR") for x in calls[-1].data["data"].get("actions") or [])

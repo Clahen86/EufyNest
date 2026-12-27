@@ -197,6 +197,7 @@ class Notifier:
         self.on_kinds = list(on) if on else list(NOTIFY_ON)
         self.skip_known = skip_known  # no notification when everyone in the visit is known (and nobody rang)
         self.actions_for = None  # visit -> the "Det er …" / "Ukendt" buttons (teach.py), when faces can be taught
+        self.quick_for = None  # async visit -> a ring's quick-response buttons (the doorbell's own answers)
         self._last: dict[str, dict[str, Any]] = {}  # visit -> the last notification's data (to replace it)
         self._pending: dict[str, Any] = {}
         self._sent: dict[str, tuple] = {}
@@ -307,7 +308,11 @@ class Notifier:
             data["clickAction"] = url
             data["url"] = url
             msg += f"\n{t['clip']}"
+        quick = await self.quick_for(visit) if self.quick_for and visit.get("rang") else []
+        if quick:
+            data["actions"] = quick  # a ring: the doorbell's own quick responses first - tap one and the doorbell says it
         if self.actions_for and (acts := self.actions_for(visit)):
+            acts = (quick + acts) if quick else acts
             data["actions"] = acts  # an unknown or "maybe" face: teach it with one tap
             from .teach import t as teach_text
 
@@ -353,3 +358,13 @@ class Notifier:
             cancel()  # (a package reminder planned for 07:00)
         self._later = []
 
+
+
+QUICK = "EUFYNEST_QR"  # a notification button: "EUFYNEST_QR|<doorbell sn>|<voice id>"
+
+
+def quick_actions(voices: list[dict[str, Any]], picked: list[int] | None, sn: str) -> list[dict[str, str]]:
+    """Up to 3 of the doorbell's quick responses as notification buttons - the ones picked on the page (none: its first 3)."""
+    by_id = {int(v["id"]): v for v in voices or [] if isinstance(v.get("id"), int)}
+    ids = [i for i in (picked if picked else list(by_id)[:3]) if i in by_id][:3]
+    return [{"action": f"{QUICK}|{sn}|{i}", "title": str(by_id[i].get("name") or i)[:40]} for i in ids]
