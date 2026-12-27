@@ -6,6 +6,10 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.19.1 – 2026-12-28
+- Tapping a car opens its details again (0.19.0 stopped with an error)
+- Eufy's built-in quick replies are shown in your language on the buttons; the doorbell still plays its English recording – record your own in the Eufy app to have them in your language
+
 ## 0.19.0 – 2026-12-28
 - Add a car by hand: Cars → "Add car" with its plate and a name – fitted to your country's plate format, saved and looked up at once (also the `eufy_nest.add_car` action)
 - Answer the doorbell from the notification: when someone rings, the notification gets buttons with the doorbell's own quick responses – tap one and the doorbell says it. Pick up to 3 under Settings → Notifications → Quick responses (also `eufy_nest.quick_response`)

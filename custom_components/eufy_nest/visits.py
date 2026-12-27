@@ -371,8 +371,28 @@ class Notifier:
 QUICK = "EUFYNEST_QR"  # a notification button: "EUFYNEST_QR|<doorbell sn>|<voice id>"
 
 
-def quick_actions(voices: list[dict[str, Any]], picked: list[int] | None, sn: str) -> list[dict[str, str]]:
+# Eufy's own built-in quick responses are recorded in English: their buttons are shown in the phone's language (the
+# doorbell still plays its English recording - a reply recorded in the Eufy app is shown as it is named)
+VOICE_WORDS = {
+    "excuse me, can i help you": {"da": "Undskyld, kan jeg hjælpe?", "de": "Entschuldigung, kann ich helfen?", "nl": "Pardon, kan ik helpen?",
+                                  "sv": "Ursäkta, kan jag hjälpa till?", "nb": "Unnskyld, kan jeg hjelpe?", "fr": "Excusez-moi, je peux vous aider ?"},
+    "please leave it at the door": {"da": "Læg den ved døren", "de": "Bitte vor der Tür ablegen", "nl": "Zet het bij de deur",
+                                    "sv": "Lämna det vid dörren", "nb": "Legg den ved døren", "fr": "Laissez-le devant la porte"},
+    "we will be right there": {"da": "Vi kommer lige", "de": "Wir kommen gleich", "nl": "We komen eraan",
+                               "sv": "Vi kommer strax", "nb": "Vi kommer straks", "fr": "On arrive tout de suite"},
+}
+
+
+def voice_title(name: str, lang: str | None) -> str:
+    """A quick response's words in the user's language when it is one of Eufy's built-in ones."""
+    words = VOICE_WORDS.get(str(name or "").strip().rstrip("?.!").lower())
+    code = str(lang or "en").lower().split("-")[0]
+    code = "nb" if code in ("no", "nn") else code
+    return (words or {}).get(code) or str(name or "")
+
+
+def quick_actions(voices: list[dict[str, Any]], picked: list[int] | None, sn: str, lang: str | None = None) -> list[dict[str, str]]:
     """Up to 3 of the doorbell's quick responses as notification buttons - the ones picked on the page (none: its first 3)."""
     by_id = {int(v["id"]): v for v in voices or [] if isinstance(v.get("id"), int)}
     ids = [i for i in (picked if picked else list(by_id)[:3]) if i in by_id][:3]
-    return [{"action": f"{QUICK}|{sn}|{i}", "title": str(by_id[i].get("name") or i)[:40]} for i in ids]
+    return [{"action": f"{QUICK}|{sn}|{i}", "title": voice_title(str(by_id[i].get("name") or i), lang)[:40]} for i in ids]

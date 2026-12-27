@@ -258,7 +258,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
             voices = (await client.call("voices", sn=bell)).get("voices") or []
         except AddonError:
             return []
-        return quick_actions(voices, (entry.options.get("quick_responses") or {}).get(bell), bell)
+        return quick_actions(voices, (entry.options.get("quick_responses") or {}).get(bell), bell, hass.config.language)
 
     notifier.quick_for = quick
 

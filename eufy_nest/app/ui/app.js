@@ -59,7 +59,7 @@ const T = {
       noPackages: "Ingen af dine kameraer kan se pakker",
       skipKnown: "Ingen besked, når det kun er nogen, der bor her",
       unknownPet: "Besked om ukendte dyr", unknownPetTxt: "Et dyr, I ikke har givet navn, giver besked",
-      quick: "Hurtige svar", quickTxt: "Når det ringer, får beskeden op til 3 knapper – tryk, og dørklokken siger svaret.", quickMax: "Højst 3 hurtige svar",
+      quick: "Hurtige svar", quickTxt: "Når det ringer, får beskeden op til 3 knapper – tryk, og dørklokken siger svaret. Eufys egne svar er indtalt på engelsk; vil du have dem på dansk, så indtal dine egne under Hurtige svar i Eufy-appen – de kommer så med her.", quickMax: "Højst 3 hurtige svar",
       recog: "Hvad skal appen gøre", clips: ["Hent klip efter bevægelse", "Optagelsen hentes fra HomeBase'en – kameraet vækkes ikke."],
       detect: ["Genkend personer, biler og dyr", "Færre falske beskeder: blade og skygger sorteres fra."],
       faces: ["Genkend ansigter", "\"Mor ved Fordør\" i stedet for \"Person\". Kun ansigter, du selv lærer den."],
@@ -177,7 +177,7 @@ const T = {
       noPackages: "None of your cameras can see packages",
       skipKnown: "No notification when it's only someone who lives here",
       unknownPet: "Notify about unknown animals", unknownPetTxt: "An animal you haven't named sends a notification",
-      quick: "Quick responses", quickTxt: "When someone rings, the notification gets up to 3 buttons – tap one and the doorbell says it.", quickMax: "At most 3 quick responses",
+      quick: "Quick responses", quickTxt: "When someone rings, the notification gets up to 3 buttons – tap one and the doorbell says it. Eufy's own replies are recorded in English; record your own under Quick replies in the Eufy app and they show up here.", quickMax: "At most 3 quick responses",
       recog: "What the app does", clips: ["Fetch clips after motion", "The recording is fetched from the HomeBase – the camera isn't woken."],
       detect: ["Recognise people, cars and animals", "Fewer false notifications: leaves and shadows are left out."],
       faces: ["Recognise faces", "\"Mum at the front door\" instead of \"Person\". Only faces you teach it."],
@@ -714,7 +714,6 @@ function openCar(plate) {
       <b>${esc(joinNames(d.names || []))}</b>${d.maybe ? `<span class="muted small">${t.likely}</span>` : ""}<span class="tltime">${dayLabel(Date.parse(d.at))} ${hhmm(Date.parse(d.at))}</span></div>`).join("")}</div>` : ""}
     <div class="actions"><button data-carfix="${esc(c.plate)}">${t.fixPlate}</button><button data-carlookup="${esc(c.plate)}">${t.lookup}</button>
       <button data-carrename="${esc(c.plate)}" data-name="${esc(c.name)}">${t.rename}</button><button class="danger" data-carforget="${esc(c.plate)}">${t.remove}</button></div>
-    <h2>${t.tl.title}</h2><div id="tlbox">${timelineHtml(n, personDay)}</div>
     ${visits.length ? `<h2>${t.lastVisits}</h2><div class="vlist">${visits.map(visitRow).join("")}</div>` : ""}
     <div class="actions"><button data-close>${t.close}</button></div></div>`;
   $("#sheet").hidden = false;
@@ -733,6 +732,13 @@ function toggle(key, label, txt) {
     <span class="tg"><input type="checkbox" data-set="${key}" ${s[key] ? "checked" : ""} ${s[key] && by.length ? "disabled" : ""}><span></span></span></label>`;
 }
 
+// Eufy's own built-in quick responses are recorded in English: shown in the page's language (the doorbell still plays them in English)
+const VOICE_DA = { "excuse me, can i help you": "Undskyld, kan jeg hjælpe?", "please leave it at the door": "Læg den ved døren", "we will be right there": "Vi kommer lige" };
+function voiceTitle(name) {
+  const k = String(name || "").trim().replace(/[?.!]+$/, "").toLowerCase();
+  return lang === "da" && VOICE_DA[k] ? VOICE_DA[k] : String(name || "");
+}
+
 /** "Hurtige svar": per doorbell with quick responses, up to 3 of them as buttons on a ring's notification. */
 function quickRows() {
   const bells = S.cameras.filter((c) => c.doorbell && (c.voices || []).length);
@@ -742,7 +748,7 @@ function quickRows() {
     ${bells.map((c) => {
       const on = picked[c.sn] || c.voices.slice(0, 3).map((v) => v.id);
       return `${bells.length > 1 ? `<div class="small" style="margin:6px 0 4px"><b>${esc(c.name)}</b></div>` : ""}
-        <div class="filters" style="flex-wrap:wrap">${c.voices.map((v) => `<button class="${on.includes(v.id) ? "on" : ""}" data-qr="${v.id}" data-qrsn="${esc(c.sn)}">${esc(v.name)}</button>`).join("")}</div>`;
+        <div class="filters" style="flex-wrap:wrap">${c.voices.map((v) => `<button class="${on.includes(v.id) ? "on" : ""}" data-qr="${v.id}" data-qrsn="${esc(c.sn)}">${esc(voiceTitle(v.name))}</button>`).join("")}</div>`;
     }).join("")}`;
 }
 
