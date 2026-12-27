@@ -48,8 +48,9 @@ class Detector {
   constructor({ model = "/app/model/ssd_mobilenet_v1_12.onnx", ffmpeg = "ffmpeg", threads = 1, maxFrames = 8, limitMs = 20e3,
                 thresholds = THRESHOLDS, busy = cpuBusy, infer = null, frames = null,
                 yunet = "/app/model/face_detection_yunet_2023mar.onnx", sface = "/app/model/face_recognition_sface_2021dec.onnx",
-                plateDet = "/app/model/ch_PP-OCRv5_mobile_det.onnx", plateOcr = "/app/model/cct_s_v2_global.onnx" } = {}) {
-    Object.assign(this, { model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy, yunet, sface, plateDet, plateOcr });
+                plateDet = "/app/model/ch_PP-OCRv5_mobile_det.onnx", plateOcr = "/app/model/cct_s_v2_global.onnx",
+                animalModel = "/app/model/dinov2_small_q.onnx", poseModel = "/app/model/movenet_lightning.onnx" } = {}) {
+    Object.assign(this, { model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy, yunet, sface, plateDet, plateOcr, animalModel, poseModel });
     this._infer = infer;
     this._frames = frames;  // (tests: async (file) -> [Buffer rgb])
     this.child = null;
@@ -273,6 +274,33 @@ class Detector {
       out.push({ print: f.print, size: f.size, score: f.score, crop });
     }
     return out;
+  }
+
+  /**
+   * The household's animals: the animal's box in a saved frame -> its crop kept as `cropOut` (a JPEG, for teaching and the
+   * page) and its picture print (DINOv2-small, 384 numbers). null when busy or it can't be read.
+   */
+  async animalPrint(frameFile, box, cropOut) {
+    if (this.busy()) return null;
+    const [y0, x0, y1, x1] = box;
+    const m = 0.08, f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
+    const cy0 = Math.max(0, y0 - m * (y1 - y0)), cx0 = Math.max(0, x0 - m * (x1 - x0));
+    const ch = Math.min(1, y1 + m * (y1 - y0)) - cy0, cw = Math.min(1, x1 + m * (x1 - x0)) - cx0;
+    const run = (args, opts) => new Promise((ok) => {
+      const p = execFile(this.ffmpeg, args, opts || {}, (err, out) => ok(err ? null : out || true));
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    });
+    const made = await run(["-v", "error", "-y", "-i", frameFile, "-frames:v", "1", "-vf",
+      `crop=iw*${f(cw)}:ih*${f(ch)}:iw*${f(cx0)}:ih*${f(cy0)},scale=240:240:force_original_aspect_ratio=decrease`, "-q:v", "3", cropOut]);
+    if (!made) return null;
+    const S = 224;
+    const rgb = await run(["-v", "error", "-i", cropOut, "-vf", `scale=${S}:${S}:force_original_aspect_ratio=decrease,pad=${S}:${S}:(ow-iw)/2:(oh-ih)/2`,
+      "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: S * S * 3 + 64 });
+    if (!rgb || rgb.length < S * S * 3) return null;
+    if (this._animalInfer) return this._animalInfer(rgb);
+    await this._start();
+    const r = await this._ask({ cmd: "animalprint", rgb: rgb.toString("base64"), model: this.animalModel, threads: this.threads }, 60e3);
+    return r.ok ? { print: r.print, ms: r.ms } : null;
   }
 
   /** The person's body (shoulders to knees) as a small picture -> its colour histogram (for "the same clothes today"). */

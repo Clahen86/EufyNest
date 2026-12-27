@@ -194,6 +194,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     # one notification per visit - only to the phones picked in the options (none: off)
     notifier = Notifier(hass, list(entry.options.get("notify") or []), entry.options.get("notify_on"),
                         skip_known=bool(entry.options.get("notify_skip_known")))
+    notifier.unknown_animal = bool(entry.options.get("animals_notify_unknown"))
 
     def changed(kind: str, data: dict) -> None:
         if kind == "settings" and client.addon_settings is not None:
@@ -599,6 +600,7 @@ async def _options_changed(hass: HomeAssistant, entry: EufyNestConfigEntry) -> N
     await send_faces(entry)
     await send_plates(entry)
     entry.runtime_data.notifier.skip_known = bool(entry.options.get("notify_skip_known"))
+    entry.runtime_data.notifier.unknown_animal = bool(entry.options.get("animals_notify_unknown"))
     entry.runtime_data.notifier.targets = [t.removeprefix("notify.") for t in entry.options.get("notify") or []]
     if entry.options.get("notify_on"):
         entry.runtime_data.notifier.on_kinds = list(entry.options["notify_on"])

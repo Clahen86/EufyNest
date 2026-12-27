@@ -1,0 +1,165 @@
+"use strict";
+/**
+ * The household's own animals: "Felix" instead of "Dyr".
+ *
+ * An animal on a clip: its box cropped from the best frame, its picture print made (DINOv2-small, 384 numbers) and held
+ * against the animals the house has taught. A close match names it ("Felix"), a weaker one is "maybe" Felix, the rest is
+ * an unknown animal (the page asks "Hvilket dyr?"). Teaching keeps the print and a small picture of that animal under
+ * its name, in /data/animals.json and /data/animals/<id>.jpg; a correction ("Ikke Felix?") takes back what that visit taught.
+ * An unknown animal's crop lives only beside the clip (and goes with it) - nothing of it is kept in the bank (only its
+ * print, with the visit's other animals, for the last 100 visits - so it can still be named after a restart).
+ */
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+
+const SURE = 0.72;   // DINOv2's print of the same animal, other poses and light: mostly above this
+const MAYBE = 0.6;   // below: another animal
+const MAX_PRINTS = 20;
+const KINDS = ["cat", "dog", "other"];
+
+function cos(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
+
+class Animals {
+  /**
+   * @param {object} o  dataDir, store (ClipStore, for the crops beside the clips), printer: async (frameFile, box, cropOut) -> {print}|null
+   */
+  constructor({ dataDir = null, store = null, printer = null } = {}) {
+    Object.assign(this, { store, printer });
+    this.file = dataDir ? path.join(dataDir, "animals.json") : null;
+    this.dir = dataDir ? path.join(dataDir, "animals") : null;
+    this.bank = {};      // name -> {kind, prints: [{id, visit, at, print}]}
+    this.visits = new Map();  // visit -> [{crop, print, species, name, maybe, score}]  (memory; the view keeps names)
+    if (this.file) {
+      try {
+        const d = JSON.parse(fs.readFileSync(this.file, "utf8"));
+        this.bank = d.animals || {};
+        this.visits = new Map(d.visits || []);  // (the last 100 visits' animals: teachable after a restart too)
+      } catch (_e) { /* none yet */ }
+    }
+  }
+
+  _save() {
+    if (!this.file) return;
+    try { fs.writeFileSync(`${this.file}.tmp`, JSON.stringify({ animals: this.bank, visits: [...this.visits] })); fs.renameSync(`${this.file}.tmp`, this.file); } catch (_e) { /* next time */ }
+  }
+
+  /** The best known animal for a print -> {name, score, maybe} or null. A cat is never matched to a dog (when both are known). */
+  match(print, species = null) {
+    let bestName = null, best = -1;
+    for (const [name, a] of Object.entries(this.bank)) {
+      if (species && a.kind && a.kind !== "other" && (species === "cat" || species === "dog") && a.kind !== species) continue;
+      for (const p of a.prints) { const s = cos(print, p.print); if (s > best) { best = s; bestName = name; } }
+    }
+    if (!bestName || best < MAYBE) return null;
+    return { name: bestName, score: Math.round(best * 1000) / 1000, maybe: best < SURE };
+  }
+
+  /** An animal on a clip of a visit: cropped, printed, matched. -> the visit's animals, or null when nothing could be read. */
+  async clip(visitId, clipId, frameFile, hit) {
+    if (!this.printer || !this.store || !frameFile || !hit || !hit.box) return null;
+    const list = this.visits.get(visitId) || [];
+    if (list.length >= 3) return list;
+    const crop = `${clipId}-animal`;
+    const r = await this.printer(frameFile, hit.box, this.store.file(crop, "jpg")).catch(() => null);
+    if (!r || !r.print) return null;
+    // the same animal on another camera of the visit: once (the larger box stays)
+    const same = list.find((a) => cos(a.print, r.print) >= SURE);
+    if (same) return list;
+    const m = this.match(r.print, hit.species);
+    list.push({ crop, print: r.print, species: hit.species || null, name: m ? m.name : null, maybe: m ? m.maybe : false, score: m ? m.score : 0 });
+    this.visits.set(visitId, list);
+    if (this.visits.size > 100) this.visits.delete(this.visits.keys().next().value);
+    this._save();
+    return list;
+  }
+
+  /** What the page and Home Assistant see: [{name, kind, maybe}] (a crop by index: api/animal/<visit>.jpg?i=N). */
+  of(visitId) {
+    return (this.visits.get(visitId) || []).map((a) => ({ name: a.name, maybe: !!a.maybe, kind: a.name && this.bank[a.name] ? this.bank[a.name].kind : a.species }));
+  }
+
+  cropFile(visitId, i = 0) {
+    const a = (this.visits.get(visitId) || [])[i];
+    return a && this.store ? this.store.file(a.crop, "jpg") : null;
+  }
+
+  /** "Hvilket dyr?" -> "Felix" (a cat): its print and a small picture kept under that name; the visit says Felix. */
+  teach(visitId, i, name, kind) {
+    const a = (this.visits.get(visitId) || [])[i || 0];
+    name = String(name || "").trim().slice(0, 40);
+    if (!a || !name) return false;
+    kind = KINDS.includes(kind) ? kind : (this.bank[name] && this.bank[name].kind) || (KINDS.includes(a.species) ? a.species : "other");
+    const entry = this.bank[name] || (this.bank[name] = { kind, prints: [] });
+    entry.kind = kind;
+    const id = crypto.randomBytes(6).toString("hex");
+    entry.prints.push({ id, visit: visitId, at: Date.now(), print: a.print });
+    while (entry.prints.length > MAX_PRINTS) this._dropPrint(entry, entry.prints[0].id);
+    if (this.dir) {
+      try { fs.mkdirSync(this.dir, { recursive: true }); fs.copyFileSync(this.store.file(a.crop, "jpg"), path.join(this.dir, `${id}.jpg`)); } catch (_e) { /* the print is kept anyway */ }
+    }
+    a.name = name;
+    a.maybe = false;
+    this._save();
+    return true;
+  }
+
+  /** "Ikke Felix?": what this visit taught Felix is taken back; the right name taught instead (or left unknown). */
+  correct(visitId, i, from, to, kind) {
+    const a = (this.visits.get(visitId) || [])[i || 0];
+    if (!a) return false;
+    const entry = this.bank[from];
+    if (entry) {
+      for (const p of entry.prints.filter((x) => x.visit === visitId)) this._dropPrint(entry, p.id);
+      if (!entry.prints.length) delete this.bank[from];
+    }
+    a.name = null;
+    a.maybe = false;
+    if (to) return this.teach(visitId, i, to, kind);
+    this._save();
+    return true;
+  }
+
+  _dropPrint(entry, id) {
+    entry.prints = entry.prints.filter((p) => p.id !== id);
+    if (this.dir) { try { fs.unlinkSync(path.join(this.dir, `${id}.jpg`)); } catch (_e) { /* none */ } }
+  }
+
+  /** The "Dyr" section: [{name, kind, pictures, thumbs: [id]}] */
+  list() {
+    return Object.entries(this.bank).map(([name, a]) => ({ name, kind: a.kind, pictures: a.prints.length, thumbs: a.prints.slice(-5).reverse().map((p) => p.id) }));
+  }
+
+  thumb(id) { return this.dir && /^[0-9a-f]{12}$/.test(String(id)) ? path.join(this.dir, `${id}.jpg`) : null; }
+
+  removePicture(name, id) {
+    const entry = this.bank[name];
+    if (!entry) return false;
+    this._dropPrint(entry, id);
+    if (!entry.prints.length) delete this.bank[name];
+    this._save();
+    return true;
+  }
+
+  rename(from, to) {
+    to = String(to || "").trim().slice(0, 40);
+    if (!this.bank[from] || !to || this.bank[to]) return false;
+    this.bank[to] = this.bank[from];
+    delete this.bank[from];
+    for (const list of this.visits.values()) for (const a of list) if (a.name === from) a.name = to;
+    this._save();
+    return true;
+  }
+
+  forget(name) {
+    const entry = this.bank[name];
+    if (!entry) return false;
+    for (const p of [...entry.prints]) this._dropPrint(entry, p.id);
+    delete this.bank[name];
+    for (const list of this.visits.values()) for (const a of list) if (a.name === name) { a.name = null; a.maybe = false; }
+    this._save();
+    return true;
+  }
+}
+
+module.exports = { Animals, SURE, MAYBE, KINDS };

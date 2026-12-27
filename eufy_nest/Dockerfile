@@ -32,6 +32,14 @@ ADD --checksum=sha256:4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6
 ADD --checksum=sha256:384bbbd2cea3ef54761d3df70822ef3a349ee1a112aeafddbe0e3ba06bc6e47b \
     https://github.com/ankandrew/cnn-ocr-lp/releases/download/arg-plates/cct_s_v2_global.onnx \
     /app/model/cct_s_v2_global.onnx
+# The household's animals: DINOv2-small (Meta, Apache-2.0; the int8 ONNX from onnx-community, Apache-2.0) - a picture print
+ADD --checksum=sha256:c179f8f7f592449c4c1bca4cd124a7538021428c5ffb89afde9503935b197efb \
+    https://huggingface.co/onnx-community/dinov2-small/resolve/8b1f705a3a7f6f062f6bdd21986c1583d3ef105d/onnx/model_quantized.onnx \
+    /app/model/dinov2_small_q.onnx
+# Gait and body: MoveNet SinglePose Lightning (Google, Apache-2.0; the ONNX from Xenova, Apache-2.0) - 17 body points
+ADD --checksum=sha256:1ad4f8d6c2f776a9967db3993c9ca740bc350104f9d37c151dc183fc29a464ad \
+    https://huggingface.co/Xenova/movenet-singlepose-lightning/resolve/ed0f314bb7356fd1dbf1e4f52c2d40791bf6534f/onnx/model.onnx \
+    /app/model/movenet_lightning.onnx
 COPY app/package.json ./
 RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY app/src ./src

@@ -512,3 +512,17 @@ test("'Add car': plate and name go to the integration; the page has the car at o
   assert.notEqual(bad.status, 200, "no name: refused");
   await s.ui.close();
 });
+
+test("0.19.0: 'Hvilket dyr?' on the page names the visit's animal; the Dyr section lists it", async () => {
+  const s = await serve();
+  const { Animals } = require("../src/animals");
+  s.rt.animals = new Animals({ store: s.rt.store, printer: async (_f, _b, out) => { fs.writeFileSync(out, "J"); return { print: Array(384).fill(1 / Math.sqrt(384)) }; } });
+  s.rt.visits.animalsOf = (id) => s.rt.animals.of(id);
+  await s.rt.animals.clip("v-0001", "c-0001", "/x.jpg", { box: [0, 0, 1, 1], species: "cat" });
+  const r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "teach_animal", args: { visit: "v-0001", i: 0, name: "Felix", kind: "cat" } }) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.state.animals.map((a) => [a.name, a.kind]), [["Felix", "cat"]]);
+  const pic = await fetch(`${s.base}/api/animal/v-0001.jpg?i=0`);
+  assert.equal(pic.status, 200);
+  await s.ui.close();
+});

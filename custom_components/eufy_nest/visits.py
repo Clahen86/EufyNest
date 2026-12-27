@@ -136,10 +136,13 @@ def summary(hass: HomeAssistant, client, visit: dict[str, Any]) -> dict[str, Any
     }
 
 
-def worth(visit: dict[str, Any], on: list[str]) -> bool:
-    """Is this visit one the user wants to hear about? person / car / animal / ring - or "any" (all but a false alarm)."""
+def worth(visit: dict[str, Any], on: list[str], unknown_animal: bool = False) -> bool:
+    """Is this visit one the user wants to hear about? person / car / animal / ring - or "any" (all but a false alarm).
+    unknown_animal: an animal the house hasn't named is worth it too (the page's setting, off by default)."""
     if visit.get("none"):
         return False  # nothing on any frame, no person from Eufy, no ring: "ingen"
+    if unknown_animal and any(not a.get("name") for a in visit.get("animals") or []):
+        return True
     labels = set(visit.get("labels") or [])
     if "person" in (visit.get("kinds") or []):
         labels.add("person")  # (Eufy's own person flag, when detection is off)
@@ -177,6 +180,9 @@ def text(lang: str, visit: dict[str, Any], cars: list[dict[str, Any]] | None = N
         named = [(f"{t['likely'] if p.get('source') == 'hints' else t['maybe']} " if p.get("maybe") else "") + p["name"] for p in people if p.get("name")]
         what = (f"{', '.join(named[:-1])} {t['and']} {named[-1]}" if len(named) > 1 else named[0]) if named else t["unknown"]
         what = what[:1].upper() + what[1:]
+    pets = [a["name"] for a in visit.get("animals") or [] if a.get("name") and not a.get("maybe")]
+    if top == "animal" and pets:
+        what = f"{', '.join(pets[:-1])} {t['and']} {pets[-1]}" if len(pets) > 1 else pets[0]  # "Felix ved Baghave"
     known_cars = [c["name"] for c in cars or [] if c.get("name")]
     if known_cars and top in (None, "car"):
         what = " / ".join(known_cars)  # a saved car, no one else: its name says it
@@ -197,6 +203,7 @@ class Notifier:
         self.on_kinds = list(on) if on else list(NOTIFY_ON)
         self.skip_known = skip_known  # no notification when everyone in the visit is known (and nobody rang)
         self.actions_for = None  # visit -> the "Det er …" / "Ukendt" buttons (teach.py), when faces can be taught
+        self.unknown_animal = False  # an animal nobody has named notifies too (animals_notify_unknown)
         self.quick_for = None  # async visit -> a ring's quick-response buttons (the doorbell's own answers)
         self._last: dict[str, dict[str, Any]] = {}  # visit -> the last notification's data (to replace it)
         self._pending: dict[str, Any] = {}
@@ -211,14 +218,15 @@ class Notifier:
         if not self.on:
             return
         vid = visit["id"]
-        if not worth(visit, self.on_kinds):
+        if not worth(visit, self.on_kinds, self.unknown_animal):
             return  # (not yet: detection may still find a person - then it comes)
         people = visit.get("people") or []
         if self.skip_known and people and not visit.get("rang") and all(p.get("name") and not p.get("maybe") for p in people):
             return  # only people the house knows
         key = (tuple(c.get("sn") for c in visit.get("cameras") or []), visit.get("rang"), len(visit.get("clips") or []),
                visit.get("picture"), bool(visit.get("picture_ready", True)), visit.get("picture_at"), tuple(visit.get("labels") or []),
-               tuple((p.get("name"), p.get("maybe")) for p in visit.get("people") or []))
+               tuple((p.get("name"), p.get("maybe")) for p in visit.get("people") or []),
+               tuple((a.get("name"), a.get("maybe")) for a in visit.get("animals") or []))
         if self._sent.get(vid) == key:
             return  # nothing a person would see changed (only "closed")
         pend = self._pending.get(vid)

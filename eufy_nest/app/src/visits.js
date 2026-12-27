@@ -188,6 +188,12 @@ class Visits extends EventEmitter {
 
   raw(visitId) { return this.recent.find((x) => x.id === visitId) || null; }
 
+  /** Something about the visit changed elsewhere (its animals named): told again. */
+  touch(visitId) {
+    const v = this.raw(visitId);
+    if (v) this.emit("visit", this.view(v));
+  }
+
   /** The picture changed (Eufy fetched the event's picture after the event): the best one may be another now. */
   picture(sn) {
     const v = this.open;
@@ -227,6 +233,8 @@ class Visits extends EventEmitter {
              teachable: !!v.teachable, deleted: !!v.deleted,
              // which face got which name (the faces in order: a name, or null) - for the chips' face pictures and the card
              face_names: this.faceNames ? this.faceNames(v.id) : [],
+             // the household's animals on it: [{name ("Felix", or null: unknown), kind, maybe}]
+             animals: this.animalsOf ? this.animalsOf(v.id) : [],
              // every sure name (several people: "Anna og Bo"); `name` stays the first, for what read only one
              names: [...new Set((v.people || []).filter((p) => p && p.name && !p.maybe).map((p) => p.name))],
              name: ((v.people || []).find((p) => p && p.name && !p.maybe) || {}).name || null };

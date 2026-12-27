@@ -81,6 +81,36 @@ process.on("message", async (msg) => {
       process.send({ id: msg.id, ok: true, faces: res });
       return;
     }
+    if (msg.cmd === "animalprint") {
+      // the household's animals: the animal's crop (224x224 RGB) -> DINOv2-small's picture print (its CLS token, 384 numbers)
+      if (!ort) { ort = require("onnxruntime-web"); ort.env.wasm.numThreads = msg.threads || 1; ort.env.logLevel = "error"; }
+      const t0 = Date.now();
+      const rgb = Buffer.from(msg.rgb, "base64"), S = 224, px = S * S;
+      const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+      const x = new Float32Array(3 * px);
+      for (let i = 0; i < px; i++) for (let c = 0; c < 3; c++) x[c * px + i] = (rgb[i * 3 + c] / 255 - mean[c]) / std[c];
+      const dino = await faceSession("dino", msg.model);
+      const out = (await dino.run({ pixel_values: new ort.Tensor("float32", x, [1, 3, S, S]) })).last_hidden_state.data;
+      const cls = Array.from(out.subarray(0, 384));
+      const n = Math.hypot(...cls) || 1;
+      process.send({ id: msg.id, ok: true, print: cls.map((v) => v / n), ms: Date.now() - t0 });
+      return;
+    }
+    if (msg.cmd === "pose") {
+      // gait and body: one person's crop (192x192 RGB) -> MoveNet's 17 body points [y, x, score] (0..1 of the crop)
+      if (!ort) { ort = require("onnxruntime-web"); ort.env.wasm.numThreads = msg.threads || 1; ort.env.logLevel = "error"; }
+      const t0 = Date.now();
+      const rgb = Buffer.from(msg.rgb, "base64");
+      const net = await faceSession("movenet", msg.model);
+      const out = [];
+      for (let k = 0; k < msg.n; k++) {
+        const x = Int32Array.from(rgb.subarray(k * 192 * 192 * 3, (k + 1) * 192 * 192 * 3));
+        const kp = (await net.run({ input: new ort.Tensor("int32", x, [1, 192, 192, 3]) })).output_0.data;
+        out.push(Array.from({ length: 17 }, (_v, j) => [kp[j * 3], kp[j * 3 + 1], kp[j * 3 + 2]]));
+      }
+      process.send({ id: msg.id, ok: true, poses: out, ms: Date.now() - t0 });
+      return;
+    }
     if (msg.cmd === "load") {
       ort = await load(msg.model, msg.threads);
       process.send({ id: msg.id, ok: true });

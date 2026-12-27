@@ -259,3 +259,15 @@ async def test_0190_no_quick_buttons_without_quick_responses(hass, addon):
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
         await hass.async_block_till_done()
     assert not any(str(x.get("action", "")).startswith("EUFYNEST_QR") for x in calls[-1].data["data"].get("actions") or [])
+
+
+def test_0190_the_households_animals_by_name_and_unknown_ones_optional():
+    from custom_components.eufy_nest.visits import text, worth
+
+    v = visit(labels=("animal",), kinds=("motion",))
+    v["animals"] = [{"name": "Felix", "kind": "cat", "maybe": False}]
+    assert text("da", v).startswith("Felix ved")
+    v2 = {**v, "animals": [{"name": None, "kind": "cat", "maybe": False}]}
+    assert text("da", v2).startswith("Dyr ved")
+    assert not worth(v2, ["person"]) and worth(v2, ["person"], unknown_animal=True), "an unknown animal: only with the setting"
+    assert not worth(v, ["person"], unknown_animal=True), "Felix isn't unknown"

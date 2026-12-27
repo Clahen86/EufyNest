@@ -13,6 +13,8 @@ const CLASSES = {
   3: "car", 6: "car", 8: "car",                                   // car, bus, truck
   16: "animal", 17: "animal", 18: "animal", 19: "animal", 20: "animal", 21: "animal",  // bird, cat, dog, horse, sheep, cow
 };
+// which animal (COCO): a cat or a dog suggests the kind when an animal is named
+const SPECIES = { 16: "bird", 17: "cat", 18: "dog", 19: "horse", 20: "sheep", 21: "cow" };
 const THRESHOLDS = { person: 0.5, car: 0.55, bicycle: 0.55, motorcycle: 0.55, animal: 0.65 };
 const ORDER = ["person", "car", "bicycle", "motorcycle", "animal"];  // which label's frame becomes the visit's picture first
 
@@ -47,7 +49,7 @@ function frameHits(classes, scores, boxes, num, thresholds = THRESHOLDS) {
     if (!label || !(scores[k] >= (thresholds[label] ?? 1))) continue;
     const b = [boxes[4 * k], boxes[4 * k + 1], boxes[4 * k + 2], boxes[4 * k + 3]];
     const area = Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
-    out.push({ label, score: scores[k], area, box: b });
+    out.push({ label, score: scores[k], area, box: b, ...(label === "animal" ? { species: SPECIES[Math.round(classes[k])] } : {}) });
   }
   // the car sanity check (a bicycle with its rider was taken for a car)
   const persons = out.filter((h) => h.label === "person");

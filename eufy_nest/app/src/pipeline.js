@@ -130,6 +130,14 @@ class Pipeline {
     }
     const v = clip.visit ? this.visits.detected(clip.visit, clip.sn, res) : null;
     if (v && this.plates && res.labels && res.labels.car) await this._plate(v, clip.sn, file, res.labels.car, false);
+    if (v && this.animals && res.labels && res.labels.animal && res.labels.animal.file) {
+      // the household's animals: "Felix" instead of "Dyr" (unknown: the page asks "Hvilket dyr?")
+      const list = await this.animals.clip(v.id, clip.id, this.store.file(res.labels.animal.file, "jpg"), res.labels.animal);
+      if (list) {
+        console.log(`clip of visit ${v.id}: ${list.length} animal${list.length === 1 ? "" : "s"} (${list.filter((a) => a.name && !a.maybe).length} known)`);
+        this.visits.touch(v.id);
+      }
+    }
     if (v && this.faces && res.labels && res.labels.person) {
       // every person in the frame where most people are (not only the largest box), and that frame's own faces too:
       // several people at the door each get a face - the same person only once (faces.js)

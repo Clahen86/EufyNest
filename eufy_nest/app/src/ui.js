@@ -104,6 +104,7 @@ class Ui {
       login: { connected: !!st.connected, auth: st.auth ? { type: st.auth.type, image: st.auth.image } : null },
       health: rt.watchdog.all(), stations: (st.stations || []).map((x) => ({ sn: x.sn, name: x.name, model: x.model, props: x.props || {},
         props_meta: x.props_meta || {}, commands: x.commands || [] })),
+      animals: rt.animals ? rt.animals.list() : [],
       people: { names: s.household, taught: m.taught || {}, prints: rt.faces.bank ? rt.faces.bank.names() : {},
                 // each person's learnt pictures (only what was taught; delete one under People)
                 gallery: rt.faces.bank && rt.faces.bank.gallery ? Object.fromEntries(s.household.map((n) => [n, rt.faces.bank.gallery(n).slice(0, 12)])) : {} },
@@ -145,6 +146,10 @@ class Ui {
     if (m && ID.test(m[1])) return this._file(req, res, this._faceFile(m[1], Number(url.searchParams.get("i") || 0)), "image/jpeg");
     m = /^\/api\/learnt\/([A-Za-z0-9]{4,40})\.jpg$/.exec(p);
     if (m && rt.faces.bank && rt.faces.bank.thumb) return this._file(req, res, rt.faces.bank.thumb(m[1]), "image/jpeg");
+    m = /^\/api\/animal\/([^/]+)\.jpg$/.exec(p);
+    if (m && ID.test(m[1]) && rt.animals) return this._file(req, res, rt.animals.cropFile(m[1], Number(url.searchParams.get("i") || 0)), "image/jpeg");
+    m = /^\/api\/animalpic\/([0-9a-f]{12})\.jpg$/.exec(p);
+    if (m && rt.animals) return this._file(req, res, rt.animals.thumb(m[1]), "image/jpeg");
     m = /^\/api\/visitclip\/([^/]+)\.mp4$/.exec(p);
     if (m && ID.test(m[1])) {
       // "Hele besøget": the visit's clips from several cameras as one video, in time order - made the first time it's asked
@@ -325,6 +330,20 @@ class Ui {
         if (api.mirror && Array.isArray(api.mirror.cars) && result && result.ok && !api.mirror.cars.some((c) => c.plate === result.plate)) {
           api.mirror.cars.push({ plate: result.plate, name, colour: result.colour, make: result.make, model: result.model, year: result.year });
         }
+      } else if (action === "teach_animal" || action === "correct_animal") {
+        // "Hvilket dyr?" / "Ikke Felix?" - the animals are the add-on's own (nothing to Home Assistant but the names)
+        if (!rt.animals) throw new Error("no animals");
+        const vid = String(args.visit || ""), i = Number(args.i || 0), name = String(args.name || args.to || "").trim().slice(0, 40);
+        const ok = action === "teach_animal" ? rt.animals.teach(vid, i, name, args.kind) : rt.animals.correct(vid, i, String(args.from || ""), name || null, args.kind);
+        if (!ok) throw Object.assign(new Error("no such animal"), { code: "no_visit" });
+        if (rt.visits.touch) rt.visits.touch(vid);
+        result = { named: name || null };
+      } else if (action === "rename_animal") {
+        if (!rt.animals || !rt.animals.rename(String(args.from || ""), String(args.to || ""))) throw new Error("not renamed");
+      } else if (action === "forget_animal") {
+        if (!rt.animals || !rt.animals.forget(String(args.name || ""))) throw new Error("no such animal");
+      } else if (action === "forget_animal_picture") {
+        if (!rt.animals || !rt.animals.removePicture(String(args.name || ""), String(args.id || ""))) throw new Error("no such picture");
       } else if (action === "correct_plate") {
         // a saved car's plate read wrong (the integration keeps the saved cars): asked first before a merge
         result = await api.uiAction("correct_plate", { plate: String(args.plate || ""), to: String(args.to || ""), merge: !!args.merge });

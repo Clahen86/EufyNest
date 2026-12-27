@@ -48,7 +48,12 @@ class Runtime {
     this.faces = new Faces({ dataDir, store: this.store, printer: (f) => (this.detectOn ? this.detector.faceprint(f) : null), bank: new FaceBank(dataDir),
       clipFace: (clip, out) => (this.detectOn && this.detector.faceFromClip ? this.detector.faceFromClip(clip, out) : null),
       allFaces: (pic, cropPath) => (this.detectOn && this.detector.facesInImage ? this.detector.facesInImage(pic, cropPath) : null) });
+    const { Animals } = require("./animals");
+    this.animals = new Animals({ dataDir, store: this.store,
+      printer: (frame, box, out) => (this.detectOn && this.detector.animalPrint ? this.detector.animalPrint(frame, box, out) : null) });
     this.pipeline = new Pipeline({ bridge, visits: this.visits, queue: this.queue, store: this.store, detector: this.detector, faces: this.faces });
+    this.pipeline.animals = this.animals;
+    this.visits.animalsOf = (id) => this.animals.of(id);
     this.pipeline.detectOn = () => this.detectOn;
     this.visits.faceNames = (id) => (this.faces.facesOf ? this.faces.facesOf(id).map((f) => f.name || null) : []);
     const { Hints } = require("./hints");

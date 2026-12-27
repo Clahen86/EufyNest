@@ -34,7 +34,7 @@ function visitUnknown(v) {
 function visitMatchesSearch(v, terms, { now = Date.now(), cars = [] } = {}) {
   const labels = new Set([...(v.labels || []), ...((v.kinds || []).includes("person") ? ["person"] : [])]);
   const vcars = (v.cars || []).map((c) => ({ ...c, ...(cars.find((s) => s.plate && s.plate === c.plate) || {}) }));
-  const hay = [...(v.people || []).map((p) => p.name || ""), ...(v.cameras || []).map((c) => c.name || ""),
+  const hay = [...(v.people || []).map((p) => p.name || ""), ...(v.animals || []).map((a) => a.name || ""), ...(v.cameras || []).map((c) => c.name || ""),
     ...vcars.map((c) => `${c.name || ""} ${c.make || ""} ${c.model || ""} ${c.colour || ""}`)].join(" ").toLowerCase();
   const today = dayStart(now);
   return terms.every((t) => {

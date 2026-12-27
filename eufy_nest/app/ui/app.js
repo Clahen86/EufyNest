@@ -30,6 +30,9 @@ const T = {
     itsWho: "Hvem er det?", itsX: "Det er {n}", taught: "Lært: {n} ✓", newPerson: "Ny person…", noFace: "Kunne ikke finde et ansigt i klippet.",
     addPhoto: "Tilføj billede", photoBusy: "Lærer billede {i} af {n} …", photoDone: "{k} af {n} lært", photoNone: "Intet tydeligt ansigt i billedet",
     photoWhich: "Hvilket ansigt?", photoNoneOf: "Ingen af dem", photoBig: "Billedet er for stort (højst 10 MB)", photoBad: "Filen kunne ikke læses som et billede",
+    an: { title: "Dyr", which: "Hvilket dyr?", notX: "Ikke {n}?", namePh: "Navn, fx Felix", kinds: { cat: "Kat", dog: "Hund", other: "Andet" },
+          unknown: "Ukendt dyr", saved: "Gemt: {n}", unset: "Sat til ukendt", pics: "{n} billeder", learnt: "Lærte billeder",
+          none: "Ingen dyr endnu. Tryk på et dyr på et besøg for at give det et navn." },
     wholeVisit: "Hele besøget",
     tl: { title: "Dagen", home: "Hjem", out: "Ud", seen: "Set", none: "Intet set den dag." },
     addPersonVisit: "Tilføj person", noFaceOpt: "Uden ansigt", unknownShort: "Ukendt",
@@ -53,6 +56,7 @@ const T = {
       kinds: "Giv besked ved", kind: { person: "En person", car: "En bil", animal: "Et dyr", ring: "Nogen ringer på", package: "Pakker" },
       noPackages: "Ingen af dine kameraer kan se pakker",
       skipKnown: "Ingen besked, når det kun er nogen, der bor her",
+      unknownPet: "Besked om ukendte dyr", unknownPetTxt: "Et dyr, I ikke har givet navn, giver besked",
       quick: "Hurtige svar", quickTxt: "Når det ringer, får beskeden op til 3 knapper – tryk, og dørklokken siger svaret.", quickMax: "Højst 3 hurtige svar",
       recog: "Hvad skal appen gøre", clips: ["Hent klip efter bevægelse", "Optagelsen hentes fra HomeBase'en – kameraet vækkes ikke."],
       detect: ["Genkend personer, biler og dyr", "Færre falske beskeder: blade og skygger sorteres fra."],
@@ -141,6 +145,9 @@ const T = {
     itsWho: "Who is it?", itsX: "It's {n}", taught: "Learnt: {n} ✓", newPerson: "New person…", noFace: "Couldn't find a face in the clip.",
     addPhoto: "Add picture", photoBusy: "Learning picture {i} of {n} …", photoDone: "{k} of {n} learnt", photoNone: "No clear face in the picture",
     photoWhich: "Which face?", photoNoneOf: "None of them", photoBig: "The picture is too big (at most 10 MB)", photoBad: "The file couldn't be read as a picture",
+    an: { title: "Animals", which: "Which animal?", notX: "Not {n}?", namePh: "Name, e.g. Felix", kinds: { cat: "Cat", dog: "Dog", other: "Other" },
+          unknown: "Unknown animal", saved: "Saved: {n}", unset: "Set to unknown", pics: "{n} pictures", learnt: "Learnt pictures",
+          none: "No animals yet. Tap an animal on a visit to give it a name." },
     wholeVisit: "Whole visit",
     tl: { title: "The day", home: "Home", out: "Out", seen: "Seen", none: "Nothing seen that day." },
     addPersonVisit: "Add person", noFaceOpt: "No face", unknownShort: "Unknown",
@@ -164,6 +171,7 @@ const T = {
       kinds: "Notify me about", kind: { person: "A person", car: "A car", animal: "An animal", ring: "Someone rings", package: "Packages" },
       noPackages: "None of your cameras can see packages",
       skipKnown: "No notification when it's only someone who lives here",
+      unknownPet: "Notify about unknown animals", unknownPetTxt: "An animal you haven't named sends a notification",
       quick: "Quick responses", quickTxt: "When someone rings, the notification gets up to 3 buttons – tap one and the doorbell says it.", quickMax: "At most 3 quick responses",
       recog: "What the app does", clips: ["Fetch clips after motion", "The recording is fetched from the HomeBase – the camera isn't woken."],
       detect: ["Recognise people, cars and animals", "Fewer false notifications: leaves and shadows are left out."],
@@ -379,7 +387,10 @@ function visitWho(v) {
   if (labels.has("car") && !(v.cars || []).length) tags.push(`<span class="tag">${t.car}</span>`);
   if (labels.has("bicycle")) tags.push(`<span class="tag">${t.bicycle}</span>`);
   if (labels.has("motorcycle")) tags.push(`<span class="tag">${t.motorcycle}</span>`);
-  if (labels.has("animal")) tags.push(`<span class="tag">${t.animal}</span>`);
+  // the household's animals by name ("Felix"); an unknown one stays "Dyr"
+  const pets = (v.animals || []).filter((x) => x.name);
+  for (const x of pets) tags.push(`<span class="tag ${x.maybe ? "warn" : ""}">${x.kind === "dog" ? "🐕" : x.kind === "cat" ? "🐈" : "🐾"} ${x.maybe ? `${t.maybe} ` : ""}${esc(x.name)}</span>`);
+  if (labels.has("animal") && (!pets.length || (v.animals || []).some((x) => !x.name))) tags.push(`<span class="tag">${t.animal}</span>`);
   if (v.rang) tags.push(`<span class="tag">🔔 ${t.rang}</span>`);
   if ((v.kinds || []).includes("package_delivered")) tags.push(`<span class="tag">📦 ${t.pkgDelivered}</span>`);
   if ((v.kinds || []).includes("package_taken")) tags.push(`<span class="tag warn">📦 ${t.pkgTaken}</span>`);
@@ -509,15 +520,47 @@ function openVisit(vid, clipIndex = null) {
   const fnames = v.face_names || [];
   const facesRow = fnames.length ? `<div class="facerow">${fnames.map((n, k) => `<button class="vface" data-vface="${k}" data-vid="${esc(v.id)}" data-fname="${esc(n || "")}">
       <img alt="" src="api/face/${esc(v.id)}.jpg?i=${k}"><span class="${n ? "" : "unk"}">${n ? esc(n) : t.unknownShort}</span></button>`).join("")}</div>` : "";
+  // the animals found: each with its name (or "Hvilket dyr?") - tap to name or correct it
+  const pets = v.animals || [];
+  const petsRow = pets.length ? `<div class="facerow">${pets.map((x, k) => `<button class="vface" data-vpet="${k}" data-vid="${esc(v.id)}" data-pname="${esc(x.name || "")}">
+      <img alt="" src="api/animal/${esc(v.id)}.jpg?i=${k}"><span class="${x.name && !x.maybe ? "" : "unk"}">${x.name ? esc(x.name) : t.an.which}</span></button>`).join("")}</div>` : "";
   const acts = [isUnknown(v) && (v.teachable || S.settings.faces) ? `<button class="primary" data-who="${esc(v.id)}">${t.itsWho}</button>` : "",
     `<button data-addperson="${esc(v.id)}">${t.addPersonVisit}</button>`,
     ...sure.map((nm) => `<button data-notname="${esc(v.id)}" data-name="${esc(nm)}">${fmt(t.notX, { n: nm })}</button>`),
     clips.length || v.picture_ready ? `<button class="danger" data-delvisit="${esc(v.id)}">${t.delVisitSheet}</button>` : ""].join("");
-  $("#sheet").innerHTML = `<div class="panel vsheet">${media}${seg}${facesRow}
+  $("#sheet").innerHTML = `<div class="panel vsheet">${media}${seg}${facesRow}${petsRow}
     <div class="vmeta"><b>${dayLabel(v.start)} ${hhmm(v.start)}</b><div class="muted vpath">${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div>
       <div class="chips" style="margin-top:6px">${visitWho(v)}</div>${v.deleted ? `<div class="muted small">${t.clipDeleted}</div>` : ""}
       ${(v.cars || []).length ? `<div class="carbtns">${v.cars.map((c, k) => `<button data-vcar="${k}" data-vid="${esc(v.id)}">${esc(carLabel(c))} · ${t.fixPlate}</button>`).join("")}</div>` : ""}</div>
     ${acts ? `<div class="actions">${acts}</div>` : ""}<div class="actions"><button data-close>${t.close}</button></div></div>`;
+  $("#sheet").hidden = false;
+}
+
+/** "Hvilket dyr?" (or "Ikke Felix?"): the animal's picture, the known animals, a new name with its kind. */
+function openAnimal(vid, i, current) {
+  const known = S.animals || [];
+  $("#sheet").innerHTML = `<div class="panel"><h3>${current ? fmt(t.an.notX, { n: current }) : t.an.which}</h3>
+    <img class="face" alt="" src="api/animal/${esc(vid)}.jpg?i=${i}" style="width:120px;height:120px;border-radius:16px;object-fit:cover">
+    ${known.filter((a) => a.name !== current).length ? `<div class="names">${known.filter((a) => a.name !== current).map((a) => `<button data-petname="${esc(a.name)}" data-vid="${esc(vid)}" data-i="${i}" data-from="${esc(current || "")}">${esc(a.name)}</button>`).join("")}</div>` : ""}
+    <div class="row" style="margin-top:10px"><input id="petname" type="text" placeholder="${t.an.namePh}" autocomplete="off" maxlength="40">
+      <select id="petkind" style="width:auto">${["cat", "dog", "other"].map((k) => `<option value="${k}">${t.an.kinds[k]}</option>`).join("")}</select></div>
+    <div class="actions"><button class="primary" id="petsave" data-vid="${esc(vid)}" data-i="${i}" data-from="${esc(current || "")}">${t.save}</button>
+      ${current ? `<button data-petunknown="${esc(vid)}" data-i="${i}" data-from="${esc(current)}">${t.an.unknown}</button>` : ""}<button data-close>${t.close}</button></div></div>`;
+  $("#sheet").hidden = false;
+}
+
+async function nameAnimal(vid, i, name, kind, from) {
+  const r = from ? await act("correct_animal", { visit: vid, i, from, to: name, kind }) : await act("teach_animal", { visit: vid, i, name, kind });
+  if (r) { toast(name ? fmt(t.an.saved, { n: name }) : t.an.unset); openVisit(vid); }
+}
+
+/** The "Dyr" section's sheet: the learnt pictures (× to delete), rename, remove. */
+function openPet(name) {
+  const a = (S.animals || []).find((x) => x.name === name);
+  if (!a) return;
+  $("#sheet").innerHTML = `<div class="panel"><h3 style="margin-bottom:2px">${esc(a.name)}</h3><div class="muted">${t.an.kinds[a.kind] || ""} · ${fmt(t.an.pics, { n: a.pictures })}</div>
+    <h2>${t.an.learnt}</h2><div class="gallery">${a.thumbs.map((id) => `<span class="thumb"><img alt="" loading="lazy" src="api/animalpic/${esc(id)}.jpg"><button class="x" data-delpetpic="${esc(id)}" data-pname="${esc(a.name)}" aria-label="${t.remove}">×</button></span>`).join("")}</div>
+    <div class="actions"><button data-petrename="${esc(a.name)}">${t.rename}</button><button class="danger" data-petforget="${esc(a.name)}">${t.remove}</button><button data-close>${t.close}</button></div></div>`;
   $("#sheet").hidden = false;
 }
 
@@ -553,7 +596,11 @@ function pagePeople() {
         <span class="muted tiny">${fmt(t.learntShort, { n: st.total, nt: st.night })}</span>${st.nudge ? `<span class="nudge">${st.nudge}</span>` : ""}</div>`;
     }).join("")}</div>` : `<div class="card muted">${t.noPeople}</div>`}
     <div class="card"><div class="row"><input id="newname" type="text" placeholder="${t.addName}" autocomplete="off" maxlength="40"><button class="primary" id="addname">${t.addPerson}</button></div></div>
-    <p class="muted small" style="margin:6px 4px">${t.howTeach}</p>`;
+    <p class="muted small" style="margin:6px 4px">${t.howTeach}</p>
+    <h2>${t.an.title}</h2>${(S.animals || []).length ? `<div class="pgrid">${S.animals.map((a) => `<div class="pcard" data-key="pet-${esc(a.name)}" data-pet="${esc(a.name)}" role="button" tabindex="0">
+      ${a.thumbs[0] ? `<img class="avatar" alt="" src="api/animalpic/${esc(a.thumbs[0])}.jpg">` : `<span class="avatar">🐾</span>`}
+      <b class="pname">${esc(a.name)}</b><span class="muted tiny">${t.an.kinds[a.kind] || ""} · ${fmt(t.an.pics, { n: a.pictures })}</span></div>`).join("")}</div>`
+      : `<p class="muted small" style="margin:0 4px">${t.an.none}</p>`}`;
 }
 
 /**
@@ -698,6 +745,7 @@ function pageSettings() {
       <div class="filters" style="flex-wrap:wrap">${kinds.map((k) => `<button class="${(s.notify_on || []).includes(k) ? "on" : ""}" data-kind="${k}">${t.s.kind[k]}</button>`).join("")}</div>
       ${canPackages ? "" : `<div class="muted small">${t.s.noPackages}</div>`}
       <label class="switch"><div class="txt"><b>${t.s.skipKnown}</b></div><span class="tg"><input type="checkbox" data-set="notify_skip_known" ${s.notify_skip_known ? "checked" : ""}><span></span></span></label>
+      <label class="switch"><div class="txt"><b>${t.s.unknownPet}</b><span class="muted small">${t.s.unknownPetTxt}</span></div><span class="tg"><input type="checkbox" data-set="animals_notify_unknown" ${s.animals_notify_unknown ? "checked" : ""}><span></span></span></label>
       ${quickRows()}
     </div>
     <h2>${t.s.recog}</h2><div class="card">
@@ -1174,6 +1222,14 @@ document.addEventListener("click", async (ev) => {
   if ("close" in d) { closeSheet(); return; }
   if (d.vclip !== undefined && d.vid) { openVisit(d.vid, d.vclip === "all" ? "all" : Number(d.vclip)); const p = $("#vplayer"); if (p) p.play().catch(() => {}); return; }
   if (d.tlday !== undefined && d.pname) { personDay = Number(d.tlday); const b = $("#tlbox"); if (b) b.innerHTML = timelineHtml(d.pname, personDay); return; }
+  if (d.vpet !== undefined && d.vid) { openAnimal(d.vid, Number(d.vpet), d.pname || null); return; }
+  if (d.petname && d.vid) { await nameAnimal(d.vid, Number(d.i), d.petname, undefined, d.from || null); return; }
+  if (el.id === "petsave") { const n = $("#petname").value.trim(); if (n) await nameAnimal(d.vid, Number(d.i), n, $("#petkind").value, d.from || null); return; }
+  if (d.petunknown) { await nameAnimal(d.petunknown, Number(d.i), null, undefined, d.from); return; }
+  if (d.pet) { openPet(d.pet); return; }
+  if (d.delpetpic && d.pname) { if (await act("forget_animal_picture", { name: d.pname, id: d.delpetpic })) openPet(d.pname); return; }
+  if (d.petrename) { const to = prompt(t.rename, d.petrename); if (to && to.trim()) { if (await act("rename_animal", { from: d.petrename, to: to.trim() })) openPet(to.trim()); } return; }
+  if (d.petforget) { if (confirm(fmt(t.confirmRemove, { n: d.petforget }).replace(/&[a-z#0-9]+;/g, ""))) { await act("forget_animal", { name: d.petforget }); closeSheet(); } return; }
   if (d.addperson) { openWho(d.addperson, null, null, true); return; }
   if (d.vface !== undefined && d.vid) { const k = Number(d.vface); if (d.fname) openWho(d.vid, d.fname, k); else openWho(d.vid, null, k); return; }
   if (d.who) { openWho(d.who); return; }
