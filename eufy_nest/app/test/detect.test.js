@@ -11,12 +11,15 @@ function out(list, ms = 100) {
   return { num: list.length, ms, classes: list.map((x) => x[0]), scores: list.map((x) => x[1]), boxes: list.flatMap((x) => x[2] || [0.1, 0.1, 0.5, 0.3]) };
 }
 
-test("COCO classes become person / car / animal; the rest is left out", () => {
-  const f = out([[1, 0.9], [3, 0.9], [8, 0.9], [4, 0.9], [2, 0.9], [6, 0.9], [18, 0.9], [17, 0.9], [16, 0.9], [19, 0.9], [62, 0.99], [44, 0.99]]);
+test("COCO classes become person / car / bicycle / motorcycle / animal; the rest is left out", () => {
+  const P = [0.6, 0.8, 0.95, 0.9];  // (the person elsewhere in the picture)
+  const f = out([[1, 0.9, P], [3, 0.9], [8, 0.9], [4, 0.9], [2, 0.9], [6, 0.9], [18, 0.9], [17, 0.9], [16, 0.9], [19, 0.9], [62, 0.99], [44, 0.99]]);
   const hits = frameHits(f.classes, f.scores, f.boxes, f.num);
   const n = (l) => hits.filter((h) => h.label === l).length;
   assert.equal(n("person"), 1);
-  assert.equal(n("car"), 5, "car, truck, motorcycle, bicycle, bus");
+  assert.equal(n("car"), 3, "car, truck, bus - never a bicycle or motorcycle (regression 0.15.0)");
+  assert.equal(n("bicycle"), 1);
+  assert.equal(n("motorcycle"), 1);
   assert.equal(n("animal"), 4, "dog, cat, bird, horse");
   assert.equal(hits.length, 10, "a chair and a bottle are nothing");
 });
@@ -111,4 +114,19 @@ test("the person's size frame by frame is kept for the visit (growing = towards 
   v.detected(a.id, "A", r);
   assert.equal(v.view(a).tracks[0].sn, "A");
   v.stop();
+});
+
+
+test("the car sanity check: tiny or tall-and-narrow 'cars' are dropped, one under a rider is a bicycle", () => {
+  const { carCheck } = require("../src/labels");
+  const car = (box) => ({ label: "car", box, area: (box[2] - box[0]) * (box[3] - box[1]) });
+  assert.equal(carCheck(car([0.5, 0.3, 0.8, 0.6]), []), "car", "a normal car");
+  assert.equal(carCheck(car([0.5, 0.5, 0.55, 0.53]), []), null, "too small to be sure");
+  assert.equal(carCheck(car([0.3, 0.45, 0.9, 0.55]), []), null, "much taller than wide: not a car");
+  const rider = { label: "person", box: [0.2, 0.4, 0.8, 0.6] };
+  assert.equal(carCheck(car([0.5, 0.42, 0.9, 0.62]), [rider]), "bicycle", "under a person riding it: a bicycle");
+  assert.equal(carCheck(car([0.5, 0.1, 0.9, 0.9]), [rider]), "car", "a person next to a big car: still a car");
+  // through frameHits: a bicycle the model called a car, with its rider
+  const f = out([[1, 0.9, [0.2, 0.4, 0.8, 0.6]], [3, 0.8, [0.5, 0.42, 0.9, 0.62]]]);
+  assert.deepEqual(frameHits(f.classes, f.scores, f.boxes, f.num).map((h) => h.label), ["person", "bicycle"]);
 });

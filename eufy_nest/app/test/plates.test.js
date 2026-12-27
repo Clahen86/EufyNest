@@ -53,6 +53,36 @@ test("plates off by default; on, a car's plate is read and joins the visit (memo
   p.plates = true;
   await p._detect({ id: "c2", sn: "A", visit: v.id }, "c2.mp4");
   assert.equal(asked, 1);
-  assert.deepEqual(visits.view(v).cars, [{ plate: "AB12345", conf: 0.9, sn: "A" }]);
+  assert.deepEqual(visits.view(v).cars, [{ plate: "AB12345", conf: 0.9, sn: "A", colour: null }]);
   visits.stop();
+});
+
+// ---- 0.15.0: better plates ----
+const P = require("../src/plates");
+
+test("a Danish plate is fitted to its format (2 letters + 5 digits): O/0, I/1, B/8 by position", () => {
+  assert.equal(P.fitCountry("A8I2345", "DK"), "AB12345");
+  assert.equal(P.fitCountry("0B12345", "DK"), "OB12345");
+  assert.equal(P.fitCountry("AB1Z3O5", "DK"), "AB12305");
+  assert.equal(P.fitCountry("AB123", "DK"), "AB123", "another length: left as it is");
+  assert.equal(P.fitCountry("A8I2345", "FR"), "A8I2345", "a country without a fixed format: unchanged");
+});
+
+test("reads vote letter by letter, then the country fix; a read one letter off a saved plate snaps to it", () => {
+  const r = P.aggregate([{ text: "AB 12345", conf: 0.8 }, { text: "AB12846", conf: 0.7 }, { text: "A812345", conf: 0.9 }, { text: "AB12345", conf: 0.6 }], 4, 10, "DK");
+  assert.equal(r.plate, "AB12345");
+  assert.equal(r.of, 4);
+  assert.equal(P.snapToSaved("AB12346", ["AB 12345", "CD 99999"]), "AB12345");
+  assert.equal(P.snapToSaved("AB12399", ["AB12345"]), "AB12399", "two letters off: not snapped");
+  assert.equal(P.snapToSaved("AB12346", ["AB12345", "AB12347"]), "AB12346", "close to two saved ones: not guessed");
+});
+
+test("the car's colour from its pixels", () => {
+  const { colourName } = require("../src/detect");
+  const px = (r, g, b) => Buffer.from(Array.from({ length: 32 }, () => [r, g, b]).flat());
+  assert.equal(colourName(px(240, 240, 238)), "white");
+  assert.equal(colourName(px(20, 22, 25)), "black");
+  assert.equal(colourName(px(120, 122, 125)), "grey");
+  assert.equal(colourName(px(200, 30, 30)), "red");
+  assert.equal(colourName(px(30, 60, 190)), "blue");
 });

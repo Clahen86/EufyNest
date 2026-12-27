@@ -29,10 +29,14 @@ PICTURE_WAIT_S = 8  # without the visit's own picture yet, the first one waits f
 TEXT = {
     "da": {"title": "Besøg", "rang": "ringede på", "clip": "Tryk for klippet", "at": "ved", "and": "og", "maybe": "måske",
            "unknown": "Ukendt person",
-           "labels": {"person": "Person", "car": "Bil", "animal": "Dyr", "motion": "Bevægelse"}},
+           "car_unknown": "Bil, ukendt plade", "likely": "sandsynligvis",
+           "colours": {"white": "hvid", "black": "sort", "grey": "grå", "red": "rød", "blue": "blå", "green": "grøn", "yellow": "gul", "brown": "brun", "orange": "orange"},
+           "labels": {"person": "Person", "car": "Bil", "bicycle": "Cykel", "motorcycle": "Motorcykel", "animal": "Dyr", "motion": "Bevægelse"}},
     "en": {"title": "Visit", "rang": "rang the bell", "clip": "Tap for the clip", "at": "at", "and": "and", "maybe": "maybe",
            "unknown": "Unknown person",
-           "labels": {"person": "Person", "car": "Car", "animal": "Animal", "motion": "Motion"}},
+           "car_unknown": "Car, plate unknown", "likely": "probably",
+           "colours": {"white": "white", "black": "black", "grey": "grey", "red": "red", "blue": "blue", "green": "green", "yellow": "yellow", "brown": "brown", "orange": "orange"},
+           "labels": {"person": "Person", "car": "Car", "bicycle": "Bicycle", "motorcycle": "Motorcycle", "animal": "Animal", "motion": "Motion"}},
 }
 NOTIFY_ON = ["person", "ring"]  # the default: a notification for a person or a ring - not every bush in the wind
 
@@ -130,17 +134,22 @@ def text(lang: str, visit: dict[str, Any], cars: list[dict[str, Any]] | None = N
     labels = set(visit.get("labels") or [])
     if "person" in (visit.get("kinds") or []):
         labels.add("person")
-    top = next((l for l in ("person", "car", "animal") if l in labels), None)  # the one that matters most
+    top = next((l for l in ("person", "car", "bicycle", "motorcycle", "animal") if l in labels), None)  # the one that matters most
     what = t["labels"][top] if top else t["labels"]["motion"]
     people = visit.get("people")
     if people is not None and (top == "person" or people):
         # faces on: "Mor ved Fordør", "måske Mor ved …", "Ukendt person ved …"
-        named = [(f"{t['maybe']} " if p.get("maybe") else "") + p["name"] for p in people if p.get("name")]
+        named = [(f"{t['likely'] if p.get('source') == 'hints' else t['maybe']} " if p.get("maybe") else "") + p["name"] for p in people if p.get("name")]
         what = f" {t['and']} ".join(named) if named else t["unknown"]
         what = what[:1].upper() + what[1:]
     known_cars = [c["name"] for c in cars or [] if c.get("name")]
     if known_cars and top in (None, "car"):
         what = " / ".join(known_cars)  # a saved car, no one else: its name says it
+    elif top == "car" and any(c.get("unreadable") for c in cars or []):
+        c = next(c for c in cars if c.get("unreadable"))
+        col = t["colours"].get(c.get("colour") or "", "")
+        # "Bil, ukendt plade (hvid) – sandsynligvis Mors bil"
+        what = t["car_unknown"] + (f" ({col})" if col else "") + (f" – {t['likely']} {c['likely']}" if c.get("likely") else "")
     cams = " → ".join(c.get("name") or c.get("sn") for c in visit.get("cameras") or [])
     return f"{what} {t['at']} {cams}" + (f", {t['rang']}" if visit.get("rang") else "")
 

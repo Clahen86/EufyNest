@@ -358,3 +358,36 @@ test("a camera's settings and details reach the page; changes go through the sam
   assert.equal(r.status, 400);
   await s.ui.close();
 });
+
+// ---- 0.15.0: a wrong name, several faces, the gallery ----
+
+test("'Not Anna?': the visit's prints for Anna are taken back and the right name taught; the counts follow", async () => {
+  const s = await serve();
+  const r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "correct", args: { visit: "v-0002", from: "Anna", to: "Ida", face: 1 } }) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(s.corrections, [["v-0002", "Anna", "Ida", 1]], "the chosen face");
+  assert.equal(r.body.state.visits.find((v) => v.id === "v-0002").people[0].name, "Ida");
+  assert.ok(s.api.actions.some((a) => a[0] === "corrected" && a[1].from === "Anna" && a[1].to === "Ida"));
+  const r2 = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "correct", args: { visit: "v-0002", from: "Ida", to: null } }) });
+  assert.equal(r2.body.state.visits.find((v) => v.id === "v-0002").people[0].name, null, "nobody: unknown");
+  await s.ui.close();
+});
+
+test("several faces: each one's picture, and the count on the visit", async () => {
+  const s = await serve();
+  const { body } = await s.call("/api/state");
+  assert.equal(body.visits.find((v) => v.id === "v-0001").faces, 2);
+  assert.equal((await fetch(`${s.base}/api/face/v-0001.jpg?i=1`)).status, 200);
+  await s.ui.close();
+});
+
+test("a person's learnt pictures: shown, and one can be deleted", async () => {
+  const s = await serve();
+  let { body } = await s.call("/api/state");
+  assert.equal(body.people.gallery.Anna.length, 2);
+  assert.equal((await fetch(`${s.base}/api/learnt/pA1aaaa.jpg`)).status, 200);
+  const r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "delete_print", args: { name: "Anna", id: "pA1aaaa" } }) });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.state.people.gallery.Anna.length, 1);
+  await s.ui.close();
+});

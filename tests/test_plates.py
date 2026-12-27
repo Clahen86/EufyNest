@@ -101,7 +101,7 @@ async def test_unknown_plate_never_in_attributes_and_saved_names_shown(hass, add
 
     last = hass.states.get(find(hass, "sensor", f"{STATION}_last_visit"))
     assert PLATE not in json.dumps(dict(last.attributes)), "an unknown plate's text never reaches an entity's attributes"
-    assert last.attributes["cars"] == [{"plate": None, "name": None}]
+    assert last.attributes["cars"] == [{"plate": None, "name": None, "colour": None, "unreadable": False, "likely": None}], "the unknown plate's text is never shown"
     await entry.runtime_data.plates.save(PLATE, "Mors bil")
     v = car_visit(vid="20261226192000-4")
     a.push("visit", {"visit": v})
@@ -170,3 +170,22 @@ async def test_off_by_default(hass, addon):
     assert not any("AB 12 345" in c.data.get("message", "") for c in calls)
     assert ("set_plates", {"enabled": False}) in addon.instances[-1].calls
     assert entry.runtime_data.plates.saved == {}
+
+
+def test_unreadable_plate_with_its_colour_and_a_likely_saved_car():
+    """0.15.0: a car whose plate couldn't be read: 'Bil, ukendt plade (hvid) – sandsynligvis Mors bil'."""
+    from types import SimpleNamespace
+
+    from custom_components.eufy_nest.plates import Plates
+    from custom_components.eufy_nest.visits import text
+
+    p = Plates.__new__(Plates)
+    p.saved = {"AB12345": {"name": "Mors bil", "colour": "Hvid"}, "CD99999": {"name": "Fars bil", "colour": "Sort"}}
+    p.entry = SimpleNamespace(options={"plates": True})
+    v = {"id": "v1", "labels": ["car"], "kinds": ["motion"], "cameras": [{"name": "Indkørsel"}],
+         "cars": [{"plate": None, "conf": 0, "colour": "white"}]}
+    cars = p.cars_of(v)
+    assert cars == [{"plate": None, "name": None, "colour": "white", "unreadable": True, "likely": "Mors bil"}]
+    assert text("da", v, cars) == "Bil, ukendt plade (hvid) – sandsynligvis Mors bil ved Indkørsel"
+    v["cars"][0]["colour"] = "red"
+    assert text("en", v, p.cars_of(v)) == "Car, plate unknown (red) at Indkørsel", "no saved red car: no guess"

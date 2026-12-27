@@ -146,7 +146,18 @@ class Teacher:
         elif action.startswith(f"{UNKNOWN}|"):
             await self.forget(action.split("|", 1)[1])
 
-    async def teach(self, vid: str, name: str, new: bool = False) -> bool:
+    def recount(self, wrong: str | None, right: str | None) -> None:
+        """A wrong name undone: one picture less for `wrong`, one more for `right`."""
+        if wrong and wrong in self.counts:
+            c = self.counts[wrong]
+            c["total"] = max(0, c.get("total", 0) - 1)
+            c["night"] = min(c.get("night", 0), c["total"])
+        if right:
+            c = self.counts.setdefault(right, {"total": 0, "night": 0})
+            c["total"] += 1
+        self.store.async_delay_save(lambda: {"counts": self.counts}, 1)
+
+    async def teach(self, vid: str, name: str, new: bool = False, face: int | None = None) -> bool:
         """-> taught or not; why not in self.last_error ("no_face", "no_visit", "not_household", "failed", "no_engine")."""
         self.last_error = None
         client = self.entry.runtime_data.client
@@ -167,7 +178,7 @@ class Teacher:
             self.last_error = "no_engine"
             return False
         try:
-            res = await client.call("teach_face", visit=vid, name=name)
+            res = await client.call("teach_face", visit=vid, name=name, **({"face": int(face)} if face is not None else {}))
         except AddonError as err:
             if "no face" in str(err):
                 # said where it was asked: the notification (and the page) - not only a line in the log

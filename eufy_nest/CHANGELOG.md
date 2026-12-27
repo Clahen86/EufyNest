@@ -6,6 +6,16 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.15.0 – 2026-12-27
+- Wrong name? "Ikke Anna?" on a visit: pick the right name (or Unknown). What that visit taught is taken back out, and the right face is taught
+- Several people: "Who is it?" shows each face found (up to 3) – tap the face, then the name
+- Under People, each person's learnt pictures, small, where one can be deleted (only people you named)
+- Better number plates: more frames read, voted letter by letter, fitted to the country's format (Danish: 2 letters + 5 digits, O/0, I/1, B/8 fixed), and a read one letter off a saved plate counts as that car. Unreadable: "Car, plate unknown" with its colour, and "probably <car>" when one saved car has that colour
+- "Probably <name>" when the face can't be used: from height at the door, clothes the same day, usual times and a car that just arrived. The face always wins; confirming teaches the clues too
+- A bicycle or motorcycle is no longer taken for a car, and a "car" that is too small, too narrow or ridden by a person is checked; bicycles and motorcycles are their own labels
+- The page no longer blinks: only what changed is updated – pictures stay, scrolling and typing aren't lost
+- Number plates follow the app's own kept setting, and the saved cars, phones and counts are kept in the app too – a late Home Assistant switches nothing off
+
 ## 0.14.2 – 2026-12-27
 - Today's clips are found again: the HomeBase leaves out the end date of a query, and each day was asked as "that day to that day" – an empty range – since 0.13.0. A day is now asked as that day to the next
 - When the HomeBase still lists nothing, its other list (the one the Eufy app's event list uses) is asked too

@@ -405,7 +405,7 @@ async def ui_action(hass: HomeAssistant, entry: EufyNestConfigEntry, d: dict) ->
     ok, err = True, None
     try:
         if act == "teach":
-            ok = await rt.teacher.teach(str(args.get("visit")), str(args.get("name")), new=bool(args.get("new")))
+            ok = await rt.teacher.teach(str(args.get("visit")), str(args.get("name")), new=bool(args.get("new")), face=args.get("face"))
             err = None if ok else (rt.teacher.last_error or "failed")
             result = {"named": rt.teacher.last_error == "named_only"} if ok else {}
         elif act == "rename_plate":
@@ -414,6 +414,9 @@ async def ui_action(hass: HomeAssistant, entry: EufyNestConfigEntry, d: dict) ->
             ok = rt.plates.forget(str(args.get("plate")))
         elif act == "lookup_plate":
             ok = await rt.plates.lookup(str(args.get("plate"))) is not None
+        elif act == "corrected":
+            # a wrong name undone on the page (and maybe the right one taught): the teaching counts follow
+            rt.teacher.recount(args.get("from"), args.get("to"))
         elif act == "forget_person":
             rt.teacher.forget_person(str(args.get("name")))
         elif act == "rename_person":

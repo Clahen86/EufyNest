@@ -13,6 +13,24 @@ const path = require("node:path");
 const { frameHits, best, THRESHOLDS } = require("./labels");
 
 // A still picture (Eufy's event picture): ffmpeg's fps filter gives NO frame for it - so it's read as its one frame.
+/** The average of some RGB pixels -> a plain colour name (as Eufy/the lookups name them: white, black, grey …). */
+function colourName(rgb) {
+  let r = 0, g = 0, b = 0;
+  const n = Math.floor(rgb.length / 3);
+  for (let i = 0; i < n; i++) { r += rgb[3 * i]; g += rgb[3 * i + 1]; b += rgb[3 * i + 2]; }
+  r /= n; g /= n; b /= n;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, sat = max - min;
+  if (sat < 28) return l > 175 ? "white" : l < 60 ? "black" : "grey";
+  const h = (max === r ? ((g - b) / sat) % 6 : max === g ? (b - r) / sat + 2 : (r - g) / sat + 4) * 60;
+  const hue = (h + 360) % 360;
+  if (hue < 20 || hue >= 340) return l < 90 ? "brown" : "red";
+  if (hue < 45) return l < 110 ? "brown" : "orange";
+  if (hue < 70) return "yellow";
+  if (hue < 170) return "green";
+  if (hue < 260) return "blue";
+  return "red";
+}
+
 const isImage = (f) => /\.(jpe?g|png|webp)$/i.test(String(f || ""));
 
 const W = 480, H = 270;
@@ -199,7 +217,8 @@ class Detector {
     const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
     const reads = [];
     // (a still picture: its one frame - there is nothing half a second later)
-    for (const sec of (isImage(clipFile) ? [0] : [frame, frame - 0.5, frame + 0.5]).filter((x) => x >= 0)) {
+    // (more frames than before: each read votes letter by letter - a still picture has only its one frame)
+    for (const sec of (isImage(clipFile) ? [0] : [frame, frame - 0.5, frame + 0.5, frame - 1, frame + 1, frame + 1.5, frame - 1.5]).filter((x) => x >= 0)) {
       if (Date.now() - t0 > this.limitMs) break;
       const rgb = await new Promise((ok) => {
         const p = execFile(this.ffmpeg, ["-v", "error", "-ss", String(sec), "-i", clipFile, "-frames:v", "1",
@@ -215,7 +234,34 @@ class Detector {
     return reads;
   }
 
+  /** The person's body (shoulders to knees) as a small picture -> its colour histogram (for "the same clothes today"). */
+  personHist(file, box) {
+    const { histogram } = require("./hints");
+    const [y0, x0, y1, x1] = box;
+    const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
+    const by0 = y0 + (y1 - y0) * 0.2, bh = (y1 - y0) * 0.5, bx0 = x0 + (x1 - x0) * 0.15, bw = (x1 - x0) * 0.7;
+    return new Promise((ok) => {
+      const p = execFile(this.ffmpeg, ["-v", "error", "-i", file, "-frames:v", "1", "-vf", `crop=iw*${f(bw)}:ih*${f(bh)}:iw*${f(bx0)}:ih*${f(by0)},scale=8:16`,
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: 8 * 16 * 3 + 64 }, (err, out) => ok(err || !out || out.length < 384 ? null : histogram(out)));
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    });
+  }
+
+  /** The car's colour, from the middle of its box (white, black, grey, red, blue, green, yellow, brown) - for "a car, plate unknown". */
+  colourOf(file, sec, box) {
+    const [y0, x0, y1, x1] = box;
+    const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
+    // the body: the middle of the box, away from windows, wheels and the road
+    const cx0 = x0 + (x1 - x0) * 0.2, cw = (x1 - x0) * 0.6, cy0 = y0 + (y1 - y0) * 0.45, ch = (y1 - y0) * 0.3;
+    return new Promise((ok) => {
+      const args = ["-v", "error", ...(isImage(file) ? [] : ["-ss", String(Math.max(0, sec))]), "-i", file, "-frames:v", "1",
+        "-vf", `crop=iw*${f(cw)}:ih*${f(ch)}:iw*${f(cx0)}:ih*${f(cy0)},scale=8:4`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"];
+      const p = execFile(this.ffmpeg, args, { encoding: "buffer", maxBuffer: 8 * 4 * 3 + 64 }, (err, out) => ok(err || !out || out.length < 96 ? null : colourName(out)));
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    });
+  }
+
   stop() { if (this.child) { try { this.child.kill(); } catch (_e) { /* gone */ } this.child = null; } }
 }
 
-module.exports = { Detector, cpuBusy, W, H, isImage };
+module.exports = { Detector, cpuBusy, W, H, isImage, colourName };

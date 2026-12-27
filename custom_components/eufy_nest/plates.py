@@ -43,6 +43,15 @@ def tx(lang: str | None) -> dict[str, str]:
     return TEXT.get((lang or "en")[:2], TEXT["en"])
 
 
+# the add-on's colour words, and what the car lookups (MotorAPI, RDW, Vegvesen, DVLA) call them
+COLOURS = {
+    "white": {"white", "hvid", "wit", "hvit"}, "black": {"black", "sort", "zwart", "svart"},
+    "grey": {"grey", "gray", "grå", "grijs", "silver", "sølv", "zilver", "sølvgrå"}, "red": {"red", "rød", "rood"},
+    "blue": {"blue", "blå", "blauw"}, "green": {"green", "grøn", "groen", "grønn"}, "yellow": {"yellow", "gul", "geel"},
+    "brown": {"brown", "brun", "bruin", "beige"}, "orange": {"orange", "oranje"},
+}
+
+
 def normalise(text: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", str(text or "").upper())
 
@@ -164,8 +173,19 @@ class Plates:
                 out.append({"plate": p, "name": car.get("name"), "display": display(car),
                             **{k: car.get(k) for k in ("make", "model", "colour", "year")}})
             else:
-                out.append({"plate": None, "name": None})  # an unknown plate's text never leaves memory
+                # an unknown (or unreadable) plate: its text never leaves memory; its colour may point to a saved car
+                colour = c.get("colour")
+                likely = self.likely_by_colour(colour) if not c.get("plate") else None
+                out.append({"plate": None, "name": None, "colour": colour, "unreadable": not c.get("plate"), "likely": likely})
         return out
+
+    def likely_by_colour(self, colour: str | None) -> str | None:
+        """"Sandsynligvis Mors bil": exactly one saved car of that colour (the lookups name colours in their own language)."""
+        if not colour:
+            return None
+        words = COLOURS.get(colour, {colour})
+        hits = [c.get("name") for c in self.saved.values() if c.get("name") and str(c.get("colour") or "").strip().lower() in words]
+        return hits[0] if len(hits) == 1 else None
 
     @callback
     def visit(self, visit: dict[str, Any]) -> None:

@@ -8,11 +8,36 @@
  */
 const CLASSES = {
   1: "person",
-  2: "car", 3: "car", 4: "car", 6: "car", 8: "car",              // bicycle, car, motorcycle, bus, truck
+  // (this model's COCO ids start at 1: 2 is a bicycle, 4 a motorcycle - before 0.15.0 both were read as a car)
+  2: "bicycle", 4: "motorcycle",
+  3: "car", 6: "car", 8: "car",                                   // car, bus, truck
   16: "animal", 17: "animal", 18: "animal", 19: "animal", 20: "animal", 21: "animal",  // bird, cat, dog, horse, sheep, cow
 };
-const THRESHOLDS = { person: 0.5, car: 0.55, animal: 0.65 };
-const ORDER = ["person", "car", "animal"];  // which label's frame becomes the visit's picture first
+const THRESHOLDS = { person: 0.5, car: 0.55, bicycle: 0.55, motorcycle: 0.55, animal: 0.65 };
+const ORDER = ["person", "car", "bicycle", "motorcycle", "animal"];  // which label's frame becomes the visit's picture first
+
+const FRAME_ASPECT = 16 / 9;  // (the cameras' pictures; boxes are 0..1 of each side)
+const CAR_MIN_AREA = 0.004;   // a car smaller than this share of the picture is too far to be sure of (or not a car)
+
+/**
+ * A "car" that can't be one: too small, much taller than wide (a person, a bike seen from the front), or a narrow box
+ * around a person riding it - that's a bicycle or motorcycle. -> the label it should have, or null to drop it.
+ */
+function carCheck(car, persons) {
+  const [y0, x0, y1, x1] = car.box;
+  const w = (x1 - x0) * FRAME_ASPECT, h = y1 - y0;
+  if (car.area < CAR_MIN_AREA || w <= 0 || h <= 0) return null;
+  const narrow = h > w * 1.3;
+  const ridden = persons.some((p) => {
+    const [py0, px0, py1, px1] = p.box;
+    const ix = Math.max(0, Math.min(x1, px1) - Math.max(x0, px0));
+    const overlapX = ix / Math.max(1e-6, x1 - x0);  // how much of the "car" is under the person, side to side
+    return overlapX > 0.6 && py1 > y0 && py0 < y1 && (x1 - x0) < (px1 - px0) * 1.8;
+  });
+  if (ridden) return "bicycle";
+  if (narrow) return null;
+  return "car";
+}
 
 /** One frame's detections -> [{label, score, area, box}] over the thresholds. Boxes are [ymin, xmin, ymax, xmax] 0..1. */
 function frameHits(classes, scores, boxes, num, thresholds = THRESHOLDS) {
@@ -24,7 +49,9 @@ function frameHits(classes, scores, boxes, num, thresholds = THRESHOLDS) {
     const area = Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
     out.push({ label, score: scores[k], area, box: b });
   }
-  return out;
+  // the car sanity check (a bicycle with its rider was taken for a car)
+  const persons = out.filter((h) => h.label === "person");
+  return out.map((h) => (h.label === "car" ? { ...h, label: carCheck(h, persons) } : h)).filter((h) => h.label);
 }
 
 /** The best hit per label over all frames: the largest box first, then the highest score. */
@@ -48,4 +75,4 @@ function labelsOf(bestByLabel, eufyKinds = []) {
   return ORDER.filter((l) => set.has(l));
 }
 
-module.exports = { CLASSES, THRESHOLDS, ORDER, frameHits, best, labelsOf };
+module.exports = { CLASSES, THRESHOLDS, ORDER, frameHits, best, labelsOf, carCheck };

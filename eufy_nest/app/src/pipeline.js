@@ -6,7 +6,7 @@ const { debug } = require("./log");
  * the visit, not whatever the camera saw later.
  */
 const fs = require("node:fs");
-const { aggregate } = require("./plates");
+const { aggregate, snapToSaved } = require("./plates");
 
 const MAX_EVENT_MS = 60e3;
 const FRESH_SLACK_MS = 2e3;  // a snapshot this much before the visit's start still counts as its own (clocks, Eufy's timing)  // an event whose end Eufy never tells is taken as ended after this
@@ -29,11 +29,60 @@ class Pipeline {
     bridge.on("person_name", (e) => this._personName(e));
     this._picFace = new Set();  // visits whose own picture was searched for a face
     this._picDetect = new Set();  // visits whose own picture went through the detection (cars, plates)
+    this.hints = null;            // Hints: "Sandsynligvis <navn>" when the face can't be used (the runtime sets it)
+    this._clue = new Map();       // visit -> {sn, box, hist}: the person's clues on this visit (memory only)
     this.detectOn = () => !!this.detector;  // (the runtime says when detection is on)
     bridge.on("snapshot", (sn) => { this.visits.picture(sn); this._keepPicture(); });
     visits.on("visit", (v) => { if (v.open) this._keepPicture(v); });
     if (queue) queue.on("clip", (c) => { if (c.visit) visits.clip(c.visit, { id: c.id, sn: c.sn, seconds: c.seconds, bytes: c.bytes }); });
     if (queue && detector) queue.afterSave = (clip, file) => this._detect(clip, file);
+  }
+
+  /** The person's clues on this visit (height, clothes); a sure name teaches them, no usable face asks them. */
+  async _clues(v, sn, person) {
+    if (!this.hints) return;
+    let hist = null;
+    const file = person.file && this.store ? this.store.file(person.file, "jpg") : null;
+    if (file && this.detector.personHist) hist = await this.detector.personHist(file, person.box).catch(() => null);
+    const was = this._clue.get(v.id);
+    if (!was || (person.area || 0) >= (was.area || 0)) this._clue.set(v.id, { sn, box: person.box, hist: hist || (was && was.hist), area: person.area || 0 });
+    if (this._clue.size > 100) this._clue.delete(this._clue.keys().next().value);
+    const sure = (v.people || []).filter((p) => p.name && !p.maybe && p.source !== "hints");
+    if (sure.length === 1) { this.learnHints(v.id, sure[0].name); return; }
+    if (sure.length || (this.faces && this.faces.teachable(v.id))) return;  // (the face decides)
+    const ctx = this.context ? this.context() : {};
+    const names = ctx.household || [];
+    if (!names.length) return;
+    const c = this._clue.get(v.id);
+    const s = this.hints.suggest(names, { sn: c.sn, at: v.start, box: c.box, hist: c.hist, plates: this._plates(v, ctx) });
+    debug(`clues on visit ${v.id}: ${s ? `${s.name} (${s.why.join(", ") || "habit"}, ${s.score})` : "not clear enough"}`);
+    if (s) this.visits.people(v.id, [{ name: s.name, maybe: true, source: "hints", confidence: 0 }]);
+  }
+
+  _plates(v, ctx) { return (v.cars || []).map((c) => c.plate).filter((p) => p && (ctx.saved || []).includes(p)); }
+
+  /** A sure name for a visit (a face, a person's answer): its clues learnt under that name. */
+  learnHints(visitId, name) {
+    if (!this.hints || !name) return;
+    const v = this.visits.raw ? this.visits.raw(visitId) : null;
+    if (!v) return;
+    const c = this._clue.get(visitId) || {};
+    const ctx = this.context ? this.context() : {};
+    this.hints.learn(name, { sn: c.sn || (v.cameras || [])[0], at: v.start, box: c.box || null, hist: c.hist || null, plates: this._plates(v, ctx) });
+  }
+
+  /**
+   * A car's plate: read on several frames at full size, voted letter by letter, fitted to the country's format and snapped
+   * to a saved plate one character away. Unreadable: "a car, plate unknown" with its colour (so a saved car of that colour
+   * can be suggested). The plate's text stays in memory.
+   */
+  async _plate(v, sn, file, car, still) {
+    const ctx = this.context ? this.context() : {};
+    let read = aggregate(await this.detector.readPlates(file, still ? 0 : car.frame, car.box), 4, 10, ctx.country);
+    if (read) read = { ...read, plate: snapToSaved(read.plate, ctx.saved || []) };
+    const colour = this.detector.colourOf ? await this.detector.colourOf(file, still ? 0 : car.frame, car.box).catch(() => null) : null;
+    debug(`${still ? "picture" : "clip"} of visit ${v.id}: plate ${read ? `read (${read.count}/${read.of} frames agree)` : "not readable"}${colour ? `, colour ${colour}` : ""}`);
+    this.visits.plate(v.id, sn, read ? { ...read, colour } : { plate: null, conf: 0, colour });
   }
 
   /**
@@ -80,11 +129,7 @@ class Pipeline {
       if (out && await this.detector.saveFrame(file, hit.frame, out)) hit.file = `${clip.id}-${label}`;
     }
     const v = clip.visit ? this.visits.detected(clip.visit, clip.sn, res) : null;
-    if (v && this.plates && res.labels && res.labels.car) {
-      // a car on the clip: its plate, read on its best frame and the ones next to it (memory only)
-      const read = aggregate(await this.detector.readPlates(file, res.labels.car.frame, res.labels.car.box));
-      if (read) this.visits.plate(v.id, clip.sn, read);
-    }
+    if (v && this.plates && res.labels && res.labels.car) await this._plate(v, clip.sn, file, res.labels.car, false);
     if (v && this.faces && res.labels && res.labels.person && res.labels.person.file) {
       const people = await this.faces.clip(v.id, clip.sn, [res.labels.person]);
       if (people) this.visits.people(v.id, people);
@@ -100,6 +145,7 @@ class Pipeline {
       }
       this.visits.teachable(v.id, this.faces.teachable(v.id));
     }
+    if (v && res.labels && res.labels.person) await this._clues(v, clip.sn, res.labels.person);
     if (v && v.picture_frame) this._copy(this.store.file(v.picture_frame, "jpg"), this.store.file(v.id, "jpg"));
     this.bridge.emit("detected", { sn: clip.sn, visit: clip.visit, labels: Object.keys(res.labels || {}), ms: res.ms, skipped: res.skipped || null,
                                    at: this.now() });
@@ -149,11 +195,7 @@ class Pipeline {
     debug(`picture of visit ${v.id}: ${labels.length ? labels.join(", ") : "nothing found"}${res && res.skipped ? ` (skipped: ${res.skipped})` : ""}`);
     if (!labels.length) return;
     this.visits.detected(v.id, sn, { ...res, track: null });
-    if (this.plates && res.labels.car) {
-      const read = aggregate(await this.detector.readPlates(file, 0, res.labels.car.box));
-      debug(`picture of visit ${v.id}: plate ${read ? "read" : "not readable"}`);
-      if (read) this.visits.plate(v.id, sn, read);
-    }
+    if (this.plates && res.labels.car) await this._plate(v, sn, file, res.labels.car, true);
   }
 
   /**

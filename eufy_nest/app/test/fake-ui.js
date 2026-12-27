@@ -91,13 +91,29 @@ function make(opts = {}) {
   const rt = {
     live, store,
     visits: { list: () => visits, raw: (id) => visits.find((v) => v.id === id) || null,
+              people: (id, people) => { const v = visits.find((x) => x.id === id); if (v) v.people = people; },
               clipsDeleted: (id) => { for (const v of visits) if (!id || v.id === id) { v.clips = []; v.picture_ready = false; v.teachable = false; v.deleted = true; } } },
     capabilities: () => ({ clips: true, detect: true, face_builtin: true, face_crops: true, plates: true, rtsp: settings.get().frigate }),
     watchdog: { all: () => ({ T8030AAAA0000: { state: "ok" } }) },
-    faces: { bank: { names: () => ({ Anna: 6, Bo: 2 }), rename() {} }, forget() {}, byVisit: new Map([["v-0001", { crops: ["c-0001-face"] }]]) },
+    faces: {
+      bank: {
+        names: () => ({ Anna: 6, Bo: 2 }), rename() {},
+        gallery: (n) => (gallery[n] || []).map((g) => ({ ...g, picture: true })),
+        thumb: (id) => path.join(dir, "store", `c-0001-face.jpg`),
+        removeId: (n, id) => { const g = gallery[n] || []; const i = g.findIndex((x) => x.id === id); if (i < 0) return false; g.splice(i, 1); return true; },
+        removeFrom: () => 1,
+      },
+      forget() {}, byVisit: new Map([["v-0001", { crops: ["c-0001-face"] }]]),
+      // the first visit had two faces (two people at the door)
+      facesOf: (id) => (id === "v-0001" ? [{ i: 0, crop: "c-0001-face" }, { i: 1, crop: "c-0001-face" }] : []),
+      correct: async (vid, from, to, o) => { corrections.push([vid, from, to, o.faceIndex]); return { removed: 1, taught: to ? { subject: to } : null }; },
+      teachable: () => true,
+    },
     get rtsp() { return settings.get().frigate ? { paths: Object.fromEntries(cams.map((c) => [c.sn, c.name.toLowerCase().replace(/ø/g, "oe")])), creds: { read: { user: "frigate", pass: "x" } }, port: 8554 } : null; },
   };
   const actions = [];
+  const corrections = [];
+  const gallery = { Anna: [{ id: "pA1aaaa", visit: "v-0002", at: now - 2 * H }, { id: "pA2bbbb", visit: "v-0005", at: now - 26 * H }] };
   const api = {
     mirror: { at: now, language: en ? "en" : "da", country: "DK", frigate: false, host: "homeassistant.local",
               phones: [{ service: "mobile_app_annas_telefon", name: en ? "Anna's phone" : "Annas telefon" }, { service: "mobile_app_bos_telefon", name: en ? "Ben's phone" : "Bos telefon" }],
@@ -115,7 +131,7 @@ function make(opts = {}) {
   // (the fake's pictures are drawings: served as SVG)
   const orig = ui._file.bind(ui);
   ui._file = (req, res, f, type) => orig(req, res, f, f && f.endsWith(".svg") || (f && f.endsWith(".jpg")) ? "image/svg+xml" : type);
-  return { ui, settings, api, bridge, rt, status, cams, visits };
+  return { ui, settings, api, bridge, rt, status, cams, visits, corrections, gallery };
 }
 
 module.exports = { make, scene };

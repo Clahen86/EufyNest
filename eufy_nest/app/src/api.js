@@ -36,10 +36,13 @@ const SN = /^[A-Za-z0-9]{6,32}$/;
 
 class Api {
   constructor({ bridge, live, watchdog, token, version = "dev", liveMax = 120, visits = null, store = null, queue = null, detector = null,
-                faces = null, pipeline = null, methods = null, rtsp = null, runtime = null, settings = null }) {
+                faces = null, pipeline = null, methods = null, rtsp = null, runtime = null, settings = null, dataDir = null }) {
     this._rtsp = rtsp;
     this.runtime = runtime;    // (settings applied live, capabilities)
     this.mirror = {};          // from the integration: its phones, saved cars, teaching counts, Home Assistant's language/country
+    // (kept in /data: the page shows the saved cars, phones and counts also before Home Assistant is back after an update)
+    this.mirrorFile = dataDir ? require("node:path").join(dataDir, "mirror.json") : null;
+    if (this.mirrorFile) { try { this.mirror = JSON.parse(require("node:fs").readFileSync(this.mirrorFile, "utf8")) || {}; } catch (_e) { this.mirror = {}; } }
     this._uiWait = new Map();  // page actions the integration carries out: id -> resolve
     this._uiIds = 0;
     this.settings = settings;  // (the integration's settings, kept in /data)
@@ -280,6 +283,9 @@ class Api {
       case "mirror":
         // the integration's own data, for the add-on's page (phones, saved cars, counts, whether Frigate is in Home Assistant)
         this.mirror = { ...this.mirror, ...(msg.data || {}), at: Date.now() };
+        if (this.mirrorFile) {
+          try { const fs_ = require("node:fs"); fs_.writeFileSync(`${this.mirrorFile}.tmp`, JSON.stringify(this.mirror), { mode: 0o600 }); fs_.renameSync(`${this.mirrorFile}.tmp`, this.mirrorFile); } catch (_e) { /* memory */ }
+        }
         return {};
       case "ui_result": {
         const w = this._uiWait.get(msg.ref);
@@ -302,16 +308,18 @@ class Api {
         const clips = (raw.clips || []).map((c) => ({ id: c.id, file: this.store ? this.store.file(c.id) : null })).filter((c) => c.file);
         let taught;
         try {
-          taught = await this.faces.teach(raw.id, msg.name, raw.personHits, clips);
+          taught = await this.faces.teach(raw.id, msg.name, raw.personHits, clips, msg.face ?? null);
         } catch (e) {
           if (e.code !== "no_face" || !raw.kinds || !(raw.kinds.includes("person") || raw.rang || (raw.people || []).length)) throw e;
           // no face to learn from this visit - but someone was there: the visit gets the name (nothing is taught)
           const name = String(msg.name || "").trim().slice(0, 60);
           if (!name) throw e;
           this.visits.people(raw.id, [{ name, source: "manual", confidence: 1, maybe: false }]);
+          if (this.pipeline && this.pipeline.learnHints) this.pipeline.learnHints(raw.id, name);
           return { subject: name, builtin: false, compreface: false, named: true };
         }
         if (this.visits.teachable) this.visits.teachable(raw.id, this.faces.teachable(raw.id));
+        if (this.pipeline && this.pipeline.learnHints) this.pipeline.learnHints(raw.id, taught.subject);  // (confirming teaches the clues too)
         return taught;
       }
       case "set_property": {

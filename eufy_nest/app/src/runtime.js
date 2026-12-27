@@ -49,6 +49,8 @@ class Runtime {
       clipFace: (clip, out) => (this.detectOn && this.detector.faceFromClip ? this.detector.faceFromClip(clip, out) : null) });
     this.pipeline = new Pipeline({ bridge, visits: this.visits, queue: this.queue, store: this.store, detector: this.detector, faces: this.faces });
     this.pipeline.detectOn = () => this.detectOn;
+    const { Hints } = require("./hints");
+    this.pipeline.hints = new Hints({ file: dataDir ? require("node:path").join(dataDir, "hints.json") : null });
     // Eufy's own recognised faces on an event (its event list): known people teach the built-in engine (best effort)
     this.queue.fetcher.onAiFaces = (sn, row) => { this.learnEufyFaces(sn, row).catch(() => {}); };
     this.queue.afterSave = (clip, file) => (this.detectOn ? this.pipeline._detect(clip, file) : null);
@@ -139,6 +141,8 @@ class Runtime {
       this.watchdog.stop();
       this.watchdog.start();
     }
+    // number plates from the add-on's own (kept) settings - a late or missing integration never switches them off
+    this.pipeline.plates = !!(this.detectOn && s.plates);
     if (!this.detectOn) {
       this.pipeline.plates = false;
       if (!first) this.detector.stop();  // its worker goes; started again the next time it's needed

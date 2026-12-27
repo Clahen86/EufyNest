@@ -220,3 +220,14 @@ async def test_regression_0141_a_name_without_a_face_names_the_visit(hass, addon
         assert entry.runtime_data.teacher.last_error == "named_only"
         assert "Mor" in calls[-1].data["message"] and ("learnt" in calls[-1].data["message"] or "læres" in calls[-1].data["message"])
         assert "Mor" not in entry.runtime_data.teacher.counts, "nothing taught: not counted"
+
+
+async def test_regression_0150_a_corrected_name_moves_the_count(hass, addon):
+    entry = await setup(hass, household=["Mor", "Far"], faces=True)
+    t = entry.runtime_data.teacher
+    t.counts = {"Mor": {"total": 3, "night": 1}}
+    a = addon.instances[-1]
+    a.push("ui_action", {"event": "ui_action", "ref": "u9", "action": "corrected", "args": {"from": "Mor", "to": "Far"}})
+    await hass.async_block_till_done()
+    assert t.counts["Mor"]["total"] == 2 and t.counts["Far"]["total"] == 1
+    assert ("ui_result", {"ref": "u9", "ok": True, "result": {}, "error": None}) in a.calls

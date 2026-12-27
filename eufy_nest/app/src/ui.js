@@ -68,11 +68,14 @@ class Ui {
     return {
       version: this.c.version, lang: m.language || null, country: m.country || null,
       settings: { ...s, compreface_key: hide("compreface_key"), motorapi_key: hide("motorapi_key"), vegvesen_key: hide("vegvesen_key"), dvla_key: hide("dvla_key") },
-      capabilities: caps, cameras: cams, visits: rt.visits.list(),
+      capabilities: caps, cameras: cams,
+      visits: rt.visits.list().map((v) => ({ ...v, faces: rt.faces.facesOf ? rt.faces.facesOf(v.id).length : 0 })),
       login: { connected: !!st.connected, auth: st.auth ? { type: st.auth.type, image: st.auth.image } : null },
       health: rt.watchdog.all(), stations: (st.stations || []).map((x) => ({ sn: x.sn, name: x.name, model: x.model, props: x.props || {},
         props_meta: x.props_meta || {}, commands: x.commands || [] })),
-      people: { names: s.household, taught: m.taught || {}, prints: rt.faces.bank ? rt.faces.bank.names() : {} },
+      people: { names: s.household, taught: m.taught || {}, prints: rt.faces.bank ? rt.faces.bank.names() : {},
+                // each person's learnt pictures (only what was taught; delete one under People)
+                gallery: rt.faces.bank && rt.faces.bank.gallery ? Object.fromEntries(s.household.map((n) => [n, rt.faces.bank.gallery(n).slice(0, 12)])) : {} },
       cars: m.cars || [], phones: m.phones || [], ha: !!m.at,
       suggest: suggest(cams), roles: guessRoles(cams, s.camera_roles),
       missing: missing(s, caps, { loggedIn: !!st.connected, needsCode: !!st.auth, country: m.country }),
@@ -104,7 +107,9 @@ class Ui {
     m = /^\/api\/visit\/([^/]+)\.jpg$/.exec(p);
     if (m && ID.test(m[1])) return this._file(req, res, rt.store.file(m[1], "jpg"), "image/jpeg");
     m = /^\/api\/face\/([^/]+)\.jpg$/.exec(p);
-    if (m && ID.test(m[1])) return this._file(req, res, this._faceFile(m[1]), "image/jpeg");
+    if (m && ID.test(m[1])) return this._file(req, res, this._faceFile(m[1], Number(url.searchParams.get("i") || 0)), "image/jpeg");
+    m = /^\/api\/learnt\/([A-Za-z0-9]{4,40})\.jpg$/.exec(p);
+    if (m && rt.faces.bank && rt.faces.bank.thumb) return this._file(req, res, rt.faces.bank.thumb(m[1]), "image/jpeg");
     m = /^\/api\/clip\/([^/]+)\.mp4$/.exec(p);
     if (m && ID.test(m[1])) return this._file(req, res, rt.store.file(m[1]), "video/mp4");
     if (p === "/api/frigate" && req.method === "GET") return this._frigate(res);
@@ -115,7 +120,9 @@ class Ui {
   }
 
   /** The visit's face picture (what teaching would use) - for the page's "Who is it?". */
-  _faceFile(visitId) {
+  _faceFile(visitId, i = 0) {
+    const fs_ = this.c.rt.faces && this.c.rt.faces.facesOf ? this.c.rt.faces.facesOf(visitId) : [];
+    if (fs_[i]) { const f = this.c.rt.store.file(fs_[i].crop, "jpg"); if (f && fs.existsSync(f)) return f; }
     const v = this.c.rt.faces && this.c.rt.faces.byVisit ? this.c.rt.faces.byVisit.get(visitId) : null;
     for (const c of (v && v.crops) || []) { const f = this.c.rt.store.file(c, "jpg"); if (f && fs.existsSync(f)) return f; }
     return null;
@@ -181,6 +188,27 @@ class Ui {
       } else if (action === "delete_all_clips") {
         result = { freed: rt.store.removeAll() };
         rt.visits.clipsDeleted();
+      } else if (action === "correct") {
+        // "Not <name>?": what this visit taught them is taken back; the right one taught (or nobody: unknown)
+        const raw = rt.visits.raw ? rt.visits.raw(String(args.visit || "")) : null;
+        if (!raw) throw Object.assign(new Error("no such visit"), { code: "no_visit" });
+        const to = args.to ? String(args.to).trim().slice(0, 60) : null;
+        const clips = (raw.clips || []).map((c) => ({ id: c.id, file: rt.store.file(c.id) })).filter((c) => c.file);
+        let out;
+        try {
+          out = await rt.faces.correct(raw.id, String(args.from || ""), to, { bestHits: raw.personHits || [], clipFiles: clips, faceIndex: args.face ?? null });
+        } catch (e) {
+          if (e.code !== "no_face") throw e;
+          out = { removed: rt.faces.bank ? rt.faces.bank.removeFrom(raw.id, String(args.from || "")) : 0, taught: null, named: true };
+        }
+        const people = (raw.people || []).map((p) => (p.name === args.from ? (to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }) : p));
+        rt.visits.people(raw.id, people.length ? people : [to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }]);
+        result = { removed: out.removed, taught: !!out.taught };
+        if (to && rt.pipeline && rt.pipeline.learnHints) rt.pipeline.learnHints(raw.id, to);
+        api.uiAction("corrected", { from: args.from || null, to: out.taught ? to : null }).catch(() => {});  // (its counts)
+      } else if (action === "delete_print") {
+        if (!rt.faces.bank || !rt.faces.bank.removeId(String(args.name || ""), String(args.id || ""))) throw new Error("not found");
+        api.uiAction("corrected", { from: String(args.name), to: null }).catch(() => {});
       } else if (action === "set_property") {
         // a camera or HomeBase setting (the same action the integration uses): checked against Eufy's description there
         if (!SN.test(String(args.sn || ""))) throw new Error("bad camera");

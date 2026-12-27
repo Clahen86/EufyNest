@@ -9,8 +9,13 @@ const T = {
     live: "Live", close: "Luk", liveLeft: "Stopper om {s} sek. for at spare batteriet", liveMains: "Fast strøm – ingen tidsgrænse", liveStart: "Henter live …", liveFailed: "Kameraet svarede ikke. Prøv igen om lidt.", liveNoHa: "Live kan ikke åbnes her. Åbn live fra kortet på dit dashboard.", liveEnded: "Live er stoppet for at spare batteriet.",
     noCams: "Ingen kameraer endnu. Er appen logget ind hos Eufy?",
     all: "Alle", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
-    person: "Person", car: "Bil", animal: "Dyr", rang: "ringede på", motion: "Bevægelse", unknown: "Ukendt person", maybe: "måske",
+    likely: "sandsynligvis", carUnknown: "Bil, ukendt plade",
+    colours: { white: "hvid", black: "sort", grey: "grå", red: "rød", blue: "blå", green: "grøn", yellow: "gul", brown: "brun", orange: "orange" },
+    person: "Person", car: "Bil", bicycle: "Cykel", motorcycle: "Motorcykel", animal: "Dyr", rang: "ringede på", motion: "Bevægelse", unknown: "Ukendt person", maybe: "måske",
     itsWho: "Hvem er det?", itsX: "Det er {n}", taught: "Lært: {n} ✓", newPerson: "Ny person…", noFace: "Kunne ikke finde et ansigt i klippet.",
+    notX: "Ikke {n}?", pickFace: "Tryk på ansigtet – så navnet:", unknownBtn: "Ukendt",
+    correctTxt: "Det, der blev lært om {n} fra dette besøg, fjernes. Vælg det rigtige navn.", corrected: "Rettet – ikke {n}",
+    delPrintAsk: "Slette dette billede? Det, der blev lært fra det, glemmes.",
     noFaceHere: "Der er intet tydeligt ansigt fra dette besøg – navnet sættes på besøget, men ansigtet læres ikke.",
     namedOnly: "Sat til {n} – ansigtet kunne ikke læres fra dette besøg",
     visitGone: "Besøget findes ikke længere.", delVisit: "Slet klip", clipDeleted: "Klippet er slettet.",
@@ -92,8 +97,13 @@ const T = {
     live: "Live", close: "Close", liveLeft: "Stops in {s} s to save the battery", liveMains: "Mains – no time limit", liveStart: "Getting live …", liveFailed: "The camera didn't answer. Try again in a moment.", liveNoHa: "Live can't be opened here. Open live from the card on your dashboard.", liveEnded: "Live stopped to save the battery.",
     noCams: "No cameras yet. Is the app logged in to Eufy?",
     all: "All", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
-    person: "Person", car: "Car", animal: "Animal", rang: "rang the bell", motion: "Motion", unknown: "Unknown person", maybe: "maybe",
+    likely: "probably", carUnknown: "Car, plate unknown",
+    colours: { white: "white", black: "black", grey: "grey", red: "red", blue: "blue", green: "green", yellow: "yellow", brown: "brown", orange: "orange" },
+    person: "Person", car: "Car", bicycle: "Bicycle", motorcycle: "Motorcycle", animal: "Animal", rang: "rang the bell", motion: "Motion", unknown: "Unknown person", maybe: "maybe",
     itsWho: "Who is it?", itsX: "It's {n}", taught: "Learnt: {n} ✓", newPerson: "New person…", noFace: "Couldn't find a face in the clip.",
+    notX: "Not {n}?", pickFace: "Tap the face – then the name:", unknownBtn: "Unknown",
+    correctTxt: "What was learnt about {n} from this visit is removed. Pick the right name.", corrected: "Corrected – not {n}",
+    delPrintAsk: "Delete this picture? What was learnt from it is forgotten.",
     noFaceHere: "There's no clear face from this visit – the name is put on the visit, but the face isn't learnt.",
     namedOnly: "Set to {n} – the face couldn't be learnt from this visit",
     visitGone: "That visit is no longer there.", delVisit: "Delete clip", clipDeleted: "The clip has been deleted.",
@@ -308,10 +318,12 @@ function visitWho(v) {
   if ((v.kinds || []).includes("person")) labels.add("person");
   const tags = [];
   if (people && people.length) {
-    for (const p of people) tags.push(p.name ? `<span class="tag ${p.maybe ? "warn" : ""}">${p.maybe ? `${t.maybe} ` : ""}${esc(p.name)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
+    for (const p of people) tags.push(p.name ? `<span class="tag ${p.maybe ? "warn" : ""}">${p.maybe ? `${p.source === "hints" ? t.likely : t.maybe} ` : ""}${esc(p.name)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
   } else if (labels.has("person")) tags.push(`<span class="tag">${t.person}</span>`);
-  for (const c of v.cars || []) tags.push(`<span class="tag">${c.name ? esc(c.name) : t.car}</span>`);
+  for (const c of v.cars || []) tags.push(`<span class="tag">${c.name ? esc(c.name) : !c.plate ? `${t.carUnknown}${c.colour && t.colours[c.colour] ? ` (${t.colours[c.colour]})` : ""}` : t.car}</span>`);
   if (labels.has("car") && !(v.cars || []).length) tags.push(`<span class="tag">${t.car}</span>`);
+  if (labels.has("bicycle")) tags.push(`<span class="tag">${t.bicycle}</span>`);
+  if (labels.has("motorcycle")) tags.push(`<span class="tag">${t.motorcycle}</span>`);
   if (labels.has("animal")) tags.push(`<span class="tag">${t.animal}</span>`);
   if (v.rang) tags.push(`<span class="tag">🔔 ${t.rang}</span>`);
   if (!tags.length) tags.push(`<span class="tag">${t.motion}</span>`);
@@ -339,7 +351,9 @@ function pageVisits() {
       // "Who is it?": with a usable face it teaches it; without one a name only names the visit
       const teach = unknown && (v.teachable || S.settings.faces) ? `<button class="primary" data-who="${esc(v.id)}">${t.itsWho}</button>` : "";
       const hasFiles = (v.clips || []).length || v.picture_ready;
-      const actions = teach || hasFiles ? `<div class="actions">${teach}${hasFiles ? `<button class="danger" data-delvisit="${esc(v.id)}">${t.delVisit}</button>` : ""}</div>` : "";
+      const sure = (v.people || []).find((p) => p.name && !p.maybe);
+      const notBtn = sure && !unknown ? `<button data-notname="${esc(v.id)}" data-name="${esc(sure.name)}">${fmt(t.notX, { n: sure.name })}</button>` : "";
+      const actions = teach || hasFiles || notBtn ? `<div class="actions">${teach}${notBtn}${hasFiles ? `<button class="danger" data-delvisit="${esc(v.id)}">${t.delVisit}</button>` : ""}</div>` : "";
       return `<div class="card visit">
         ${v.picture_ready && !(v.clips || []).length ? `<img class="pic" alt="" loading="lazy" src="api/visit/${esc(v.id)}.jpg">` : ""}
         <div class="row" style="margin-top:${v.picture_ready || (v.clips || []).length ? 10 : 0}px"><div class="grow"><div class="when">${clock(v.start)}</div>
@@ -360,9 +374,11 @@ function pagePeople() {
       const c = taught[n] || { total: (S.people.prints || {})[n] || 0, night: 0 };
       const day = Math.max(0, (c.total || 0) - (c.night || 0));
       const nudge = !c.total ? t.nudgeFirst : !c.night ? t.nudgeNight : (c.total || 0) < 5 ? t.nudgeMore : "";
+      const gal = ((S.people.gallery || {})[n] || []).filter((g) => g.picture);
+      const galHtml = gal.length ? `<div class="gallery">${gal.map((g) => `<span class="thumb"><img alt="" loading="lazy" src="api/learnt/${esc(g.id)}.jpg"><button class="x" data-delprint="${esc(g.id)}" data-pname="${esc(n)}" aria-label="${t.remove}">×</button></span>`).join("")}</div>` : "";
       return `<div class="card"><div class="row"><div class="grow"><b>${esc(n)}</b><div class="muted small">${fmt(t.learnt, { n: c.total || 0, d: day, nt: c.night || 0 })}</div>
         ${nudge ? `<div class="small" style="color:var(--warn);margin-top:4px">${nudge}</div>` : ""}</div></div>
-        <div class="actions"><button data-rename="${esc(n)}">${t.rename}</button><button class="danger" data-forget="${esc(n)}">${t.remove}</button></div></div>`;
+        ${galHtml}<div class="actions"><button data-rename="${esc(n)}">${t.rename}</button><button class="danger" data-forget="${esc(n)}">${t.remove}</button></div></div>`;
     }).join("") : `<div class="card muted">${t.noPeople}</div>`}
     <div class="card"><div class="row"><input id="newname" type="text" placeholder="${t.addName}" autocomplete="off" maxlength="40"><button class="primary" id="addname">${t.add}</button></div></div>
     <p class="muted small" style="margin:6px 4px">${t.howTeach}</p>`;
@@ -446,16 +462,55 @@ function pageStatus() {
 
 const PAGES = { cams: pageCams, visits: pageVisits, people: pagePeople, cars: pageCars, settings: pageSettings, status: pageStatus };
 
+/**
+ * Only what changed is changed (0.14 replaced the whole page every 6 s: pictures reloaded, scrolling and typing were lost).
+ * The new page is compared node by node with what is shown; a picture or video is kept unless its address changed, and a
+ * field being typed in is left alone.
+ */
+function morph(from, to) {
+  if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName) { from.replaceWith(to); return; }
+  if (from.nodeType === 3) { if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue; return; }
+  if (from.nodeType !== 1) return;
+  if (from === document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(from.nodeName)) return;  // (being used)
+  for (const a of [...from.attributes]) if (!to.hasAttribute(a.name)) from.removeAttribute(a.name);
+  for (const a of [...to.attributes]) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
+  if (from.nodeName === "INPUT") {
+    if (from.type === "checkbox") from.checked = to.hasAttribute("checked");
+    else if (from.value !== (to.getAttribute("value") || "") && to.hasAttribute("value")) from.value = to.getAttribute("value");
+  }
+  if (from.nodeName === "SELECT") {
+    const sel = [...to.options].find((o) => o.hasAttribute("selected"));
+    if (sel) from.value = sel.value;
+  }
+  if (from.nodeName === "VIDEO" || from.nodeName === "IMG") return;  // (their attributes are enough: the picture isn't reloaded)
+  const a = [...from.childNodes], b = [...to.childNodes];
+  for (let i = 0; i < b.length; i++) {
+    if (i < a.length) morph(a[i], b[i]);
+    else from.appendChild(b[i]);
+  }
+  for (let i = b.length; i < a.length; i++) a[i].remove();
+}
+
+function patch(el, html) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  const wrap = el.cloneNode(false);  // (its own id and class kept - only the inside is compared)
+  wrap.append(tpl.content);
+  morph(el, wrap);
+}
+
+let renderedTab = null;
 function render() {
   if (!S) return;
   $("#title").textContent = t.tabs[tab];
   const conn = $("#conn");
   conn.className = `dot ${S.login.connected ? ((S.missing || []).length ? "warn" : "ok") : "bad"}`;
-  $("#tabs").innerHTML = Object.keys(PAGES).map((k) => `<button class="${k === tab ? "active" : ""}" data-tab="${k}" aria-label="${t.tabs[k]}">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>${t.tabs[k]}</button>`).join("");
+  patch($("#tabs"), Object.keys(PAGES).map((k) => `<button class="${k === tab ? "active" : ""}" data-tab="${k}" aria-label="${t.tabs[k]}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>${t.tabs[k]}</button>`).join(""));
   const keepVideo = [...document.querySelectorAll("video")].some((v) => !v.paused);
-  if (keepVideo && tab === "visits") return;  // (don't cut off a clip being watched)
-  $("#page").innerHTML = PAGES[tab]();
+  if (keepVideo && tab === "visits" && renderedTab === "visits") return;  // (don't cut off a clip being watched)
+  if (renderedTab !== tab) { $("#page").innerHTML = PAGES[tab](); renderedTab = tab; }  // (another page: drawn fresh)
+  else patch($("#page"), PAGES[tab]());
   if (guideOpen) renderGuide();
 }
 
@@ -609,17 +664,27 @@ async function setProp(sn, name, value) {
 
 /* ---------- "Who is it?": the visit's face and every name (the notification's "Vælg…" opens here) ---------- */
 
-function openWho(vid) {
+let who = { vid: null, face: 0, correct: null };
+function openWho(vid, correct = null) {
   const v = S.visits.find((x) => x.id === vid);
   const sheet = $("#sheet");
   if (!v) { toast(t.visitGone); return; }
-  const names = S.settings.household || [];
-  sheet.innerHTML = `<div class="panel"><h3>${t.itsWho}</h3>
-    <div class="row" style="align-items:flex-start;gap:14px"><img class="face" alt="" src="api/face/${esc(v.id)}.jpg" onerror="this.style.display='none'">
+  who = { vid, face: 0, correct };
+  const names = (S.settings.household || []).filter((n) => n !== correct);
+  const n = Math.max(1, v.faces || 0);
+  // one picture per face found (up to 3): tap the face, then the name
+  const faces = n > 1 ? `<p class="muted small" style="margin:0 0 6px">${t.pickFace}</p><div class="facepick">${Array.from({ length: Math.min(3, n) }, (_x, i) =>
+    `<button class="facebtn ${i === 0 ? "sel" : ""}" data-face="${i}"><img alt="" src="api/face/${esc(v.id)}.jpg?i=${i}"></button>`).join("")}</div>`
+    : `<img class="face" alt="" src="api/face/${esc(v.id)}.jpg" onerror="this.style.display='none'">`;
+  sheet.innerHTML = `<div class="panel"><h3>${correct ? fmt(t.notX, { n: correct }) : t.itsWho}</h3>
+    <div class="row" style="align-items:flex-start;gap:14px">${n > 1 ? "" : faces}
       <div class="grow muted small">${clock(v.start)}<br>${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div></div>
+    ${n > 1 ? faces : ""}
     ${v.teachable ? "" : `<p class="muted small">${t.noFaceHere}</p>`}
+    ${correct ? `<p class="muted small">${fmt(t.correctTxt, { n: correct })}</p>` : ""}
     <div id="whomsg" class="whomsg" hidden></div>
-    <div class="names">${names.map((n) => `<button class="big" data-teach="${esc(v.id)}" data-name="${esc(n)}">${esc(n)}</button>`).join("")}</div>
+    <div class="names">${names.map((x) => `<button class="big" data-teach="${esc(v.id)}" data-name="${esc(x)}">${esc(x)}</button>`).join("")}
+      ${correct ? `<button class="big" data-teach="${esc(v.id)}" data-name="">${t.unknownBtn}</button>` : ""}</div>
     <div class="row" style="margin-top:12px"><input id="whoname" type="text" placeholder="${t.newPerson}" maxlength="40" autocomplete="off">
       <button id="whonew" data-visit="${esc(v.id)}">${t.add}</button></div>
     <div class="actions"><button data-close>${t.close}</button></div></div>`;
@@ -630,10 +695,14 @@ async function teachFromSheet(vid, name, isNew) {
   const msg = $("#whomsg");
   for (const b of document.querySelectorAll("[data-teach]")) b.disabled = true;
   try {
-    const r = await api("api/action", { method: "POST", body: JSON.stringify({ action: "teach", args: { visit: vid, name, new: isNew } }) });
+    const args = { visit: vid, name, new: isNew, face: who.vid === vid ? who.face : 0 };
+    const r = who.correct && who.vid === vid
+      ? await api("api/action", { method: "POST", body: JSON.stringify({ action: "correct", args: { visit: vid, from: who.correct, to: name || null, face: args.face } }) })
+      : await api("api/action", { method: "POST", body: JSON.stringify({ action: "teach", args }) });
     S = r.state;
-    const named = r.result && r.result.named;
-    if (msg) { msg.hidden = false; msg.className = "whomsg ok"; msg.textContent = fmt(named ? t.namedOnly : t.taught, { n: name }).replace(/&amp;/g, "&"); }
+    const named = r.result && (r.result.named || (who.correct && !r.result.taught && name));
+    const text = who.correct && !name ? fmt(t.corrected, { n: who.correct }) : fmt(named ? t.namedOnly : t.taught, { n: name });
+    if (msg) { msg.hidden = false; msg.className = "whomsg ok"; msg.textContent = text.replace(/&amp;/g, "&"); }
     render();
     setTimeout(() => { if ($("#whomsg")) closeSheet(); }, 1600);
   } catch (e) {
@@ -773,6 +842,17 @@ document.addEventListener("click", async (ev) => {
   if (d.live) { openLive(d.live); return; }
   if ("close" in d) { closeSheet(); return; }
   if (d.who) { openWho(d.who); return; }
+  if (d.notname) { openWho(d.notname, d.name); return; }
+  if (d.face !== undefined && el.classList.contains("facebtn")) {
+    who.face = Number(d.face);
+    document.querySelectorAll(".facebtn").forEach((b) => b.classList.toggle("sel", b === el));
+    return;
+  }
+  if (d.delprint) {
+    if (!confirm(t.delPrintAsk)) return;
+    await act("delete_print", { name: d.pname, id: d.delprint });
+    return;
+  }
   if (d.cam) { openCam(d.cam); return; }
   if (d.station) { openStation(d.station); return; }
   if (d.scmd) {
@@ -873,4 +953,9 @@ document.addEventListener("keydown", (ev) => {
 
 haLook();
 load();
-setInterval(() => { if (!document.hidden && $("#sheet").hidden) load(); }, 6000);
+// (not while a sheet is open or something on the page is being typed in)
+setInterval(() => {
+  const a = document.activeElement;
+  const typing = !!(a && a.nodeName && /^(INPUT|SELECT|TEXTAREA)$/.test(a.nodeName));
+  if (!document.hidden && $("#sheet").hidden && !typing) load();
+}, 6000);

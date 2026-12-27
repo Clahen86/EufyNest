@@ -135,10 +135,25 @@ class Faces {
   useCf() { return !!(this.cfg.url && this.cfg.key) && this.cfg.engines !== "builtin"; }
 
   _v(visit) {
-    if (!this.byVisit.has(visit)) this.byVisit.set(visit, { eufy: [], sent: 0, matches: [], crops: [], prints: [] });
+    if (!this.byVisit.has(visit)) this.byVisit.set(visit, { eufy: [], sent: 0, matches: [], crops: [], prints: [], faces: [] });
     if (this.byVisit.size > 50) this.byVisit.delete(this.byVisit.keys().next().value);
     return this.byVisit.get(visit);
   }
+
+  /** A face found on the visit: its crop and (built-in) print kept together - so the one tapped is the one taught. */
+  _push(v, crop, print, front = false) {
+    if (v.faces.some((f) => f.crop === crop)) return;
+    const f = { crop, print: print || null };
+    if (front) { v.faces.unshift(f); v.crops.unshift(crop); if (print) v.prints.unshift(print); }
+    else { v.faces.push(f); v.crops.push(crop); if (print) v.prints.push(print); }
+  }
+
+  _usable(v) {
+    return (v ? v.faces : []).filter((f) => { const file = this.store.file(f.crop, "jpg"); return file && fs.existsSync(file) && (f.print || !this.useBuiltin()); });
+  }
+
+  /** The visit's usable faces (at most 3): one thumbnail each on "Who is it?" - tap one, then the name. */
+  facesOf(visit) { return this._usable(this.byVisit.get(visit)).slice(0, 3).map((f, i) => ({ i, crop: f.crop })); }
 
   /** Eufy's own name on a person event (only when faces are on for that camera). */
   eufy(visit, sn, name) {
@@ -155,15 +170,16 @@ class Faces {
       const out = this.store.file(`${h.file}-face`, "jpg");
       if (!out || !(await this.crop(this.store.file(h.file, "jpg"), h.box, out))) continue;
       v.sent += 1;
-      v.crops.push(`${h.file}-face`);
       const r = {};
+      let print = null;
       if (this.useBuiltin()) {
         const fp = await this.printer(out);
         if (fp && fp.size >= MIN_FACE) {
-          v.prints.push(fp.print);  // (memory only - written to the bank only if someone names it: teach)
+          print = fp.print;  // (memory only - written to the bank only if someone names it: teach)
           r.builtin = matchPrint(fp.print, this.bank.people, this.cfg.builtin_threshold);
         }
       }
+      this._push(v, `${h.file}-face`, print);
       if (this.useCf()) r.cf = await this.recognize(out);
       if (r.builtin !== undefined || r.cf !== undefined) v.matches.push(r);
     }
@@ -176,8 +192,8 @@ class Faces {
    */
   teachable(visit) {
     const v = this.byVisit.get(visit);
-    if (!v || !v.crops.some((c) => { const f = this.store.file(c, "jpg"); return f && fs.existsSync(f); })) return false;
-    return this.useBuiltin() ? v.prints.length > 0 : this.useCf();
+    if (!this.useBuiltin() && !this.useCf()) return false;
+    return this._usable(v).length > 0;
   }
 
   /**
@@ -198,8 +214,7 @@ class Faces {
     if (fp.size < MIN_FACE) { why("too small", fp.size); return false; }
     if (!out || !fs.existsSync(out)) { why("found, but its picture couldn't be kept", fp.size); return false; }
     const v = this._v(visit);
-    v.crops.unshift(name);
-    v.prints.unshift(fp.print);
+    this._push(v, name, fp.print, true);
     if (this.useBuiltin()) v.matches.push({ builtin: matchPrint(fp.print, this.bank.people, this.cfg.builtin_threshold) });
     why("found", fp.size);
     return true;
@@ -263,34 +278,40 @@ class Faces {
     }
   }
 
-  /** teach_face: the visit's best face taught to the built-in engine (its print) and to CompreFace when it's set up. */
-  async teach(visit, name, bestHits, clipFiles = []) {
+  /**
+   * teach_face: one of the visit's faces (the one tapped - `faceIndex` in facesOf, else the best) taught to the built-in
+   * engine (its print, remembering this visit, with a small picture for the person's gallery) and to CompreFace when set.
+   */
+  async teach(visit, name, bestHits, clipFiles = [], faceIndex = null) {
     const builtin = !!(this.printer && this.bank), cf = !!(this.cfg.url && this.cfg.key);
     if (!builtin && !cf) throw new Error("no face engine is set up");
     const v = this._v(visit);
-    let file = v.crops[0] && this.store.file(v.crops[0], "jpg");
-    if (!file || !fs.existsSync(file)) {
+    if (!this._usable(v).length) {
       const h = pickCrops(bestHits, 1)[0];
-      file = h ? this.store.file(`${h.file}-face`, "jpg") : null;
-      if (h && !(await this.crop(this.store.file(h.file, "jpg"), h.box, file))) file = null;
-      if (file) v.crops.unshift(`${h.file}-face`);
+      const crop = h ? `${h.file}-face` : null;
+      const file = crop ? this.store.file(crop, "jpg") : null;
+      if (h && file && (fs.existsSync(file) || await this.crop(this.store.file(h.file, "jpg"), h.box, file))) {
+        const fp = builtin ? await this.printer(file) : null;
+        this._push(v, crop, fp && fp.size >= MIN_FACE ? fp.print : null, true);
+      }
     }
     // no face from the person crop (dark: no person found, or no face in it): the clip's whole frames
-    if (builtin && !v.prints.length && file) {
-      const fp = await this.printer(file);
-      if (fp && fp.size >= MIN_FACE) v.prints.unshift(fp.print);
-    }
-    if ((builtin ? !v.prints.length : !file) && clipFiles.length) {
+    if (!this._usable(v).length && clipFiles.length) {
       for (const c of clipFiles) if (await this.fromClip(visit, null, c.file, c.id)) break;
-      file = v.crops[0] && this.store.file(v.crops[0], "jpg");
     }
-    if (builtin ? !v.prints.length : !(file && fs.existsSync(file))) {
-      throw Object.assign(new Error("no face found in the clip"), { code: "no_face" });
-    }
+    const usable = this._usable(v);
+    if (!usable.length) throw Object.assign(new Error("no face found in the clip"), { code: "no_face" });
+    const face = (faceIndex !== null && faceIndex !== undefined && usable[Number(faceIndex)]) || usable[0];
+    const file = this.store.file(face.crop, "jpg");
     const subject = String(name).trim().slice(0, 60);
     if (!subject) throw new Error("no name");
     const taught = { subject, builtin: false, compreface: false };
-    if (builtin && v.prints[0]) { this.bank.add(subject, v.prints[0]); taught.builtin = true; }
+    if (builtin && face.print) {
+      const id = this.bank.add(subject, face.print, { visit });
+      taught.builtin = true;
+      taught.id = id;
+      await this._thumb(file, this.bank.thumb(id));
+    }
     if (!cf) {
       if (!taught.builtin) throw new Error("no clear face in this visit");
       return taught;
@@ -302,6 +323,31 @@ class Faces {
     if (r.status >= 300 && !taught.builtin) throw new Error(`CompreFace: ${r.status}`);
     taught.compreface = r.status < 300;
     return taught;
+  }
+
+  /**
+   * "Not <name>?": what this visit taught `from` is taken back out of the built-in engine, and - if the right one is given -
+   * that face is taught to them instead. -> {removed, taught}
+   */
+  async correct(visit, from, to, { bestHits = [], clipFiles = [], faceIndex = null } = {}) {
+    const removed = this.bank ? this.bank.removeFrom(visit, from || null) : 0;
+    const v = this.byVisit.get(visit);
+    if (v) v.matches = [];  // (the old answer isn't trusted any more)
+    let taught = null;
+    if (to) taught = await this.teach(visit, to, bestHits, clipFiles, faceIndex);
+    return { removed, taught };
+  }
+
+  /** A small picture of a learnt face (96 px) for the person's gallery - best effort. */
+  _thumb(src, dst) {
+    if (this._mkThumb) return this._mkThumb(src, dst);
+    if (!src || !dst || !fs.existsSync(src)) return Promise.resolve(false);
+    try { fs.mkdirSync(path.dirname(dst), { recursive: true }); } catch (_e) { /* exists */ }
+    return new Promise((ok) => {
+      const p = spawn(this.ffmpeg, ["-v", "error", "-y", "-i", src, "-vf", "scale=96:96:force_original_aspect_ratio=increase,crop=96:96", "-q:v", "4", dst], { stdio: "ignore" });
+      p.on("exit", (code) => ok(code === 0));
+      p.on("error", () => ok(false));
+    });
   }
 }
 

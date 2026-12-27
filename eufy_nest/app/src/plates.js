@@ -15,23 +15,70 @@ function normalise(text) {
   return String(text || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-/** Reads from all frames -> {plate, conf, count, of} | null: the most common read (ties: the surest). */
-function aggregate(reads, minLen = 4, maxLen = 10) {
-  const by = new Map();
-  let of = 0;
+// Each country's plate, letter by letter: L a letter, D a digit (only where the format is fixed and common)
+const FORMATS = { DK: ["LLDDDDD"], NO: ["LLDDDDD"], SE: ["LLLDDD", "LLLDDL"], NL: [], GB: ["LLDDLLL"], DE: [] };
+const TO_LETTER = { 0: "O", 1: "I", 2: "Z", 5: "S", 8: "B", 6: "G", 4: "A", 7: "T" };
+const TO_DIGIT = { O: "0", Q: "0", D: "0", I: "1", L: "1", T: "1", Z: "2", S: "5", B: "8", G: "6", A: "4" };
+
+/** A read fitted to the country's format (DK: 2 letters + 5 digits): O/0, I/1, B/8 … fixed by position. Else unchanged. */
+function fitCountry(plate, country) {
+  for (const f of FORMATS[String(country || "").toUpperCase()] || []) {
+    if (plate.length !== f.length) continue;
+    let out = "";
+    for (let i = 0; i < f.length; i++) {
+      const c = plate[i];
+      if (f[i] === "L") out += /[A-Z]/.test(c) ? c : (TO_LETTER[c] || "?");
+      else out += /[0-9]/.test(c) ? c : (TO_DIGIT[c] || "?");
+    }
+    if (!out.includes("?")) return out;
+  }
+  return plate;
+}
+
+/**
+ * Reads from all frames -> {plate, conf, count, of} | null. Reads of the same length vote letter by letter (the most common
+ * character at each place wins), then the plate is fitted to the country's format; else the most common whole read wins.
+ */
+function aggregate(reads, minLen = 4, maxLen = 10, country = null) {
+  const good = [];
   for (const r of reads || []) {
     const p = normalise(r.text);
     if (p.length < minLen || p.length > maxLen || !(r.conf >= MIN_READ_CONF)) continue;
-    of += 1;
-    const x = by.get(p) || { plate: p, n: 0, conf: 0 };
-    x.n += 1;
-    x.conf = Math.max(x.conf, r.conf);
-    by.set(p, x);
+    good.push({ p: fitCountry(p, country), conf: r.conf });
   }
-  const best = [...by.values()].sort((a, b) => b.n - a.n || b.conf - a.conf)[0];
-  if (!best) return null;
+  if (!good.length) return null;
+  // the most common length, and per place the most common character among those reads
+  const lens = new Map();
+  for (const g of good) lens.set(g.p.length, (lens.get(g.p.length) || 0) + 1);
+  const len = [...lens.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0];
+  const same = good.filter((g) => g.p.length === len);
+  let voted = "";
+  for (let i = 0; i < len; i++) {
+    const c = new Map();
+    for (const g of same) c.set(g.p[i], (c.get(g.p[i]) || 0) + g.conf);
+    voted += [...c.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  }
+  voted = fitCountry(voted, country);
+  const agreeing = same.filter((g) => g.p === voted);
+  const agree = agreeing.length || 1;
+  const conf = Math.max(...(agreeing.length ? agreeing : same).map((g) => g.conf));
   // the confidence of the winner, lowered when the frames disagree
-  return { plate: best.plate, conf: Math.round(best.conf * (best.n / of) * 100) / 100, count: best.n, of };
+  return { plate: voted, conf: Math.round(conf * (agree / good.length) * 100) / 100, count: agree, of: good.length };
+}
+
+/** Edit distance (for "AB12346" read, "AB12345" saved: the same car). */
+function distance(a, b) {
+  const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_v, i) => [i, ...new Array(n).fill(0)]);
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[m][n];
+}
+
+/** A read within one character of a saved plate is that plate. -> the saved plate, or the read itself. */
+function snapToSaved(plate, saved = []) {
+  if (!plate) return plate;
+  const near = saved.map(normalise).filter((s) => s && distance(s, plate) <= 1);
+  return near.length === 1 ? near[0] : plate;
 }
 
 /** A car crop (RGB bytes, DET_W x DET_H) as the text detector's input: BGR, ImageNet mean/std, channels first. */
@@ -110,4 +157,4 @@ function decodePlate(probs, slots = 10, chars = ALPHABET.length) {
   return { text, conf: n ? Math.round((sum / n) * 100) / 100 : 0 };
 }
 
-module.exports = { DET_W, DET_H, ALPHABET, normalise, aggregate, detInput, textBoxes, plateLike, plateInput, decodePlate };
+module.exports = { fitCountry, distance, snapToSaved, DET_W, DET_H, ALPHABET, normalise, aggregate, detInput, textBoxes, plateLike, plateInput, decodePlate };

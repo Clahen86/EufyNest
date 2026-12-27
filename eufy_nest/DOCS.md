@@ -46,8 +46,8 @@ viewers coming and going, the camera's start and stop, the first video, and why 
 ## What it stores
 
 The last picture of each camera. With clips on, also the clips and each visit's picture, for the hours you choose and never
-over the size cap. Faces are kept only as prints of people you named (`faceprints.json`, 128 numbers each, never a
-picture). Number plates only for cars you save. Unknown faces and plates are never written anywhere.
+over the size cap. Faces are kept only for people you named: their prints (`faceprints.json`, 128 numbers each) and a
+small 96-pixel picture of each taught face (`faces/`), shown under People where one can be deleted. Number plates only for cars you save. Unknown faces and plates are never written anywhere.
 
 **GDPR**: recognising faces and cars of people who don't live with you is processing personal data. Point face recognition
 at your own door and garden. Each camera has its own *Face recognition* switch: turn it off for cameras that see the

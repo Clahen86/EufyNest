@@ -94,8 +94,9 @@ Add a card: *Edit dashboard → Add card* → *EufyNest – one camera* or *Eufy
 
 - **What is stored**: the last picture of each camera. With clips on, also the clips and each visit's picture, for the hours
   you choose and never over the size cap. You can delete a visit's clip, or all clips, on the page.
-- **Faces**: only people you name are kept, as **prints** (128 numbers each), never as pictures. An unknown face's print is
-  never kept. Deleting a person deletes their prints.
+- **Faces**: only people you name are kept, as **prints** (128 numbers each), plus a small 96-pixel picture of each taught
+  face so you can see and delete what was learnt (under People). An unknown face is never kept. Deleting a person deletes
+  their prints and pictures.
 - **Number plates**: only the cars you save are kept. An unknown plate stays in memory only. It is never written to disk,
   a log or Home Assistant's database.
 - **GDPR**: recognising the faces and cars of people who don't live with you is processing personal data. Point face

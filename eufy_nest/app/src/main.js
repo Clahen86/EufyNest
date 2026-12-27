@@ -124,11 +124,14 @@ async function main() {
   rt.watchdog.on("status", (sn, st) => console.log(`station ${sn.slice(-4)}: ${st.state}${st.problem ? ` (${st.problem})` : ""}`));
   rt.store.prune();
   setInterval(() => rt.store.prune(), 3600e3).unref();
-  const api = new Api({ bridge, live: rt.live, watchdog: rt.watchdog, token: tok, version: VERSION, liveMax: settings.get().live_max_seconds,
+  const api = new Api({ dataDir: DATA, bridge, live: rt.live, watchdog: rt.watchdog, token: tok, version: VERSION, liveMax: settings.get().live_max_seconds,
                         visits: rt.visits, store: rt.store, queue: rt.queue, detector: rt.detector, faces: rt.faces, pipeline: rt.pipeline,
                         methods: rt.methods, runtime: rt, settings });
   const self = await selfInfo();
   api.slug = self.slug || null;
+  // the plate reader's context: Home Assistant's country (its plate format) and the saved plates (a read one letter off snaps)
+  rt.pipeline.context = () => ({ country: (api.mirror || {}).country || null, saved: ((api.mirror || {}).cars || []).map((c) => c.plate).filter(Boolean),
+                                 household: settings.get().household || [] });
   await api.listen(PORT);
   console.log(`EufyNest ${VERSION} on port ${PORT}`);
   // the add-on's own page (Home Assistant's sidebar): status, problems in plain words

@@ -144,9 +144,17 @@ class Visits extends EventEmitter {
   /** A plate read on one of the visit's clips: {plate, conf}. The same plate again: the surer read stays. (Memory only.) */
   plate(visitId, sn, read) {
     const v = this.recent.find((x) => x.id === visitId);
-    if (!v || !read || !read.plate) return;
+    if (!v || !read) return;
+    if (!read.plate) {
+      // a car whose plate couldn't be read: kept as "a car, plate unknown" with its colour - once, and not beside a read one
+      if (v.cars.some((c) => c.plate) || v.cars.some((c) => !c.plate)) return;
+      v.cars.push({ plate: null, conf: 0, sn, colour: read.colour || null });
+      this.emit("visit", this.view(v));
+      return;
+    }
+    v.cars = v.cars.filter((c) => c.plate);  // (a read replaces the unknown one)
     const was = v.cars.find((c) => c.plate === read.plate);
-    if (was) { was.conf = Math.max(was.conf, read.conf); } else v.cars.push({ plate: read.plate, conf: read.conf, sn });
+    if (was) { was.conf = Math.max(was.conf, read.conf); if (read.colour) was.colour = read.colour; } else v.cars.push({ plate: read.plate, conf: read.conf, sn, colour: read.colour || null });
     this.emit("visit", this.view(v));
   }
 
