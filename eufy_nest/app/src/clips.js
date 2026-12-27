@@ -48,6 +48,23 @@ class ClipStore {
     for (const x of this.files()) if (x.name.startsWith(`${id}-`) && x.name.endsWith(".jpg")) this._rm(x.path);
   }
 
+  /** A visit's clips and its picture, with everything made from them. -> bytes freed. (Face prints live elsewhere: kept.) */
+  removeVisit(visitId, clipIds = []) {
+    const before = this.bytes();
+    for (const id of clipIds) this.removeClip(id);
+    const pic = this.file(visitId, "jpg");
+    if (pic) this._rm(pic);
+    for (const x of this.files()) if (x.name.startsWith(`${visitId}-`) && x.name.endsWith(".jpg")) this._rm(x.path);
+    return Math.max(0, before - this.bytes());
+  }
+
+  /** Every clip and picture kept. -> bytes freed. */
+  removeAll() {
+    const before = this.bytes();
+    for (const f of this.files()) this._rm(f.path);
+    return before;
+  }
+
   /** Frames and face crops whose clip is gone. */
   _orphans() {
     const names = new Set(this.files().map((f) => f.name));

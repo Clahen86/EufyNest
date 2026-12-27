@@ -90,3 +90,9 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
 .livebox.on .livemsg{display:none}
 .rec{display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff4d4d;margin-right:2px}
 .livebox:not(.on) .count{display:none}
+.face{width:96px;height:96px;object-fit:cover;border-radius:14px;background:#000;flex:none}
+.names{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+button.big{min-height:56px;font-size:17px;border-radius:14px}
+.whomsg{margin-top:12px;padding:10px 12px;border-radius:12px;font-weight:600}
+.whomsg.ok{background:rgba(31,138,76,.12);color:var(--good)}
+.whomsg.bad{background:rgba(198,40,40,.1);color:var(--bad)}

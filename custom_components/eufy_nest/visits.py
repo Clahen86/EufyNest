@@ -82,6 +82,12 @@ class FileView(HomeAssistantView):
                 return resp
             finally:
                 up.release()
+        if kind == "clip":
+            # the notification's tap link to a clip that was deleted (or has expired): said in words, not a bare 404
+            lang = (hass.config.language or "en")[:2]
+            text = "Klippet er slettet." if lang == "da" else "The clip has been deleted."
+            return web.Response(status=404, content_type="text/html", charset="utf-8",
+                                text=f'<!doctype html><meta name="viewport" content="width=device-width"><body style="font:18px system-ui;padding:24px">{text}</body>')
         return web.Response(status=404)
 
 

@@ -63,7 +63,7 @@ test("three engines combined: agreement is sure, disagreement the most confident
   assert.equal(combine([], [{ builtin: m("A", 0.3, true) }])[0].maybe, true);
 });
 
-function setup({ cf = false, printer } = {}) {
+function setup({ cf = false, printer, clipFace = null } = {}) {
   const dir = tmp();
   const store = new ClipStore(dir);
   fs.writeFileSync(store.file("v1-0002-1"), "mp4");
@@ -72,7 +72,7 @@ function setup({ cf = false, printer } = {}) {
   const fetchFn = async (url, opts) => { sent.push({ url, opts }); return { status: 200, json: async () => ({ result: [{ subjects: [] }] }) }; };
   const bank = new FaceBank(dir);
   const faces = new Faces({ store, fetchFn, bank, printer: printer || (async () => ({ print: print(1), score: 0.9, size: 100 })),
-                            cropFn: async (_f, _b, out) => { fs.writeFileSync(out, "crop"); return true; } });
+                            cropFn: async (_f, _b, out) => { fs.writeFileSync(out, "crop"); return true; }, clipFace });
   faces.configure({ enabled: true, ...(cf ? { url: "http://cf:8000", key: "k" } : {}) });
   return { dir, store, faces, bank, sent };
 }
@@ -108,7 +108,7 @@ test("a face too small (far away, blurred at night) is neither matched nor taugh
   s.bank.add("Alpha", print(1));
   const people = await s.faces.clip("v1", "CAM1", [HIT]);
   assert.deepEqual(people, [], "no clear face: nobody");
-  await assert.rejects(s.faces.teach("v1", "Beta", [HIT]), /no clear face/);
+  await assert.rejects(s.faces.teach("v1", "Beta", [HIT]), (e) => e.code === "no_face" && /no face found/.test(e.message));
 });
 
 test("engines option: CompreFace only never runs the built-in one", async () => {
@@ -128,4 +128,35 @@ test("forget a person: their prints are gone", () => {
   s.bank.add("Alpha", print(1));
   assert.equal(s.faces.forget("Alpha"), true);
   assert.deepEqual(s.bank.names(), {});
+});
+
+
+// ---- 0.13.0: a face from the clip when the person detection found none (dark, at night) ----
+
+test("regression 0.13.0: no person crop (night) - teaching finds the face in the clip's whole frames", async () => {
+  const asked = [];
+  const s = setup({ clipFace: async (clip, out) => { asked.push(clip); fs.writeFileSync(out, "face"); return { print: print(4), size: 90, score: 0.8 }; } });
+  assert.equal(s.faces.teachable("v1"), false, "nothing yet: no buttons");
+  const clip = s.store.file("v1-0002-1");
+  const r = await s.faces.teach("v1", "Alpha", [], [{ id: "v1-0002-1", file: clip }]);
+  assert.equal(r.builtin, true);
+  assert.deepEqual(asked, [clip]);
+  assert.deepEqual(s.bank.names(), { Alpha: 1 });
+  assert.ok(fs.existsSync(s.store.file("v1-0002-1-face", "jpg")), "the face picture kept with the clip (gone with it)");
+});
+
+test("no face anywhere: said clearly (no_face), nothing taught", async () => {
+  const s = setup({ clipFace: async () => null });
+  await assert.rejects(s.faces.teach("v1", "Alpha", [], [{ id: "v1-0002-1", file: s.store.file("v1-0002-1") }]), (e) => e.code === "no_face");
+  assert.deepEqual(s.bank.names(), {});
+});
+
+test("teach buttons only with a usable face: after the fallback found one, the visit is teachable", async () => {
+  const s = setup({ printer: async () => null, clipFace: async (_c, out) => { fs.writeFileSync(out, "face"); return { print: print(5), size: 80 }; } });
+  await s.faces.clip("v1", "CAM1", [HIT]);
+  assert.equal(s.faces.teachable("v1"), false, "a person crop without a face: no buttons");
+  assert.equal(await s.faces.fromClip("v1", "CAM1", s.store.file("v1-0002-1"), "v1-0002-1"), true);
+  assert.equal(s.faces.teachable("v1"), true);
+  const t = setup({ clipFace: async () => ({ print: print(5), size: 20 }) });
+  assert.equal(await t.faces.fromClip("v2", "CAM1", t.store.file("v1-0002-1"), "v1-0002-1"), false, "a face too small isn't usable");
 });

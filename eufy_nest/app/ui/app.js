@@ -10,7 +10,10 @@ const T = {
     noCams: "Ingen kameraer endnu. Er appen logget ind hos Eufy?",
     all: "Alle", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
     person: "Person", car: "Bil", animal: "Dyr", rang: "ringede på", motion: "Bevægelse", unknown: "Ukendt person", maybe: "måske",
-    itsWho: "Hvem er det?", itsX: "Det er {n}", taught: "Lært: {n}", noClip: "Klippet er ikke hentet",
+    itsWho: "Hvem er det?", itsX: "Det er {n}", taught: "Lært: {n} ✓", newPerson: "Ny person…", noFace: "Kunne ikke finde et ansigt i klippet.",
+    visitGone: "Besøget findes ikke længere.", delVisit: "Slet klip", clipDeleted: "Klippet er slettet.",
+    delVisitAsk: "Slette klippet og billedet fra dette besøg? Det, der er lært om ansigter, bevares.",
+    delAll: "Slet alle klip", delAllAsk: "Slette alle klip og billeder ({x})? Det, der er lært om ansigter, bevares.", freed: "{x} frigjort", noClip: "Klippet er ikke hentet",
     today: "I dag", yesterday: "I går",
     household: "Husstanden", addName: "Tilføj et navn", add: "Tilføj", rename: "Omdøb", remove: "Slet", save: "Gem", cancel: "Annullér",
     learnt: "{n} billeder lært ({d} om dagen, {nt} om natten)", nudgeFirst: "Tryk \"Det er …\" på et besøg for at lære det første billede", nudgeNight: "Lær 1 billede om natten – kameraerne ser sort-hvidt der",
@@ -81,7 +84,10 @@ const T = {
     noCams: "No cameras yet. Is the app logged in to Eufy?",
     all: "All", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
     person: "Person", car: "Car", animal: "Animal", rang: "rang the bell", motion: "Motion", unknown: "Unknown person", maybe: "maybe",
-    itsWho: "Who is it?", itsX: "It's {n}", taught: "Learnt: {n}", noClip: "The clip wasn't fetched",
+    itsWho: "Who is it?", itsX: "It's {n}", taught: "Learnt: {n} ✓", newPerson: "New person…", noFace: "Couldn't find a face in the clip.",
+    visitGone: "That visit is no longer there.", delVisit: "Delete clip", clipDeleted: "The clip has been deleted.",
+    delVisitAsk: "Delete this visit's clip and picture? What was learnt about faces is kept.",
+    delAll: "Delete all clips", delAllAsk: "Delete all clips and pictures ({x})? What was learnt about faces is kept.", freed: "{x} freed", noClip: "The clip wasn't fetched",
     today: "Today", yesterday: "Yesterday",
     household: "Household", addName: "Add a name", add: "Add", rename: "Rename", remove: "Delete", save: "Save", cancel: "Cancel",
     learnt: "{n} pictures learnt ({d} by day, {nt} at night)", nudgeFirst: "Tap \"It's …\" on a visit to teach the first picture", nudgeNight: "Teach 1 picture at night – the cameras see in black and white then",
@@ -204,14 +210,16 @@ function toast(msg) {
 function errText(e) {
   if (e.code === "needed" && e.blocked) return fmt(t.err.needed, { x: Object.values(e.blocked).flat().map((k) => t.names[k] || k).join(", ") });
   if (e.code === "no_ha") return t.err.no_ha;
+  if (e.code === "no_face" || e.message === "no_face") return t.noFace;
   return fmt(t.err.failed, { x: e.message || e });
 }
 
 async function load() {
   try { S = await api("api/state"); } catch (_e) { return; }
   haLook();
-  if (!S.settings.guide_done && !guideOpen && !load.shownGuide) { load.shownGuide = true; openGuide(); }
+  if (!S.settings.guide_done && !guideOpen && !load.shownGuide && !askedVisit()) { load.shownGuide = true; openGuide(); }
   render();
+  route();
 }
 
 async function setSettings(changes) {
@@ -309,14 +317,18 @@ function pageVisits() {
   return `<div class="filters">${f.map(([k, l]) => `<button class="${filter === k ? "on" : ""}" data-filter="${k}">${l}</button>`).join("")}</div>
     ${list.length ? list.map((v) => {
       const unknown = (v.people || []).some((p) => !p.name || p.maybe);
-      const teach = unknown && names.length && S.capabilities.face_builtin ? `<div class="muted small" style="margin-top:8px">${t.itsWho}</div><div class="actions">${names.map((n) => `<button data-teach="${esc(v.id)}" data-name="${esc(n)}">${fmt(t.itsX, { n })}</button>`).join("")}</div>` : "";
+      // "Who is it?" only when the app found a usable face (a tap couldn't fail)
+      const teach = unknown && v.teachable ? `<button class="primary" data-who="${esc(v.id)}">${t.itsWho}</button>` : "";
+      const hasFiles = (v.clips || []).length || v.picture_ready;
+      const actions = teach || hasFiles ? `<div class="actions">${teach}${hasFiles ? `<button class="danger" data-delvisit="${esc(v.id)}">${t.delVisit}</button>` : ""}</div>` : "";
       return `<div class="card visit">
         ${v.picture_ready ? `<img class="pic" alt="" loading="lazy" src="api/visit/${esc(v.id)}.jpg">` : ""}
         <div class="row" style="margin-top:${v.picture_ready ? 10 : 0}px"><div class="grow"><div class="when">${clock(v.start)}</div>
         <div class="path muted">${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div></div></div>
         <div>${visitWho(v)}</div>
         ${(v.clips || []).map((c) => `<video controls playsinline preload="none" src="api/clip/${esc(c.id)}.mp4"></video>`).join("")}
-        ${teach}
+        ${v.deleted ? `<div class="muted small" style="margin-top:6px">${t.clipDeleted}</div>` : ""}
+        ${actions}
       </div>`;
     }).join("") : `<div class="empty">${t.noVisits}</div>`}`;
 }
@@ -403,6 +415,7 @@ function pageStatus() {
       <div class="kv"><span>${t.st.ram}</span><span>${gb(st.ram || 0)}</span></div><div class="bar"><i style="width:${pct(st.ram, st.ram_total)}%"></i></div>
       ${st.disk ? `<div class="kv"><span>${t.st.disk}</span><span>${gb(st.disk.free)}</span></div><div class="bar"><i style="width:${100 - pct(st.disk.free, st.disk.total)}%"></i></div>` : ""}
       <div class="kv"><span>${t.st.clips}</span><span>${gb(st.clips || 0)} / ${gb(st.clips_max || 0)}</span></div><div class="bar"><i style="width:${pct(st.clips, st.clips_max)}%"></i></div>
+      ${st.clips ? `<div class="actions"><button class="danger" id="delall">${t.delAll} (${gb(st.clips)})</button></div>` : ""}
     </div>
     <h2>${t.st.problems}</h2><div class="card">${(st.problems || []).length ? st.problems.map((p) => `<div class="kv"><span>${t.st.p[p.key] || p.key}</span><span class="muted small">${ago(p.at)}</span></div>`).join("") : `<div class="muted">${t.st.noProblems}</div>`}</div>
     <p class="muted small" style="text-align:center">${t.st.version} ${esc(S.version)}</p>`;
@@ -478,6 +491,56 @@ function closeSheet() {
 }
 
 document.addEventListener("visibilitychange", () => { if (document.hidden && liveSession) closeSheet(); });
+
+/* ---------- "Who is it?": the visit's face and every name (the notification's "Vælg…" opens here) ---------- */
+
+function openWho(vid) {
+  const v = S.visits.find((x) => x.id === vid);
+  const sheet = $("#sheet");
+  if (!v) { toast(t.visitGone); return; }
+  const names = S.settings.household || [];
+  sheet.innerHTML = `<div class="panel"><h3>${t.itsWho}</h3>
+    <div class="row" style="align-items:flex-start;gap:14px"><img class="face" alt="" src="api/face/${esc(v.id)}.jpg" onerror="this.style.display='none'">
+      <div class="grow muted small">${clock(v.start)}<br>${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div></div>
+    <div id="whomsg" class="whomsg" hidden></div>
+    <div class="names">${names.map((n) => `<button class="big" data-teach="${esc(v.id)}" data-name="${esc(n)}">${esc(n)}</button>`).join("")}</div>
+    <div class="row" style="margin-top:12px"><input id="whoname" type="text" placeholder="${t.newPerson}" maxlength="40" autocomplete="off">
+      <button id="whonew" data-visit="${esc(v.id)}">${t.add}</button></div>
+    <div class="actions"><button data-close>${t.close}</button></div></div>`;
+  sheet.hidden = false;
+}
+
+async function teachFromSheet(vid, name, isNew) {
+  const msg = $("#whomsg");
+  for (const b of document.querySelectorAll("[data-teach]")) b.disabled = true;
+  try {
+    const r = await api("api/action", { method: "POST", body: JSON.stringify({ action: "teach", args: { visit: vid, name, new: isNew } }) });
+    S = r.state;
+    if (msg) { msg.hidden = false; msg.className = "whomsg ok"; msg.textContent = fmt(t.taught, { n: name }).replace(/&amp;/g, "&"); }
+    render();
+    setTimeout(() => { if ($("#whomsg")) closeSheet(); }, 1600);
+  } catch (e) {
+    if (msg) { msg.hidden = false; msg.className = "whomsg bad"; msg.textContent = errText(e).replace(/&amp;/g, "&"); }
+    for (const b of document.querySelectorAll("[data-teach]")) b.disabled = false;
+  }
+}
+
+/** The visit asked for in Home Assistant's address (?eufynest_visit=…, from the notification's "Vælg…") - or this page's own. */
+function askedVisit() {
+  const read = (loc) => { try { return new URLSearchParams(loc.search).get("eufynest_visit") || ((loc.hash || "").match(/eufynest_visit=([\w-]+)/) || [])[1] || null; } catch (_e) { return null; } };
+  let id = null;
+  try { id = window.parent && window.parent !== window ? read(window.parent.location) : null; } catch (_e) { id = null; }
+  return id || read(window.location);
+}
+
+function route() {
+  const id = askedVisit();
+  if (!id || route.done === id) return;
+  route.done = id;
+  tab = "visits";
+  render();
+  openWho(id);
+}
 
 /* ---------- guide ---------- */
 
@@ -592,9 +655,25 @@ document.addEventListener("click", async (ev) => {
   if (d.filter) { filter = d.filter; render(); return; }
   if (d.live) { openLive(d.live); return; }
   if ("close" in d) { closeSheet(); return; }
-  if (d.teach) {
-    const r = await act("teach", { visit: d.teach, name: d.name });
-    if (r) toast(fmt(t.taught, { n: d.name }).replace(/&amp;/g, "&"));
+  if (d.who) { openWho(d.who); return; }
+  if (d.teach) { await teachFromSheet(d.teach, d.name, false); return; }
+  if (el.id === "whonew") {
+    const v = $("#whoname").value.trim();
+    if (!v) return;
+    if (!(S.settings.household || []).includes(v) && !(await act("add_person", { name: v }))) return;
+    await teachFromSheet(d.visit, v, true);
+    return;
+  }
+  if (d.delvisit) {
+    if (!confirm(t.delVisitAsk)) return;
+    const r = await act("delete_visit", { visit: d.delvisit });
+    if (r) toast(fmt(t.freed, { x: gb((r.result || {}).freed || 0) }).replace(/&amp;/g, "&"));
+    return;
+  }
+  if (el.id === "delall") {
+    if (!confirm(fmt(t.delAllAsk, { x: gb((S.status || {}).clips || 0) }).replace(/&amp;/g, "&"))) return;
+    const r = await act("delete_all_clips", {});
+    if (r) toast(fmt(t.freed, { x: gb((r.result || {}).freed || 0) }).replace(/&amp;/g, "&"));
     return;
   }
   if (el.id === "addname") { const v = $("#newname").value.trim(); if (v) await act("add_person", { name: v }); return; }

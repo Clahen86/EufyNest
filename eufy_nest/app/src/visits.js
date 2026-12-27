@@ -91,6 +91,28 @@ class Visits extends EventEmitter {
   }
 
   /** Who it was (faces on): [{name|null, source, confidence, maybe}]. */
+  /** Its clips and picture were deleted (one visit, or all with no id): gone from the timeline's clips, said as such. */
+  clipsDeleted(visitId = null) {
+    for (const v of this.recent) {
+      if (visitId && v.id !== visitId) continue;
+      if (!v.clips.length && !v.picture_ready && !v.picture_frame) continue;
+      v.clips = [];
+      v.picture_ready = false;
+      v.picture_frame = null;
+      v.teachable = false;
+      v.deleted = true;
+      this.emit("visit", this.view(v));
+    }
+  }
+
+  /** Whether the visit has a usable face (a crop with a print): only then are "It's …" buttons offered. */
+  teachable(visitId, yes) {
+    const v = this.recent.find((x) => x.id === visitId);
+    if (!v || v.teachable === !!yes) return;
+    v.teachable = !!yes;
+    this.emit("visit", this.view(v));
+  }
+
   people(visitId, people) {
     const v = this.recent.find((x) => x.id === visitId);
     if (!v || !people) return;
@@ -144,7 +166,8 @@ class Visits extends EventEmitter {
              detect_ms: v.detect_ms || 0,
              people: v.people ? v.people.map((p) => ({ ...p })) : null,
              tracks: (v.tracks || []).map((t) => ({ sn: t.sn, areas: [...t.areas] })),
-             cars: (v.cars || []).map((c) => ({ ...c })) };
+             cars: (v.cars || []).map((c) => ({ ...c })),
+             teachable: !!v.teachable, deleted: !!v.deleted };
   }
 
   list() { return this.recent.map((v) => this.view(v)); }

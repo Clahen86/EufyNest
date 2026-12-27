@@ -97,6 +97,8 @@ class Ui {
     if (m && SN.test(m[1])) return this._file(req, res, this.c.bridge.snapshotFile(m[1]), "image/jpeg");
     m = /^\/api\/visit\/([^/]+)\.jpg$/.exec(p);
     if (m && ID.test(m[1])) return this._file(req, res, rt.store.file(m[1], "jpg"), "image/jpeg");
+    m = /^\/api\/face\/([^/]+)\.jpg$/.exec(p);
+    if (m && ID.test(m[1])) return this._file(req, res, this._faceFile(m[1]), "image/jpeg");
     m = /^\/api\/clip\/([^/]+)\.mp4$/.exec(p);
     if (m && ID.test(m[1])) return this._file(req, res, rt.store.file(m[1]), "video/mp4");
     if (p === "/api/frigate" && req.method === "GET") return this._frigate(res);
@@ -104,6 +106,13 @@ class Ui {
     if (p === "/api/compreface" && req.method === "GET") { send(res, 200, await compreSetup.detect({ fetchFn: this.fetch })); return; }
     if (p === "/api/compreface/connect" && req.method === "POST") return this._compreface(await json(req), res);
     send(res, 404, { error: "not found" });
+  }
+
+  /** The visit's face picture (what teaching would use) - for the page's "Who is it?". */
+  _faceFile(visitId) {
+    const v = this.c.rt.faces && this.c.rt.faces.byVisit ? this.c.rt.faces.byVisit.get(visitId) : null;
+    for (const c of (v && v.crops) || []) { const f = this.c.rt.store.file(c, "jpg"); if (f && fs.existsSync(f)) return f; }
+    return null;
   }
 
   _static(p, res) {
@@ -157,6 +166,15 @@ class Ui {
       } else if (action === "always_live") {
         if (!SN.test(String(args.sn || ""))) throw new Error("bad camera");
         result = await api.uiAction("always_live", { sn: args.sn, on: !!args.on });
+      } else if (action === "delete_visit") {
+        // its clips and picture - the face prints taught from it stay
+        const raw = rt.visits.raw ? rt.visits.raw(String(args.visit || "")) : null;
+        if (!raw) throw Object.assign(new Error("no such visit"), { code: "no_visit" });
+        result = { freed: rt.store.removeVisit(raw.id, (raw.clips || []).map((c) => c.id)) };
+        rt.visits.clipsDeleted(raw.id);
+      } else if (action === "delete_all_clips") {
+        result = { freed: rt.store.removeAll() };
+        rt.visits.clipsDeleted();
       } else if (action === "code") {
         await this.c.bridge.login({ code: args.code, captcha: args.captcha });
       } else {

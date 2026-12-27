@@ -23,7 +23,7 @@ from .client import AddonClient, AddonError
 from .const import CARD_URL, DOMAIN, SIGNAL_UPDATE, SYNCED
 from .frigate import FrigateFindings, frigate_yaml, host_of
 from .plates import Plates
-from .teach import Teacher, actions as teach_actions, can_teach, needs_teaching
+from .teach import Teacher, actions as teach_actions, can_teach, needs_teaching, panel_uri
 from .visits import FileView, Notifier
 
 import logging
@@ -189,7 +189,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         # a tap only gave "no face engine is set up" in the log
         if not (needs_teaching(visit) and can_teach(client.capabilities, o)):
             return []
-        return teach_actions(visit, teacher.household(), teacher.counts, hass.config.language)
+        return teach_actions(visit, teacher.household(), teacher.counts, hass.config.language, panel_uri(hass, client.slug, visit["id"]))
 
     notifier.actions_for = buttons
     plates = Plates(hass, entry)
@@ -404,8 +404,8 @@ async def ui_action(hass: HomeAssistant, entry: EufyNestConfigEntry, d: dict) ->
     ok, err = True, None
     try:
         if act == "teach":
-            ok = await rt.teacher.teach(str(args.get("visit")), str(args.get("name")))
-            err = None if ok else "not taught"
+            ok = await rt.teacher.teach(str(args.get("visit")), str(args.get("name")), new=bool(args.get("new")))
+            err = None if ok else (rt.teacher.last_error or "failed")
         elif act == "rename_plate":
             ok = rt.plates.rename(str(args.get("plate")), str(args.get("name"))[:60])
         elif act == "forget_plate":

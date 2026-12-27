@@ -15,8 +15,12 @@ class FakeStation {
   close() { this.connected = false; this.c.closes += 1; }
   databaseQueryByDate(sns, from, to) {
     this.c.byDate = { sns, from, to };
+    // like the HomeBase: only the start date's rows (the date as the library writes it, in the process's zone)
+    const ymd = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+    (this.c.daysAsked = this.c.daysAsked || []).push(ymd(from));
+    const day = ymd(from);
     // like the library: the HomeBase's local wall clock "YYYY-MM-DD HH:mm:ss" read in the process's own zone
-    const rows = (this.c.dbRows || []).map((r) => ({ ...r, start_time: localDate(r.start_time), end_time: localDate(r.end_time) }));
+    const rows = (this.c.dbRows || []).filter((r) => r.start_time.startsWith(day)).map((r) => ({ ...r, start_time: localDate(r.start_time), end_time: localDate(r.end_time) }));
     setImmediate(() => this.c.emit("station database query by date", this, 0, rows));
   }
   databaseQueryLatestInfo() { this.c.probes += 1; if (this.c.answers) setImmediate(() => this.c.emit("station database query latest", this, 0, [])); }

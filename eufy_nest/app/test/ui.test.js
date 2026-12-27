@@ -286,3 +286,51 @@ test("CompreFace found by its port", async () => {
   const d = await compre.detect({ fetchFn: async (url) => { if (url.includes(":8000/")) return { status: 401 }; throw new Error("no"); } });
   assert.deepEqual(d, { found: true, url: "http://127.0.0.1:8000" });
 });
+
+// ---- 0.13.0: "Who is it?", deleting clips ----
+
+test("the visit's face picture is served for 'Who is it?'; a visit without one: 404", async () => {
+  const s = await serve();
+  let r = await fetch(`${s.base}/api/face/v-0001.jpg`);
+  assert.equal(r.status, 200);
+  r = await fetch(`${s.base}/api/face/v-0003.jpg`);
+  assert.equal(r.status, 404);
+  const { body } = await s.call("/api/state");
+  assert.equal(body.visits.find((v) => v.id === "v-0001").teachable, true);
+  assert.ok(!body.visits.find((v) => v.id === "v-0003").teachable, "no face: no buttons on the page either");
+  await s.ui.close();
+});
+
+test("teach from the page goes to the integration, with 'new' for a name just added", async () => {
+  const s = await serve();
+  await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "teach", args: { visit: "v-0001", name: "Carl", new: true } }) });
+  assert.deepEqual(s.api.actions.find((a) => a[0] === "teach"), ["teach", { visit: "v-0001", name: "Carl", new: true }]);
+  await s.ui.close();
+});
+
+test("delete one visit's clip: its clip, picture and face crop go; other visits and the face prints stay", async () => {
+  const s = await serve();
+  const st = s.rt.store;
+  const r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "delete_visit", args: { visit: "v-0001" } }) });
+  assert.equal(r.status, 200);
+  assert.ok(r.body.result.freed >= 2000);
+  assert.ok(!fs.existsSync(st.file("c-0001")) && !fs.existsSync(st.file("v-0001", "jpg")) && !fs.existsSync(st.file("c-0001-face", "jpg")));
+  assert.ok(fs.existsSync(st.file("c-0002")) && fs.existsSync(st.file("v-0002", "jpg")), "the other visits' clips stay");
+  const v = r.body.state.visits.find((x) => x.id === "v-0001");
+  assert.deepEqual(v.clips, []);
+  assert.equal(v.deleted, true);
+  assert.ok(fs.existsSync(path.join(path.dirname(st.dir), "faceprints.json")), "what was taught stays");
+  await s.ui.close();
+});
+
+test("delete all clips: every clip and picture, the space freed told; face prints and camera pictures stay", async () => {
+  const s = await serve();
+  const st = s.rt.store;
+  const r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "delete_all_clips", args: {} }) });
+  assert.ok(r.body.result.freed >= 5000);
+  assert.deepEqual(fs.readdirSync(st.dir), [], "nothing left in the clip store");
+  assert.ok(r.body.state.visits.every((v) => !v.clips.length));
+  assert.ok(fs.existsSync(path.join(path.dirname(st.dir), "faceprints.json")));
+  assert.equal((await fetch(`${s.base}/api/snapshot/T8210AAAA0001.jpg`)).status, 200, "the cameras' last pictures aren't clips");
+  await s.ui.close();
+});

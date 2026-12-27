@@ -72,6 +72,17 @@ class Pipeline {
       const people = await this.faces.clip(v.id, clip.sn, [res.labels.person]);
       if (people) this.visits.people(v.id, people);
     }
+    // no usable face yet, but someone was there (our detection or Eufy's own flag - at night ours often sees nobody):
+    // the clip's whole frames searched for a face. Teach buttons only once there is one.
+    const someone = v && ((res.labels && res.labels.person) || (v.kinds || []).includes("person") || v.rang);
+    if (v && this.faces && someone && this.faces.fromClip) {
+      if (!this.faces.teachable(v.id)) {
+        await this.faces.fromClip(v.id, clip.sn, file, clip.id);
+        const people = this.faces.people(v.id);
+        if (people && people.length) this.visits.people(v.id, people);
+      }
+      this.visits.teachable(v.id, this.faces.teachable(v.id));
+    }
     if (v && v.picture_frame) this._copy(this.store.file(v.picture_frame, "jpg"), this.store.file(v.id, "jpg"));
     this.bridge.emit("detected", { sn: clip.sn, visit: clip.visit, labels: Object.keys(res.labels || {}), ms: res.ms, skipped: res.skipped || null,
                                    at: this.now() });

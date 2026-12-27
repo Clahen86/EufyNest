@@ -99,8 +99,9 @@ class Faces {
   /**
    * @param {object} opts  store (ClipStore), ffmpeg, fetchFn (tests), cropFn (tests: (frameFile, box, out) -> bool)
    */
-  constructor({ store, ffmpeg = "ffmpeg", fetchFn = fetch, cropFn = null, printer = null, bank = null } = {}) {
+  constructor({ store, ffmpeg = "ffmpeg", fetchFn = fetch, cropFn = null, printer = null, bank = null, clipFace = null } = {}) {
     this.store = store;
+    this.clipFace = clipFace;  // (clip file, crop out) -> {print, size} | null: a face from the clip's whole frames (the fallback)
     this.printer = printer;  // crop file -> {print, score, size} | null (the built-in engine: YuNet + SFace)
     this.bank = bank;        // FaceBank: the taught people's prints
     this.ffmpeg = ffmpeg;
@@ -159,6 +160,36 @@ class Faces {
     return this.people(visit);
   }
 
+  /**
+   * A usable face for this visit: a crop with a print for the built-in engine (or just a crop for CompreFace alone). Only
+   * then are "It's …" buttons offered - a tap on a visit without one could only fail.
+   */
+  teachable(visit) {
+    const v = this.byVisit.get(visit);
+    if (!v || !v.crops.some((c) => { const f = this.store.file(c, "jpg"); return f && fs.existsSync(f); })) return false;
+    return this.useBuiltin() ? v.prints.length > 0 : this.useCf();
+  }
+
+  /**
+   * The fallback: no usable face from the person crop (none found at night, or no face in it) - the clip's whole frames
+   * searched for a face, the largest kept like a crop. -> whether the visit now has a usable face.
+   */
+  async fromClip(visit, sn, clipFile, clipId) {
+    if (!visit || !this.clipFace || !(this.useBuiltin() || this.useCf())) return this.teachable(visit);
+    if (sn && !this.allowed(sn)) return false;
+    if (this.teachable(visit)) return true;
+    if (!clipFile || !fs.existsSync(clipFile)) return false;
+    const name = `${clipId || visit}-face`;
+    const out = this.store.file(name, "jpg");
+    const fp = await this.clipFace(clipFile, out);
+    if (!fp || fp.size < MIN_FACE || !out || !fs.existsSync(out)) return false;
+    const v = this._v(visit);
+    v.crops.unshift(name);
+    v.prints.unshift(fp.print);
+    if (this.useBuiltin()) v.matches.push({ builtin: matchPrint(fp.print, this.bank.people, this.cfg.builtin_threshold) });
+    return true;
+  }
+
   /** Forget a person in the built-in engine (their prints). */
   forget(name) { return this.bank ? this.bank.remove(name) : false; }
 
@@ -203,24 +234,33 @@ class Faces {
   }
 
   /** teach_face: the visit's best face taught to the built-in engine (its print) and to CompreFace when it's set up. */
-  async teach(visit, name, bestHits) {
+  async teach(visit, name, bestHits, clipFiles = []) {
     const builtin = !!(this.printer && this.bank), cf = !!(this.cfg.url && this.cfg.key);
     if (!builtin && !cf) throw new Error("no face engine is set up");
     const v = this._v(visit);
     let file = v.crops[0] && this.store.file(v.crops[0], "jpg");
     if (!file || !fs.existsSync(file)) {
       const h = pickCrops(bestHits, 1)[0];
-      if (!h) throw new Error("no person in this visit (or its clip is gone)");
-      file = this.store.file(`${h.file}-face`, "jpg");
-      if (!(await this.crop(this.store.file(h.file, "jpg"), h.box, file))) throw new Error("the picture is gone");
+      file = h ? this.store.file(`${h.file}-face`, "jpg") : null;
+      if (h && !(await this.crop(this.store.file(h.file, "jpg"), h.box, file))) file = null;
+      if (file) v.crops.unshift(`${h.file}-face`);
+    }
+    // no face from the person crop (dark: no person found, or no face in it): the clip's whole frames
+    if (builtin && !v.prints.length && file) {
+      const fp = await this.printer(file);
+      if (fp && fp.size >= MIN_FACE) v.prints.unshift(fp.print);
+    }
+    if ((builtin ? !v.prints.length : !file) && clipFiles.length) {
+      for (const c of clipFiles) if (await this.fromClip(visit, null, c.file, c.id)) break;
+      file = v.crops[0] && this.store.file(v.crops[0], "jpg");
+    }
+    if (builtin ? !v.prints.length : !(file && fs.existsSync(file))) {
+      throw Object.assign(new Error("no face found in the clip"), { code: "no_face" });
     }
     const subject = String(name).trim().slice(0, 60);
     if (!subject) throw new Error("no name");
     const taught = { subject, builtin: false, compreface: false };
-    if (builtin) {
-      const fp = v.prints[0] ? { print: v.prints[0], size: MIN_FACE } : await this.printer(file);
-      if (fp && fp.size >= MIN_FACE) { this.bank.add(subject, fp.print); taught.builtin = true; }
-    }
+    if (builtin && v.prints[0]) { this.bank.add(subject, v.prints[0]); taught.builtin = true; }
     if (!cf) {
       if (!taught.builtin) throw new Error("no clear face in this visit");
       return taught;

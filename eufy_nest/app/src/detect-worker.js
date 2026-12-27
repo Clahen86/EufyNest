@@ -58,7 +58,8 @@ process.on("message", async (msg) => {
       const face = faces.sort((a, b) => b.box[2] * b.box[3] - a.box[2] * a.box[3])[0];  // the largest face
       const sface = await faceSession("sface", msg.sface);
       const emb = await sface.run({ data: new ort.Tensor("float32", fp.alignToSface(rgb, fp.SIZE, fp.SIZE, face.points), [1, 3, 112, 112]) });
-      process.send({ id: msg.id, ok: true, faces: faces.length, score: face.score, size: Math.round(face.box[2]), print: fp.normalize(emb.fc1.data),
+      process.send({ id: msg.id, ok: true, faces: faces.length, score: face.score, size: Math.round(face.box[2]), box: face.box.map((n) => Math.round(n)),
+                     print: fp.normalize(emb.fc1.data),
                      ms: Date.now() - t0 });
       return;
     }

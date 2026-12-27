@@ -8,7 +8,7 @@
  */
 const { EventEmitter } = require("node:events");
 const { classify } = require("./power");
-const { fixRows } = require("./localtime");
+const { fixRows, localDays } = require("./localtime");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -212,7 +212,15 @@ class Bridge extends EventEmitter {
    * The clips the HomeBase has for one camera between two times (asked per camera: asked for several at once, only one
    * answered). Rows: {start_time, end_time, storage_path, cipher_id, ...} - read only, nothing is woken.
    */
-  queryClips(deviceSn, from, to, answerMs = 30e3) {
+  async queryClips(deviceSn, from, to, answerMs = 30e3) {
+    // The HomeBase answers for one date at a time (the query's start date), in its own (the home's) calendar: each home date
+    // the window spans is asked - after midnight that's two (0.12.x asked the UTC date: clips after midnight weren't found)
+    const rows = [];
+    for (const day of localDays(from, to, this.timeZone)) rows.push(...await this._queryDay(deviceSn, day.date, answerMs));
+    return rows;
+  }
+
+  _queryDay(deviceSn, day, answerMs) {
     const d = (this.devices.get(deviceSn) || {}).obj;
     const stationSn = d && d.getStationSerial ? d.getStationSerial() : null;
     const s = (this.stationsMap.get(stationSn) || {}).obj;
@@ -220,8 +228,7 @@ class Bridge extends EventEmitter {
     return new Promise((resolve) => {
       const t = setTimeout(() => { this._queries.delete(stationSn); resolve([]); }, answerMs);
       this._queries.set(stationSn, (rows) => { clearTimeout(t); resolve(rows.filter((r) => r.device_sn === deviceSn)); });
-      // (asked by whole days, written in the process's zone: widened by half a day so the home's day is always in it)
-      try { s.databaseQueryByDate([deviceSn], new Date(from - 12 * 3600e3), new Date(to + 12 * 3600e3)); }
+      try { s.databaseQueryByDate([deviceSn], day, day); }
       catch (_e) { clearTimeout(t); this._queries.delete(stationSn); resolve([]); }
     });
   }

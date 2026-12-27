@@ -16,8 +16,9 @@ from .test_visits import visit
 CF = {"faces": True, "compreface_url": "http://cf:8000", "compreface_key": "k"}
 
 
-def unknown_visit(vid="20261226120000-9", maybe=None):
+def unknown_visit(vid="20261226120000-9", maybe=None, teachable=True):
     v = visit(vid=vid, kinds=("motion",), labels=("person",))
+    v["teachable"] = teachable  # (the add-on found a usable face)
     v["people"] = [{"name": maybe, "source": "compreface", "confidence": 0.8, "maybe": True}] if maybe else [
         {"name": None, "source": "compreface", "confidence": 0, "maybe": False}]
     return v
@@ -25,21 +26,24 @@ def unknown_visit(vid="20261226120000-9", maybe=None):
 
 def test_buttons_never_more_than_three():
     v = unknown_visit()
-    two = actions(v, ["Mor", "Far"], {}, "da")
-    assert [a["title"] for a in two] == ["Far", "Mor", "Ukendt"], "2 names: all, and Ukendt"
-    many = actions(v, ["Mor", "Far", "Ida", "Bo"], {"Ida": {"total": 4}, "Bo": {"total": 2}}, "da")
-    assert [a["title"] for a in many] == ["Ida", "Bo", "Flere…"], "more: the 2 most taught, and Flere…"
-    assert many[2]["action"] == "EUFYNEST_MORE|20261226120000-9|1"
-    last = actions(v, ["Mor", "Far", "Ida", "Bo"], {"Ida": {"total": 4}, "Bo": {"total": 2}}, "da", page=1)
-    assert [a["title"] for a in last] == ["Far", "Mor", "Ukendt"], "the last page: the rest, and Ukendt"
+    uri = "/abc_eufy_nest?eufynest_visit=20261226120000-9"
     seven = ["A", "B", "C", "D", "E", "F", "G"]
-    seen = [a["title"] for p in range(4) for a in actions(v, seven, {}, "en", page=p) if a["action"].startswith("EUFYNEST_TEACH")]
-    assert sorted(seen) == list(seven), "every one of 7 names can be reached"
-    guess = actions(unknown_visit(maybe="Far"), ["Mor", "Far", "Ida"], {"Mor": {"total": 9}}, "da")
+    acts = actions(v, seven, {"C": {"total": 4}}, "da", uri)
+    assert [a["title"] for a in acts] == ["C", "Vælg…", "Ukendt"], "the most likely name, Vælg… and Ukendt"
+    assert acts[1] == {"action": "URI", "title": "Vælg…", "uri": uri}, "Vælg… opens the page at this visit"
+    guess = actions(unknown_visit(maybe="Far"), ["Mor", "Far", "Ida"], {"Mor": {"total": 9}}, "da", uri)
     assert guess[0]["title"] == "Far", "the maybe guess first"
     assert guess[0]["action"] == "EUFYNEST_TEACH|20261226120000-9|Far"
-    assert all(len(actions(v, ["A", "B", "C", "D", "E"][:n], {}, "en")) <= 3 for n in range(6))
-    assert actions(v, [], {}, "da") == [], "no household names: no buttons"
+    assert all(len(actions(v, seven[:n], {}, "en", uri)) <= 3 for n in range(8))
+    assert [a["title"] for a in actions(v, [], {}, "da", uri)] == ["Vælg…", "Ukendt"], "no names yet: the page can add one"
+    two = actions(v, ["Mor", "Far"], {}, "da")
+    assert [a["title"] for a in two] == ["Far", "Mor", "Ukendt"], "no page known: up to 2 names"
+    assert not any("MORE" in a["action"] for a in acts), "no paging any more"
+
+
+def test_regression_0130_no_buttons_without_a_usable_face():
+    """0.12.x offered buttons on a dark visit where no face was found - a tap only failed in the log."""
+    assert actions(unknown_visit(teachable=False), ["Mor"], {}, "da", "/x?eufynest_visit=1") == []
 
 
 def test_who_needs_teaching():
@@ -76,7 +80,7 @@ async def test_notification_buttons_then_a_tap_teaches(hass, addon):
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
         await hass.async_block_till_done()
         acts = calls[-1].data["data"]["actions"]
-        assert [x["title"] for x in acts] == ["Far", "Mor", "Ukendt"] or [x["title"] for x in acts] == ["Far", "Mor", "Unknown"]
+        assert [x["title"] for x in acts][0] in ("Far", "Mor") and acts[-1]["action"].startswith("EUFYNEST_UNKNOWN")
         hass.bus.async_fire("mobile_app_notification_action", {"action": f"EUFYNEST_TEACH|{v['id']}|Mor"})
         await hass.async_block_till_done()
         assert ("teach_face", {"visit": v["id"], "name": "Mor"}) in a.calls
@@ -153,19 +157,39 @@ async def test_count_on_the_person(hass, addon):
     assert st.attributes["taught_pictures"] == 1 and st.attributes["taught_night"] == 1 and st.attributes["suggest_more"] is True
 
 
-async def test_more_names_shows_the_next_page(hass):
-    """#7 names: "Flere navne" shows the next two in the same notification, quietly."""
-    from types import SimpleNamespace
-    from custom_components.eufy_nest.teach import Teacher
+async def test_pick_link_opens_the_page_at_the_visit(hass, addon):
+    """'Vælg…' is a link to the add-on's panel (/<slug>) at this visit; the page reads ?eufynest_visit=."""
+    from custom_components.eufy_nest.teach import panel_uri
+    from homeassistant.components.frontend import DATA_PANELS
 
-    shown = []
-    v = unknown_visit()
-    notifier = SimpleNamespace(reshow=lambda vid, acts: shown.append((vid, acts)) or _done())
-    entry = SimpleNamespace(options={"household": ["A", "B", "C", "D", "E"]}, entry_id="x",
-                            runtime_data=SimpleNamespace(client=SimpleNamespace(visits={v["id"]: v}), notifier=notifier))
-    t = Teacher(hass, entry)
-    assert await t.more(v["id"], 1)
-    assert [a["title"] for a in shown[0][1]][:2] == ["C", "D"]
+    assert panel_uri(hass, None, "v1") is None
+    hass.data[DATA_PANELS] = {"abc_eufy_nest": object()}
+    assert panel_uri(hass, "abc_eufy_nest", "v1") == "/abc_eufy_nest?eufynest_visit=v1"
+    hass.data[DATA_PANELS] = {"lovelace": object()}
+    assert panel_uri(hass, "abc_eufy_nest", "v1") == "/hassio/ingress/abc_eufy_nest?eufynest_visit=v1"
+
+
+async def test_no_face_in_the_clip_is_said_on_the_notification(hass, addon):
+    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+    with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
+        entry = await setup(hass, notify=["mobile_app_phone"], household=["Mor"], faces=True)
+        a = addon.instances[-1]
+        v = unknown_visit()
+        a.push("visit", {"visit": v})
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+        await hass.async_block_till_done()
+        from custom_components.eufy_nest.client import AddonError
+
+        async def call(cmd, **args):
+            a.calls.append((cmd, args))
+            if cmd == "teach_face":
+                raise AddonError("no face found in the clip")
+            return {}
+
+        a.call = call
+        assert not await entry.runtime_data.teacher.teach(v["id"], "Mor")
+        assert entry.runtime_data.teacher.last_error == "no_face"
+        assert calls[-1].data["message"] == "Kunne ikke finde et ansigt i klippet" or "face" in calls[-1].data["message"]
 
 
 async def _done():

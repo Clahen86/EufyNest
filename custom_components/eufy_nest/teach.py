@@ -1,12 +1,10 @@
 """Teaching faces from the notification - the user never opens CompreFace.
 
-A visit with an unknown or a "maybe" person (faces on - the built-in engine needs nothing more) gets buttons on its notification: "Det er <navn>" and
-"Ukendt". A name teaches that visit's best face to that person (teach_face: the built-in engine, and CompreFace when set) and the same notification says "Lært: Mor ✓".
-"Ukendt" only clears the notification - nothing is taught or kept.
-
-Android shows at most 3 buttons: up to 2 names are all shown with "Ukendt"; with more names, 2 at a time (the "maybe"
-guess first, then whoever is taught most) and "Flere navne", which shows the next 2 in the same notification - the last
-page has "Ukendt". (It opened Home Assistant before, where nothing could be picked: with 7 names the right one was missing.)
+A visit with an unknown or a "maybe" person - and a usable face (the add-on found one: "teachable") - gets three buttons on
+its notification (Android's limit): the most likely name, "Vælg…" and "Ukendt". A name teaches that visit's face to that
+person (teach_face: the built-in engine, and CompreFace when set) and the same notification says "Lært: Mor ✓".
+"Vælg…" opens EufyNest's own page at that visit: its face and ALL the household's names as big buttons, plus "Ny person…".
+"Ukendt" only clears the notification - nothing is taught or kept. No face found: no buttons (a tap could only fail).
 
 A small count per person - pictures taught, and how many at night - so it can say when a few more would help (about 5, and
 at least one at night: the cameras see in black and white then).
@@ -26,14 +24,14 @@ from .client import AddonError
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
-TEACH, UNKNOWN, MORE = "EUFYNEST_TEACH", "EUFYNEST_UNKNOWN", "EUFYNEST_MORE"
+TEACH, UNKNOWN = "EUFYNEST_TEACH", "EUFYNEST_UNKNOWN"
 ENOUGH, ENOUGH_NIGHT = 5, 1
 MAX_ACTIONS = 3  # Android's limit
 
 TEXT = {
-    "da": {"is": "{name}", "unknown": "Ukendt", "others": "Flere…", "ask": "Hvem er det?", "learnt": "Lært: {name} ✓",
+    "da": {"is": "{name}", "unknown": "Ukendt", "pick": "Vælg…", "no_face": "Kunne ikke finde et ansigt i klippet", "ask": "Hvem er det?", "learnt": "Lært: {name} ✓",
            "count": "lært {n} billeder ({night} om natten)", "more": "flere billeder hjælper - også om natten"},
-    "en": {"is": "{name}", "unknown": "Unknown", "others": "More…", "ask": "Who is it?", "learnt": "Learnt: {name} ✓",
+    "en": {"is": "{name}", "unknown": "Unknown", "pick": "Choose…", "no_face": "Couldn't find a face in the clip", "ask": "Who is it?", "learnt": "Learnt: {name} ✓",
            "count": "learnt {n} pictures ({night} at night)", "more": "more pictures help - also at night"},
 }
 
@@ -66,30 +64,36 @@ def needs_teaching(visit: dict[str, Any]) -> bool:
     return any(not p.get("name") or p.get("maybe") for p in people)
 
 
+def panel_uri(hass: HomeAssistant, slug: str | None, vid: str) -> str | None:
+    """EufyNest's own page (the add-on's sidebar panel) opened at one visit. Supervisor registers the panel at /<slug>; the
+    page reads ?eufynest_visit= from Home Assistant's address (it's opened in a frame of the same origin)."""
+    if not slug:
+        return None
+    from homeassistant.components.frontend import DATA_PANELS
+
+    panels = hass.data.get(DATA_PANELS) or {}
+    base = f"/{slug}" if slug in panels or not panels else f"/hassio/ingress/{slug}"
+    return f"{base}?eufynest_visit={vid}"
+
+
 def actions(visit: dict[str, Any], household: list[str], counts: dict[str, dict[str, int]], lang: str | None,
-            page: int = 0) -> list[dict[str, str]]:
-    """The notification's buttons for a visit with an unknown or maybe person - never more than Android's 3. With more
-    than 2 names: 2 per page and "Flere navne" to the next; the last page (1-2 names) has "Ukendt"."""
+            uri: str | None = None) -> list[dict[str, str]]:
+    """The notification's buttons: only for a visit with an unknown or maybe person AND a usable face. The most likely name,
+    "Vælg…" (the page, at this visit: every name there) and "Ukendt" - never more than Android's 3."""
+    if not visit.get("teachable"):
+        return []
     tx = t(lang)
     vid = visit["id"]
     guesses = [p["name"] for p in visit.get("people") or [] if p.get("maybe") and p.get("name") in household]
     ranked = guesses + sorted((n for n in household if n not in guesses), key=lambda n: (-(counts.get(n) or {}).get("total", 0), n))
-    if not ranked:
+    if not ranked and not uri:
         return []
-    out = []
-    if len(ranked) <= MAX_ACTIONS - 1:
-        out = [{"action": f"{TEACH}|{vid}|{n}", "title": tx["is"].format(name=n)} for n in ranked]
-        out.append({"action": f"{UNKNOWN}|{vid}", "title": tx["unknown"]})
+    if uri:
+        out = [{"action": f"{TEACH}|{vid}|{n}", "title": tx["is"].format(name=n)} for n in ranked[:1]]
+        out.append({"action": "URI", "title": tx["pick"], "uri": uri})
     else:
-        per = MAX_ACTIONS - 1
-        pages = (len(ranked) + per - 1) // per
-        page = page % pages
-        names = ranked[page * per:(page + 1) * per]
-        out = [{"action": f"{TEACH}|{vid}|{n}", "title": tx["is"].format(name=n)} for n in names]
-        if page + 1 < pages:
-            out.append({"action": f"{MORE}|{vid}|{page + 1}", "title": tx["others"]})
-        else:
-            out.append({"action": f"{UNKNOWN}|{vid}", "title": tx["unknown"]})
+        out = [{"action": f"{TEACH}|{vid}|{n}", "title": tx["is"].format(name=n)} for n in ranked[:MAX_ACTIONS - 1]]
+    out.append({"action": f"{UNKNOWN}|{vid}", "title": tx["unknown"]})
     return out[:MAX_ACTIONS]
 
 
@@ -136,24 +140,17 @@ class Teacher:
             await self.teach(vid, name)
         elif action.startswith(f"{UNKNOWN}|"):
             await self.forget(action.split("|", 1)[1])
-        elif action.startswith(f"{MORE}|"):
-            _, vid, page = action.split("|", 2)
-            await self.more(vid, int(page) if page.isdigit() else 0)
 
-    async def more(self, vid: str, page: int) -> bool:
-        """"Flere navne": the same notification again, quietly, with the next names."""
-        rt = self.entry.runtime_data
-        visit = rt.client.visits.get(vid)
-        if visit is None:
-            return False
-        acts = actions(visit, self.household(), self.counts, self.hass.config.language, page)
-        await rt.notifier.reshow(vid, acts)
-        return True
-
-    async def teach(self, vid: str, name: str) -> bool:
+    async def teach(self, vid: str, name: str, new: bool = False) -> bool:
+        """-> taught or not; why not in self.last_error ("no_face", "no_visit", "not_household", "failed", "no_engine")."""
+        self.last_error = None
         client = self.entry.runtime_data.client
         visit = client.visits.get(vid)
-        if visit is None or name not in self.household():
+        if visit is None:
+            self.last_error = "no_visit"
+            return False
+        if name not in self.household() and not new:
+            self.last_error = "not_household"
             return False
         if not can_teach(client.capabilities, self.entry.options):
             # nothing in the add-on can learn: say what to turn on, instead of a line in the log nobody reads
@@ -162,11 +159,18 @@ class Teacher:
             msg = HINT.get((self.hass.config.language or "en")[:2], HINT["en"])
             persistent_notification.async_create(self.hass, msg, title="EufyNest", notification_id="eufy_nest_teach")
             await self.entry.runtime_data.notifier.replace(vid, msg)
+            self.last_error = "no_engine"
             return False
         try:
             await client.call("teach_face", visit=vid, name=name)
         except AddonError as err:
+            if "no face" in str(err):
+                # said where it was asked: the notification (and the page) - not only a line in the log
+                self.last_error = "no_face"
+                await self.entry.runtime_data.notifier.replace(vid, t(self.hass.config.language)["no_face"])
+                return False
             _LOGGER.warning("EufyNest: couldn't teach %s: %s", name, err)
+            self.last_error = "failed"
             return False
         when = dt_util.utc_from_timestamp((visit.get("start") or 0) / 1000) if visit.get("start") else dt_util.utcnow()
         c = self.counts.setdefault(name, {"total": 0, "night": 0})

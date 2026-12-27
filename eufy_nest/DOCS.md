@@ -16,14 +16,16 @@ and a link under *Devices & services → EufyNest → Configure*). It is made fo
   Assistant, like the card): only while you look; a battery or solar camera stops after 2 minutes, a mains camera with
   *Always live* has no limit. Opened outside Home Assistant, live isn't possible on the page – open it from the card.
 - **Besøg / Visits** – the timeline: picture, cameras in order, people, cars, animals, the clips. Filter by people, cars,
-  animals or rang. An unknown or "maybe" person has *It's …* buttons to teach the face.
+  animals or rang. An unknown or "maybe" person with a face found has
+  *Who is it?*: the face and every name as big buttons, plus *New person…*. Each visit has *Delete clip* (the face prints
+  taught from it are kept).
 - **Personer / People** – the household's names, how many pictures are learnt by day and at night, rename and delete.
 - **Biler / Cars** – saved cars with make, model and colour: rename, delete, look up again.
 - **Indstillinger / Settings** – plain switches with one line each. What a feature needs is turned on with it (faces,
   plates and home/away need detection, detection needs the clips), and what is still needed can't be turned off – the page
   says by what. Phones and what to be told about; each camera's role for home/away (guessed: a doorbell watches the door);
   *Always live* for mains cameras.
-- **Status** – the connection, the app's real use of processor, memory and disk, the clips' space, recent problems in
+- **Status** – *Delete all clips* (shows the space it frees; what was learnt about faces is kept), the connection, the app's real use of processor, memory and disk, the clips' space, recent problems in
   plain words, and what is missing ("Pick a phone …").
 
 The first time, a short guide asks four things (the Eufy connection or its code, phones, names, features – suggested from
@@ -176,13 +178,14 @@ but the CompreFace you set up, and every face crop is deleted together with its 
 
 ## Teaching faces from the notification
 
-Type your household's names once (*Configure → The household's names*, or pick Home Assistant's people). Then a visit with
-an unknown face, or a "maybe", gets buttons on its notification: **Det er <navn>** and **Ukendt**. A name teaches that
-visit's best face to CompreFace, and the notification changes to "Lært: Mor ✓". **Ukendt** only removes the notification -
-nothing is taught or kept. Android shows at most three buttons: with more than two names you get the two most likely and
-*Andre…*, which opens EufyNest in Home Assistant (swipe the notification away there for "Ukendt"). Each person's tracker
-shows how many pictures are taught, and how many at night (by the clock, 20-07) - about five, one at night, is a good start.
-Needs faces on and CompreFace set up.
+Type your household's names once (on the page under *People*). Then a visit with an unknown face, or a "maybe", gets three
+buttons on its notification – only when a face was really found (at night, when the person detection sees nobody in a dark
+clip, the face is looked for in the clip's own frames): the **most likely name**, **Vælg…** and **Ukendt**. A name teaches
+that visit's face (the built-in engine, and CompreFace when it's connected), and the notification changes to "Lært: Mor ✓".
+**Vælg…** opens EufyNest's page at that visit: its face and every name as big buttons, plus *Ny person…* – one tap teaches.
+**Ukendt** only removes the notification – nothing is taught or kept. If no face can be found, the notification says so.
+Each person's tracker shows how many pictures are taught, and how many at night (by the clock, 20-07) – about five, one at
+night, is a good start.
 
 ## Home and away (from the cameras only)
 

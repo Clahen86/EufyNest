@@ -6,6 +6,12 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.13.0 – 2026-12-27
+- Teaching works at night: when the person detection finds nobody in a dark clip, the face is looked for in the clip's own frames. Buttons are only offered when there is a face to learn, and if none is found the notification and the page say "Kunne ikke finde et ansigt i klippet" instead of nothing happening
+- An easier name picker: the notification shows the most likely name, "Vælg…" and "Ukendt". "Vælg…" opens EufyNest's page at that visit with its face and every name as big buttons, plus "Ny person…". One tap teaches, and the page and the notification say "Lært: …". The "Flere…" paging is gone
+- Clips after midnight are found: the HomeBase is asked for the home's own date(s), both when a visit crosses midnight, also across summer time
+- Delete clips: "Slet klip" on each visit, and "Slet alle klip" on Status with the space it frees. What was learnt about faces is kept. A deleted clip's link in a notification says the clip is deleted
+
 ## 0.12.3 – 2026-12-26
 - Live on EufyNest's page works: it uses WebRTC through Home Assistant like the dashboard card (HLS only for a camera without WebRTC). It also never started in a browser before - a timer bug, now fixed
 - The app's live address answers at once and says "still here" while a battery camera wakes, so Home Assistant's own stream no longer gives up; several viewers share one camera stream

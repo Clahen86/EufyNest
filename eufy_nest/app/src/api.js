@@ -234,7 +234,7 @@ class Api {
       try {
         reply(true, { result: await this._cmd(msg) });
       } catch (e) {
-        reply(false, { error: String((e && e.message) || e).slice(0, 300) });
+        reply(false, { error: String((e && e.message) || e).slice(0, 300), code: (e && e.code) || undefined });
       }
     });
   }
@@ -298,7 +298,11 @@ class Api {
         if (!this.faces) throw new Error("faces need the clips and detection");
         const raw = this.visits && this.visits.raw(String(msg.visit || ""));
         if (!raw) throw new Error("no such visit");
-        return this.faces.teach(raw.id, msg.name, raw.personHits);
+        // (the visit's clips too: no person crop at night -> a face from the clip's whole frames)
+        const clips = (raw.clips || []).map((c) => ({ id: c.id, file: this.store ? this.store.file(c.id) : null })).filter((c) => c.file);
+        const taught = await this.faces.teach(raw.id, msg.name, raw.personHits, clips);
+        if (this.visits.teachable) this.visits.teachable(raw.id, this.faces.teachable(raw.id));
+        return taught;
       }
       case "live_start":
         if (SN.test(String(msg.sn || ""))) this.live.allow(msg.sn);

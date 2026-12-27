@@ -144,7 +144,9 @@ class EufyNestOptions(OptionsFlow):
                 return await self.async_step_advanced()
             return self.async_create_entry(data=dict(self.config_entry.options))
         slug = getattr(self.config_entry.runtime_data.client, "slug", None) if hasattr(self.config_entry, "runtime_data") else None
-        link = f"/hassio/ingress/{slug}" if slug else "/hassio/dashboard"
+        from .teach import panel_uri
+
+        link = (panel_uri(self.hass, slug, "") or "").split("?")[0] or "/hassio/dashboard"
         return self.async_show_form(step_id="init", data_schema=vol.Schema({vol.Optional("advanced", default=False): bool}),
                                     description_placeholders={"link": link})
 

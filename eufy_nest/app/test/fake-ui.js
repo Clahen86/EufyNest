@@ -25,7 +25,8 @@ ${kind === "animal" ? '<ellipse cx="300" cy="290" rx="30" ry="14" fill="#8a6a4a"
 </svg>`;
 }
 
-function make({ dir, now = Date.now(), fetchFn, guideDone = true, cameras } = {}) {
+function make(opts = {}) {
+  const { dir, now = Date.now(), fetchFn, guideDone = true, cameras } = opts;
   fs.mkdirSync(path.join(dir, "store"), { recursive: true });
   const cams = cameras || [
     { sn: "T8210AAAA0001", name: "Fordør", model: "T8210", doorbell: true, power: "battery", battery: 82, wifiSignalLevel: 3, chargingStatus: 0, hue: 205 },
@@ -33,11 +34,12 @@ function make({ dir, now = Date.now(), fetchFn, guideDone = true, cameras } = {}
     { sn: "T8600AAAA0003", name: "Have", model: "T8600", power: "battery", battery: 14, wifiSignalLevel: 1, hue: 215 },
     { sn: "T8400AAAA0004", name: "Garage", model: "T8400", power: "mains", wifiSignalLevel: 4, hue: 200 },
   ];
-  for (const c of cams) fs.writeFileSync(path.join(dir, "store", `snap-${c.sn}.svg`), scene("day", c.hue));
+  fs.mkdirSync(path.join(dir, "snaps"), { recursive: true });
+  for (const c of cams) fs.writeFileSync(path.join(dir, "snaps", `snap-${c.sn}.svg`), scene("day", c.hue));
   const pic = (id, kind) => fs.writeFileSync(path.join(dir, "store", `${id}.jpg`), scene(kind, 205));
   const visits = [
     { id: "v-0001", start: now - 0.2 * H, cameras: [cams[1], cams[0]], kinds: ["motion", "person", "ring"], rang: true, labels: ["person"],
-      people: [{ name: null }], picture_ready: true, kind: "person" },
+      people: [{ name: null }], picture_ready: true, kind: "person", teachable: true, clips: [{ id: "c-0001", sn: cams[0].sn }] },
     { id: "v-0002", start: now - 1.5 * H, cameras: [cams[0]], kinds: ["person"], labels: ["person"], people: [{ name: "Anna" }], picture_ready: true, kind: "person",
       clips: [{ id: "c-0002", sn: cams[0].sn }] },
     { id: "v-0003", start: now - 3 * H, cameras: [cams[1]], kinds: ["motion"], labels: ["car"], cars: [{ plate: "AB12345", name: "Familiebilen" }], picture_ready: true, kind: "car" },
@@ -49,18 +51,27 @@ function make({ dir, now = Date.now(), fetchFn, guideDone = true, cameras } = {}
     devices, auth: null,
     device: (sn) => { const c = devices.get(sn); return c && { ...c, camera: true, snapshot_at: now - 0.4 * H, state: 1 }; },
     state: () => ({ connected: true, auth: bridge.auth, stations: [{ sn: "T8030AAAA0000", name: "HomeBase", model: "T8030" }] }),
-    snapshotFile: (sn) => path.join(dir, "store", `snap-${sn}.svg`),
+    snapshotFile: (sn) => path.join(dir, "snaps", `snap-${sn}.svg`),
     login: async () => { bridge.auth = null; },
   };
   const settings = new Settings(dir, {});
   if (guideDone) settings.set({ guide_done: true, clips: true, detect: true, faces: true, plates: true, household: ["Anna", "Bo", "Ida"], notify: ["mobile_app_annas_telefon"] });
-  const store = { file: (id, ext = "mp4") => path.join(dir, "store", `${id}.${ext}`), bytes: () => 184e6, maxBytes: 500e6 };
+  const { ClipStore } = require("../src/clips");
+  const store = new ClipStore(path.join(dir, "store"), { maxMb: 500 });
+  fs.writeFileSync(store.file("c-0001"), Buffer.alloc(2000, 1));
+  fs.writeFileSync(store.file("c-0002"), Buffer.alloc(3000, 1));
+  fs.writeFileSync(store.file("c-0001-face", "jpg"), scene("person", 30));
+  fs.writeFileSync(path.join(dir, "faceprints.json"), JSON.stringify({ people: { Anna: [[0.1]] } }));
+  const bytes = store.bytes.bind(store);
+  store.bytes = () => bytes() + (opts.bigStore ? 184e6 : 0);
   const live = { always: new Set(["T8400AAAA0004"]), maxSeconds: 120, allow() {}, async open() { throw new Error("no camera here"); }, shouldKeep: () => false };
   const rt = {
-    live, store, visits: { list: () => visits },
+    live, store,
+    visits: { list: () => visits, raw: (id) => visits.find((v) => v.id === id) || null,
+              clipsDeleted: (id) => { for (const v of visits) if (!id || v.id === id) { v.clips = []; v.picture_ready = false; v.teachable = false; v.deleted = true; } } },
     capabilities: () => ({ clips: true, detect: true, face_builtin: true, face_crops: true, plates: true, rtsp: settings.get().frigate }),
     watchdog: { all: () => ({ T8030AAAA0000: { state: "ok" } }) },
-    faces: { bank: { names: () => ({ Anna: 6, Bo: 2 }), rename() {} }, forget() {} },
+    faces: { bank: { names: () => ({ Anna: 6, Bo: 2 }), rename() {} }, forget() {}, byVisit: new Map([["v-0001", { crops: ["c-0001-face"] }]]) },
     get rtsp() { return settings.get().frigate ? { paths: Object.fromEntries(cams.map((c) => [c.sn, c.name.toLowerCase().replace(/ø/g, "oe")])), creds: { read: { user: "frigate", pass: "x" } }, port: 8554 } : null; },
   };
   const actions = [];

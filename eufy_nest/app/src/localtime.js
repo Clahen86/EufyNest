@@ -43,4 +43,27 @@ function fixRows(rows, zone) {
   return rows.map((r) => ({ ...r, start_time: fixRowTime(r.start_time, zone), end_time: fixRowTime(r.end_time, zone) }));
 }
 
-module.exports = { offsetAt, wallToUtc, fixRowTime, fixRows, validZone };
+/** The home's calendar date of a moment: {y, m (1-12), d}. Unknown zone: the process's own. */
+function localDate(ms, zone) {
+  if (!validZone(zone)) { const t = new Date(ms); return { y: t.getFullYear(), m: t.getMonth() + 1, d: t.getDate() }; }
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return { y: +p.year, m: +p.month, d: +p.day };
+}
+
+/**
+ * The home's dates a window spans (one, or two across midnight - more for a long one), oldest first. Each as a Date that the
+ * library writes as that date (it formats YYYYMMDD in the process's own zone: noon there is safely that day).
+ */
+function localDays(from, to, zone) {
+  const out = [], seen = new Set();
+  for (let t = from; ; t = Math.min(t + 6 * 3600e3, to)) {
+    const { y, m, d } = localDate(t, zone);
+    const key = `${y}-${m}-${d}`;
+    if (!seen.has(key)) { seen.add(key); out.push({ key, date: new Date(y, m - 1, d, 12, 0, 0) }); }
+    if (t >= to) break;
+  }
+  return out;
+}
+
+module.exports = { offsetAt, wallToUtc, fixRowTime, fixRows, validZone, localDate, localDays };

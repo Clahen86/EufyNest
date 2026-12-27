@@ -37,8 +37,7 @@ test("regression 0.12.1: a real HomeBase 3 row (local time, 1 h off in a UTC con
   const hit = await f.find(sn, event - 30e3, event + 30e3);
   assert.ok(hit, "found");
   assert.equal(hit.start_time, "2026-12-25T20:50:44.000Z");
-  const asked = fake.byDate;
-  assert.ok(asked.from.getTime() <= event - 12 * 3600e3 + 60e3 && asked.to.getTime() >= event + 12 * 3600e3 - 60e3, "the whole home day is asked for");
+  assert.deepEqual(fake.daysAsked, ["2026-12-25"], "the home's date");
   bridge.close && bridge.close();
 });
 
@@ -47,4 +46,40 @@ test("why nothing matched: the closest row and how far off it is", () => {
     Date.UTC(2026, 11, 25, 20, 50, 15), Date.UTC(2026, 11, 25, 20, 51, 15));
   assert.equal(n.rows, 1);
   assert.equal(n.closest.off_s, 3569, "an hour off - the time-zone sign");
+});
+
+async function bridgeWith(rows) {
+  const fake = new FakeClient();
+  const bridge = new Bridge({ username: "u", password: "p", dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "en-tz-")), timeZone: "Europe/Copenhagen" }, async () => fake);
+  await bridge.start();
+  const sn = fake.bell.getSerial();
+  fake.dbRows = rows.map(([s, e]) => ({ device_sn: sn, start_time: s, end_time: e, storage_path: `/zx/x/${s.replace(/\D/g, "")}.zxvideo`, cipher_id: 0 }));
+  return { fake, bridge, sn };
+}
+
+test("regression 0.13.0: after midnight the home's new date is asked (the HomeBase answers one date at a time)", async () => {
+  // 00:21 on 27 Dec in Denmark = 23:21Z on the 26th; 0.12.x asked the 26th and found only the evening before
+  const { fake, bridge, sn } = await bridgeWith([["2026-12-26 20:13:00", "2026-12-26 20:13:20"], ["2026-12-27 00:21:05", "2026-12-27 00:21:30"]]);
+  const event = Date.UTC(2026, 11, 26, 23, 21, 10);
+  const hit = await new ClipFetcher(bridge, null).find(sn, event - 30e3, event + 30e3);
+  assert.ok(hit);
+  assert.equal(hit.start_time, "2026-12-26T23:21:05.000Z");
+  assert.deepEqual(fake.daysAsked, ["2026-12-27"]);
+});
+
+test("a window across the home's midnight asks both dates", async () => {
+  const { fake, bridge, sn } = await bridgeWith([["2026-12-26 23:59:40", "2026-12-27 00:00:20"]]);
+  const event = Date.UTC(2026, 11, 26, 22, 59, 50);  // 23:59:50 local
+  const hit = await new ClipFetcher(bridge, null).find(sn, event - 30e3, event + 30e3);
+  assert.ok(hit, "the clip that began before midnight");
+  assert.deepEqual(fake.daysAsked, ["2026-12-26", "2026-12-27"]);
+});
+
+test("across the clocks going forward (29 March) the right date and time", async () => {
+  const { fake, bridge, sn } = await bridgeWith([["2026-03-29 03:10:00", "2026-03-29 03:10:30"]]);
+  const event = Date.UTC(2026, 2, 29, 1, 10, 10);  // 03:10:10 summer time = 01:10:10Z
+  const hit = await new ClipFetcher(bridge, null).find(sn, event - 30e3, event + 30e3);
+  assert.ok(hit);
+  assert.equal(hit.start_time, "2026-03-29T01:10:00.000Z");
+  assert.deepEqual(fake.daysAsked, ["2026-03-29"]);
 });

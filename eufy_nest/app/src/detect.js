@@ -141,6 +141,47 @@ class Detector {
   }
 
   /**
+   * A face straight from the clip's whole frames - when the person detection found no person (dark, at night) or no face in
+   * its crop. The first seconds, 1 a second, each searched for faces; the largest one wins, and a crop of it is written to
+   * `out` (for CompreFace and the page). Asked for on purpose (teaching) or once after a visit: not skipped when busy.
+   * -> {print, size, score, sec} | null
+   */
+  async faceFromClip(clipFile, out, { frames = 6 } = {}) {
+    const S = 640, one = S * S * 3;
+    const raw = await new Promise((ok) => {
+      const p = execFile(this.ffmpeg, ["-v", "error", "-i", clipFile, "-vf", `fps=1,scale=${S}:${S}:force_original_aspect_ratio=decrease,pad=${S}:${S}`,
+        "-frames:v", String(frames), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: one * frames + 1024 },
+      (err, buf) => ok(err || !buf || buf.length < one ? null : buf));
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    });
+    if (!raw) return null;
+    await this._start();
+    let best = null;
+    for (let i = 0; i + one <= raw.length; i += one) {
+      const rgb = raw.subarray(i, i + one);
+      const r = await this._ask({ cmd: "faceprint", rgb: Buffer.from(rgb).toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads,
+                                  minScore: 0.6 }, this.limitMs);
+      if (r.ok && r.faces && (!best || r.size > best.size)) best = { print: r.print, score: r.score, size: r.size, box: r.box, sec: i / one, rgb };
+    }
+    if (!best) return null;
+    if (out && best.box) {
+      // the face and a margin round it, from that frame
+      const [x, y, w, h] = best.box, m = 0.4;
+      const cx = Math.max(0, Math.round(x - w * m)), cy = Math.max(0, Math.round(y - h * m));
+      const cw = Math.min(S - cx, Math.round(w * (1 + 2 * m))), ch = Math.min(S - cy, Math.round(h * (1 + 2 * m)));
+      await new Promise((ok) => {
+        const p = spawn(this.ffmpeg, ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${S}x${S}`, "-i", "pipe:0",
+          "-vf", `crop=${cw}:${ch}:${cx}:${cy}`, "-frames:v", "1", "-q:v", "3", out], { stdio: ["pipe", "ignore", "ignore"] });
+        p.on("exit", () => ok());
+        p.on("error", () => ok());
+        p.stdin.on("error", () => {});
+        p.stdin.end(Buffer.from(best.rgb));
+      });
+    }
+    return { print: best.print, score: best.score, size: best.size, sec: best.sec };
+  }
+
+  /**
    * Number plates on a car: its best frame and the ones next to it, full size, cropped to the car's box. -> [{text, conf}]
    * (the texts in memory only). Same low priority, skip-when-busy and time limit.
    */
