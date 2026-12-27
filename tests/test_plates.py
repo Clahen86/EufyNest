@@ -356,3 +356,31 @@ async def test_0170_full_car_info_never_the_vin(hass, addon, aioclient_mock):
     m = [x for c, x in addon.instances[-1].calls if c == "mirror"][-1]["data"]["cars"][0]
     assert m["variant"] == "1.6 PHEV" and "vin" not in m and m["next_inspection"] == "2025-08-09"
     assert calls is not None
+
+
+def test_0190_fit_typed_plates_to_the_country():
+    from custom_components.eufy_nest.plates import fit
+
+    assert fit("ab 12 345", "DK") == "AB12345"
+    assert fit("AB-12345", "DK") == "AB12345"
+    assert fit("A812345", "DK") == "AB12345", "8 where a letter must be: B"
+    assert fit("ABI2345", "DK") == "AB12345", "I where a digit must be: 1"
+    assert fit("AB1234", "DK") is None
+    assert fit("12-ABC-3", "NL") == "12ABC3"
+    assert fit("x", "US") is None and fit("ABC 123", "US") == "ABC123"
+
+
+async def test_0190_add_car_by_hand_saves_and_looks_up(hass, addon):
+    from unittest.mock import AsyncMock, patch
+
+    hass.config.country = "DK"
+    entry = await setup(hass, plates=True)
+    p = entry.runtime_data.plates
+    found = AsyncMock(return_value={"make": "Tesla", "model": "Model 3", "colour": "Hvid"})
+    with patch.dict("custom_components.eufy_nest.plates.LOOKUPS", {"DK": (found, "motorapi_key")}), patch.object(p, "key", return_value="k"):
+        r = await hass.services.async_call("eufy_nest", "add_car", {"plate": "ab 12 345", "name": "Familiebilen"}, blocking=True, return_response=True)
+    assert r["ok"] and r["plate"] == "AB12345" and r["reason"] == "ok" and r["make"] == "Tesla"
+    assert p.saved["AB12345"]["name"] == "Familiebilen" and p.saved["AB12345"]["manual"]
+    # from now on like any saved car
+    assert p.cars_of({"cars": [{"plate": "AB12345"}]})[0]["name"] == "Familiebilen"
+    assert (await p.add("nope", "X"))["error"] == "bad_plate"

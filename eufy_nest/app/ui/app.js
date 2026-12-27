@@ -16,6 +16,8 @@ const T = {
            towbar: "Anhængertræk", yes: "Ja", no: "Nej", lastInspection: "Sidste syn", mileage: "Km ved syn", mot: "MOT", tax: "Afgift" },
     fixPlate: "Ret plade", fixPlateAsk: "Den rigtige plade:", fixPlateTxt: "Ret det, der blev læst – eller vælg en af de gemte biler.",
     savedCars: "Gemte biler", mergeAsk: "Der er allerede en bil med den plade – slå dem sammen?", merged: "Slået sammen",
+    addCar: "Tilføj bil", addCarPlate: "Nummerplade", addCarName: "Navn", addCarNamePh: "Fx Familiebilen",
+    addCarMissing: "Skriv både plade og navn", addCarBad: "Det ligner ikke en nummerplade",
     plateIsCar: "Det var {n}", plateFixed: "Pladen er rettet", fixPlateBad: "Pladen kunne ikke rettes",
     home: "Hjemme", away: "Ude", homeSeen: "Hjemme · sidst set {t} ved {c}", learntShort: "{n} billeder · {nt} om natten",
     learntFaces: "Lærte ansigter", noFacesYet: "Ingen endnu – tilføj et billede eller navngiv et besøg.", lastVisits: "Seneste besøg",
@@ -124,6 +126,8 @@ const T = {
            towbar: "Towbar", yes: "Yes", no: "No", lastInspection: "Last inspection", mileage: "Mileage at inspection", mot: "MOT", tax: "Tax" },
     fixPlate: "Correct plate", fixPlateAsk: "The right plate:", fixPlateTxt: "Correct what was read – or pick one of the saved cars.",
     savedCars: "Saved cars", mergeAsk: "There's already a car with that plate – merge them?", merged: "Merged",
+    addCar: "Add car", addCarPlate: "Number plate", addCarName: "Name", addCarNamePh: "E.g. Family car",
+    addCarMissing: "Type both plate and name", addCarBad: "That doesn't look like a number plate",
     plateIsCar: "It was {n}", plateFixed: "The plate is corrected", fixPlateBad: "The plate couldn't be corrected",
     home: "Home", away: "Away", homeSeen: "Home · last seen {t} at {c}", learntShort: "{n} pictures · {nt} at night",
     learntFaces: "Learnt faces", noFacesYet: "None yet – add a picture or name a visit.", lastVisits: "Last visits",
@@ -608,8 +612,9 @@ function daysTo(iso) { const t0 = Date.parse(iso); return Number.isFinite(t0) ? 
 
 function pageCars() {
   if (!S.settings.plates && !S.cars.length) return `<div class="empty">${t.carsOff}</div>`;
-  if (!S.cars.length) return `<div class="empty">${t.noCars}</div>`;
-  return `<div class="vlist">${S.cars.map((c) => {
+  const add = `<div class="actions" style="margin:0 0 10px"><button class="primary" data-addcar>${t.addCar}</button></div>`;
+  if (!S.cars.length) return `${add}<div class="empty">${t.noCars}</div>`;
+  return `${add}<div class="vlist">${S.cars.map((c) => {
     const due = c.next_inspection ? daysTo(c.next_inspection) : null;
     return `<div class="crow" data-key="${esc(c.plate)}" data-car="${esc(c.plate)}" role="button" tabindex="0">
       <div class="grow"><b>${esc(c.name)}</b><div class="muted small">${esc(carLine(c)) || esc(prettyPlate(c.plate))}</div></div>
@@ -1230,6 +1235,24 @@ document.addEventListener("click", async (ev) => {
   if (d.vcar !== undefined && d.vid) { openPlateFix(d.vid, Number(d.vcar)); return; }
   if (d.pickcar) { await fixVisitPlate(d.vid, Number(d.i), d.pickcar); return; }
   if (el.id === "saveplatefix") { const to = $("#platefix").value.trim(); if (to) await fixVisitPlate(d.vid, Number(d.i), to); return; }
+  if ("addcar" in d) {
+    $("#sheet").innerHTML = `<div class="panel"><h3>${t.addCar}</h3>
+      <label class="small muted">${t.addCarPlate}</label><input id="acplate" type="text" autocomplete="off" autocapitalize="characters" placeholder="AB 12 345">
+      <label class="small muted" style="margin-top:8px;display:block">${t.addCarName}</label><input id="acname" type="text" autocomplete="off" placeholder="${t.addCarNamePh}">
+      <div class="actions"><button class="primary" id="acsave">${t.save}</button><button data-close>${t.close}</button></div></div>`;
+    $("#sheet").hidden = false;
+    $("#acplate").focus();
+    return;
+  }
+  if (el.id === "acsave") {
+    const plate = $("#acplate").value.trim(), name = $("#acname").value.trim();
+    if (!plate || !name) { toast(t.addCarMissing); return; }
+    const r = await act("add_car", { plate, name });
+    const res = (r && r.result) || {};
+    if (res.ok) { closeSheet(); toast(lookupText(res, res.plate)); }
+    else if (r) toast(res.error === "bad_plate" ? t.addCarBad : res.error === "no_name" ? t.addCarMissing : t.fixPlateBad);
+    return;
+  }
   if (d.carlookup) {
     const r = await act("lookup_plate", { plate: d.carlookup });
     if (r) toast(lookupText((r.result || {}), d.carlookup));

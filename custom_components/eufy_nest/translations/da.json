@@ -488,6 +488,20 @@
           "description": "Rigtig plade"
         }
       }
+    },
+    "add_car": {
+      "name": "Tilføj bil",
+      "description": "Gem en bil i hånden: nummerplade og navn. Den slås op med det samme.",
+      "fields": {
+        "plate": {
+          "name": "Plade",
+          "description": "Nummerpladen."
+        },
+        "name": {
+          "name": "Navn",
+          "description": "Hvad I kalder bilen."
+        }
+      }
     }
   },
   "options": {

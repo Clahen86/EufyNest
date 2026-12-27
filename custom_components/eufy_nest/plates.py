@@ -56,6 +56,31 @@ def normalise(text: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", str(text or "").upper())
 
 
+# the plate shapes by country (a typed plate is fitted to them; anywhere else: 2-10 letters and digits)
+PLATE_SHAPES = {
+    "DK": r"[A-Z]{2}\d{5}", "NO": r"[A-Z]{2}\d{4,5}|[A-Z]{1,2}\d{3,5}", "NL": r"[A-Z0-9]{6}", "GB": r"[A-Z]{2}\d{2}[A-Z]{3}|[A-Z0-9]{2,7}",
+    "SE": r"[A-Z]{3}\d{2}[A-Z0-9]", "DE": r"[A-Z]{1,3}[A-Z]{1,2}\d{1,4}[EH]?",
+}
+
+
+def fit(text: str, country: str | None) -> str | None:
+    """A typed plate ("ab 12 345", "AB-12345") fitted to the country's shape -> "AB12345"; None when it can't be one.
+    (O and 0, I and 1 swapped where the shape wants the other - a typo or a sticker's font.)"""
+    p = normalise(text)
+    shape = PLATE_SHAPES.get(str(country or "").upper())
+    if not shape:
+        return p if 2 <= len(p) <= 10 else None
+    if re.fullmatch(shape, p):
+        return p
+    if str(country).upper() in ("DK", "NO") and len(p) >= 6:
+        # letters first, then digits: "A812345" -> "AB12345" isn't guessable, but "AB1234S" -> 5 and O/0, I/1 are
+        head = p[:2].replace("0", "O").replace("1", "I").replace("8", "B").replace("5", "S")
+        tail = p[2:].replace("O", "0").replace("I", "1").replace("S", "5").replace("B", "8")
+        if re.fullmatch(shape, head + tail):
+            return head + tail
+    return None
+
+
 def pretty(plate: str) -> str:
     """'AB12345' -> 'AB 12 345' (the Danish/Norwegian shape); anything else as it is."""
     m = re.fullmatch(r"([A-Z]{2})(\d{2})(\d{3})", plate)
@@ -394,6 +419,25 @@ class Plates:
             await notifier._notify({"message": tx(self.hass.config.language)["saved"].format(name=display(self.saved[p])),
                                     "data": {"tag": f"eufy_nest_plate_{p}", "alert_once": True}})
         return self.saved[p]
+
+    async def add(self, plate: str, name: str) -> dict[str, Any]:
+        """A car typed in by hand (Cars -> "Add car"): fitted to the country's plate shape, saved, looked up at once.
+        -> {ok, plate, reason, ...the lookup} or {ok: False, error: "bad_plate" | "no_name"}. From then on it's a saved car
+        like any other: its reads, aliases and the snapping to it."""
+        name = str(name or "").strip()[:60]
+        p = fit(plate, self.hass.config.country)
+        if not p:
+            return {"ok": False, "error": "bad_plate"}
+        if not name:
+            return {"ok": False, "error": "no_name"}
+        now = dt_util.utcnow().isoformat(timespec="seconds")
+        car = self.saved.get(p) or {"first_seen": now, "manual": True}
+        car["name"] = name
+        self.saved[p] = car
+        self._save()
+        found = await self.lookup(p)
+        return {"ok": True, "plate": p, "reason": self.last_reason,
+                **{k: (found or {}).get(k) for k in ("colour", "make", "model", "year")}}
 
     def key(self, keyname: str | None) -> str | None:
         """The lookup key: the one saved in the app's own settings (its page) wins; else this integration's options."""

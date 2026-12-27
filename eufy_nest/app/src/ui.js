@@ -304,6 +304,17 @@ class Ui {
       } else if (action === "delete_all_clips") {
         result = { freed: rt.store.removeAll() };
         rt.visits.clipsDeleted();
+      } else if (action === "add_car") {
+        // Cars -> "Add car": the integration keeps the saved cars - it fits the plate, saves and looks it up at once
+        const plate = String(args.plate || "").slice(0, 20), name = String(args.name || "").trim().slice(0, 60);
+        if (!name) throw Object.assign(new Error("no name"), { code: "no_name" });
+        result = await api.uiAction("add_car", { plate, name }).catch((e) => {
+          if (e.message === "bad_plate" || e.message === "no_name") return { ok: false, error: e.message };  // (told on the page)
+          throw e;
+        });
+        if (api.mirror && Array.isArray(api.mirror.cars) && result && result.ok && !api.mirror.cars.some((c) => c.plate === result.plate)) {
+          api.mirror.cars.push({ plate: result.plate, name, colour: result.colour, make: result.make, model: result.model, year: result.year });
+        }
       } else if (action === "correct_plate") {
         // a saved car's plate read wrong (the integration keeps the saved cars): asked first before a merge
         result = await api.uiAction("correct_plate", { plate: String(args.plate || ""), to: String(args.to || ""), merge: !!args.merge });

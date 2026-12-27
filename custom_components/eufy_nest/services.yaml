@@ -66,3 +66,16 @@ correct_plate:
       required: true
       selector:
         text:
+
+add_car:
+  fields:
+    plate:
+      required: true
+      example: "AB 12 345"
+      selector:
+        text:
+    name:
+      required: true
+      example: "Familiebilen"
+      selector:
+        text:

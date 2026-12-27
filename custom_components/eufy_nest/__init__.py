@@ -127,6 +127,16 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             await entry.runtime_data.plates.correct(call.data["plate"], call.data["to"], merge=True)
             await mirror(hass, entry)
 
+    async def add_car(call: ServiceCall) -> dict:
+        """A car by hand: plate and name - saved, looked up at once."""
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            r = await entry.runtime_data.plates.add(call.data["plate"], call.data["name"])
+            await mirror(hass, entry)
+            return r
+        return {"ok": False, "error": "not_set_up"}
+
+    hass.services.async_register(DOMAIN, "add_car", add_car, supports_response=SupportsResponse.OPTIONAL,
+                                 schema=vol.Schema({vol.Required("plate"): cv.string, vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=60))}))
     hass.services.async_register(DOMAIN, "correct_plate", correct_plate,
                                  schema=vol.Schema({vol.Required("plate"): cv.string, vol.Required("to"): cv.string}))
     hass.services.async_register(DOMAIN, "teach_face", teach_face,
@@ -445,6 +455,11 @@ async def ui_action(hass: HomeAssistant, entry: EufyNestConfigEntry, d: dict) ->
         elif act == "correct_plate":
             # a saved car's plate read wrong: kept under the right one (a merge only when the page asked for it)
             result = await rt.plates.correct(str(args.get("plate")), str(args.get("to")), merge=bool(args.get("merge")))
+        elif act == "add_car":
+            # Cars -> "Add car": a plate and a name typed in - saved and looked up at once (why, in result.reason)
+            result = await rt.plates.add(str(args.get("plate") or ""), str(args.get("name") or ""))
+            ok = bool(result.get("ok"))
+            err = None if ok else result.get("error")
         elif act == "plate_alias":
             ok = rt.plates.add_alias(str(args.get("plate")), str(args.get("alias")))
         elif act == "rename_plate":

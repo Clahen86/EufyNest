@@ -497,3 +497,18 @@ test("'Whole visit': the clips joined in time order once, kept with the clips, g
   assert.ok(!fs.existsSync(st.file("v-0001-all")), "gone with the visit");
   await s.ui.close();
 });
+
+// ---- 0.19.0: add a car by hand ----
+
+test("'Add car': plate and name go to the integration; the page has the car at once", async () => {
+  const s = await serve();
+  s.api.answers.add_car = { ok: true, plate: "AB12345", reason: "ok", make: "Tesla" };
+  const r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "add_car", args: { plate: "ab 12 345", name: "Familiebilen" } }) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(s.api.actions.find((a) => a[0] === "add_car"), ["add_car", { plate: "ab 12 345", name: "Familiebilen" }]);
+  assert.equal(r.body.result.reason, "ok");
+  assert.ok(r.body.state.cars.some((c) => c.plate === "AB12345" && c.name === "Familiebilen"));
+  const bad = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "add_car", args: { plate: "AB", name: "" } }) });
+  assert.notEqual(bad.status, 200, "no name: refused");
+  await s.ui.close();
+});

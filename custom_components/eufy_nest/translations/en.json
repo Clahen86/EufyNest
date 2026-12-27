@@ -488,6 +488,20 @@
           "description": "Right plate"
         }
       }
+    },
+    "add_car": {
+      "name": "Add car",
+      "description": "Save a car by hand: its plate and a name. It is looked up at once.",
+      "fields": {
+        "plate": {
+          "name": "Plate",
+          "description": "The number plate."
+        },
+        "name": {
+          "name": "Name",
+          "description": "What you call the car."
+        }
+      }
     }
   },
   "options": {
