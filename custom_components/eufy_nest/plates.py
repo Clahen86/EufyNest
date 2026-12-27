@@ -68,7 +68,19 @@ def display(car: dict[str, Any]) -> str:
     return f"{car.get('name')} ({what})" if what else str(car.get("name"))
 
 
-# ---- lookups: each -> {make, model, colour, year} or None; raise PermissionError on a wrong key ----
+# ---- lookups: each -> {make, model, colour, year} or None; raise PermissionError on a wrong key, NotFound for no such
+# plate (404 or an empty answer), NoAnswer(status) for anything else ----
+
+class NotFound(Exception):
+    """The lookup knows no such plate (404, or an empty answer)."""
+
+
+class NoAnswer(Exception):
+    """The lookup didn't answer usefully (network, timeout, or an unexpected status)."""
+
+    def __init__(self, status: int | None = None) -> None:
+        super().__init__(f"status {status}")
+        self.status = status
 
 async def _get_json(session, method: str, url: str, **kw) -> tuple[int, Any]:
     async with session.request(method, url, timeout=aiohttp.ClientTimeout(total=10), **kw) as r:
@@ -86,9 +98,17 @@ def _ok(status: int) -> None:
 async def lookup_dk(session, plate: str, key: str) -> dict[str, Any] | None:
     status, d = await _get_json(session, "GET", f"https://v1.motorapi.dk/vehicles/{plate}", headers={"X-AUTH-TOKEN": key})
     _ok(status)
-    if status != 200 or not isinstance(d, dict):
-        return None
-    return {"make": d.get("make"), "model": d.get("model"), "colour": d.get("color") or d.get("colour"), "year": d.get("model_year")}
+    if status == 404:
+        raise NotFound
+    if status != 200:
+        raise NoAnswer(status)
+    if isinstance(d, list):  # (an answer can come as a list of vehicles)
+        d = d[0] if d else None
+    if not isinstance(d, dict) or not d:
+        raise NotFound
+    year = d.get("model_year") or d.get("year") or str(d.get("first_registration") or "")[:4] or None
+    return {"make": d.get("make") or d.get("brand"), "model": d.get("model"), "colour": d.get("color") or d.get("colour") or d.get("farve"),
+            "year": year}
 
 
 async def lookup_nl(session, plate: str, key: str | None = None) -> dict[str, Any] | None:
@@ -137,7 +157,11 @@ async def key_works(hass: HomeAssistant, country: str, key: str) -> bool:
     try:
         await fn(async_get_clientsession(hass), "ZZ99999", key)
         return True
+    except NotFound:
+        return True  # (no such plate - the key was taken)
     except PermissionError:
+        return False
+    except NoAnswer:
         return False
     except (aiohttp.ClientError, TimeoutError):
         return False
@@ -150,6 +174,7 @@ class Plates:
         self.hass, self.entry = hass, entry
         self.store = Store(hass, 1, f"{DOMAIN}.plates_{entry.entry_id}")
         self.saved: dict[str, dict[str, Any]] = {}
+        self.last_reason: str | None = None  # why the last lookup found what it found (shown on the page)
         self._muted: dict[str, float] = {}  # plate -> until (memory only)
         self._asked: dict[str, dict[str, Any]] = {}  # plate -> the visit it was asked about (memory only)
 
@@ -294,22 +319,38 @@ class Plates:
         return n
 
     async def lookup(self, plate: str, key: str | None = None) -> dict[str, Any] | None:
-        """The car's make, model, colour and year - by Home Assistant's country, once (or when asked). Saved plates only."""
+        """The car's make, model, colour and year - by Home Assistant's country, once (or when asked). Saved plates only.
+        Why it found nothing is kept in self.last_reason: ok / no_key / not_found / bad_key / no_answer / no_lookup_country."""
         p = normalise(plate)
         car = self.saved.get(p)
+        self.last_reason = None
         if car is None:
             return None  # never for an unknown plate
         fn, keyname = LOOKUPS.get(str(self.hass.config.country or "").upper(), (None, None))
         key = key or self.key(keyname)
         car["looked_up"] = True
-        if fn and (key or keyname is None):
+        status = None
+        if not fn:
+            reason = "no_lookup_country"
+        elif keyname and not key:
+            reason = "no_key"
+        else:
             try:
                 found = await fn(async_get_clientsession(self.hass), p, key)
-            except (PermissionError, aiohttp.ClientError, TimeoutError):
-                found = None
-                _LOGGER.warning("EufyNest: the car lookup didn't answer (wrong key, or no network)")
+                reason = "ok" if found else "not_found"
+            except PermissionError:
+                found, reason = None, "bad_key"
+            except NotFound:
+                found, reason = None, "not_found"
+            except NoAnswer as err:
+                found, reason, status = None, "no_answer", err.status
+            except (aiohttp.ClientError, TimeoutError):
+                found, reason = None, "no_answer"
             if found:
                 car.update({k: v for k, v in found.items() if v not in (None, "")})
+        self.last_reason = reason
+        # (never the key or the plate in the log)
+        _LOGGER.debug("EufyNest: car lookup: %s%s", reason, f" (HTTP {status})" if status else "")
         self._save()
         return car
 

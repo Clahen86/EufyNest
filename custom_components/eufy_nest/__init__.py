@@ -413,7 +413,12 @@ async def ui_action(hass: HomeAssistant, entry: EufyNestConfigEntry, d: dict) ->
         elif act == "forget_plate":
             ok = rt.plates.forget(str(args.get("plate")))
         elif act == "lookup_plate":
-            ok = await rt.plates.lookup(str(args.get("plate"))) is not None
+            car = await rt.plates.lookup(str(args.get("plate")))
+            ok = car is not None
+            if ok:
+                # why: shown on the page ("Fundet: …", "Ingen nøgle …", "Forkert nøgle" …)
+                result = {"reason": rt.plates.last_reason, "plate": args.get("plate"),
+                          **{k: car.get(k) for k in ("colour", "make", "model", "year")}}
         elif act == "test_plate_key":
             # the car-lookup key typed on the app's page: tested with the country's lookup (never logged)
             from .plates import LOOKUPS, key_works

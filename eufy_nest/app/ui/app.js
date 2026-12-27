@@ -10,6 +10,9 @@ const T = {
     noCams: "Ingen kameraer endnu. Er appen logget ind hos Eufy?",
     all: "Alle", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
     likely: "sandsynligvis", carUnknown: "Bil, ukendt plade", and: "og",
+    lookup2: { ok: "Fundet: {w}", no_key: "Ingen nøgle – skriv den under Indstillinger → Læs nummerplader",
+               not_found: "Pladen {p} findes ikke – er den læst rigtigt? Ret den under Biler", bad_key: "Forkert nøgle",
+               no_answer: "Ingen svar fra {p}", no_country: "Bilopslag findes ikke for dit land", done: "Slået op" },
     colours: { white: "hvid", black: "sort", grey: "grå", red: "rød", blue: "blå", green: "grøn", yellow: "gul", brown: "brun", orange: "orange" },
     person: "Person", car: "Bil", bicycle: "Cykel", motorcycle: "Motorcykel", animal: "Dyr", rang: "ringede på", motion: "Bevægelse", unknown: "Ukendt person", maybe: "måske",
     itsWho: "Hvem er det?", itsX: "Det er {n}", taught: "Lært: {n} ✓", newPerson: "Ny person…", noFace: "Kunne ikke finde et ansigt i klippet.",
@@ -101,6 +104,9 @@ const T = {
     noCams: "No cameras yet. Is the app logged in to Eufy?",
     all: "All", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
     likely: "probably", carUnknown: "Car, plate unknown", and: "and",
+    lookup2: { ok: "Found: {w}", no_key: "No key – enter it under Settings → Read number plates",
+               not_found: "The plate {p} doesn't exist – was it read right? Fix it under Cars", bad_key: "Wrong key",
+               no_answer: "No answer from {p}", no_country: "Car lookup isn't available for your country", done: "Looked up" },
     colours: { white: "white", black: "black", grey: "grey", red: "red", blue: "blue", green: "green", yellow: "yellow", brown: "brown", orange: "orange" },
     person: "Person", car: "Car", bicycle: "Bicycle", motorcycle: "Motorcycle", animal: "Animal", rang: "rang the bell", motion: "Motion", unknown: "Unknown person", maybe: "maybe",
     itsWho: "Who is it?", itsX: "It's {n}", taught: "Learnt: {n} ✓", newPerson: "New person…", noFace: "Couldn't find a face in the clip.",
@@ -341,6 +347,22 @@ function visitWho(v) {
   return tags.join("");
 }
 
+/** "Slå op igen": what the car lookup said, in words. */
+function lookupText(r, plate) {
+  const pretty = (p) => { const m = /^([A-Z]{2})(\d{2})(\d{3})$/.exec(String(p || "")); return m ? `${m[1]} ${m[2]} ${m[3]}` : p; };
+  const what = [r.colour, r.make, r.model].filter(Boolean).join(" ");
+  const L = t.lookup2;
+  switch (r.reason) {
+    case "ok": return fmt(L.ok, { w: `${what}${r.year ? ` (${r.year})` : ""}` }).replace(/&amp;/g, "&");
+    case "no_key": return L.no_key;
+    case "not_found": return fmt(L.not_found, { p: pretty(r.plate || plate) }).replace(/&amp;/g, "&");
+    case "bad_key": return L.bad_key;
+    case "no_answer": return fmt(L.no_answer, { p: (PLATE_KEYS[String(S.country || "").toUpperCase()] || [0, "RDW"])[1] }).replace(/&amp;/g, "&");
+    case "no_lookup_country": return L.no_country;
+    default: return L.done;
+  }
+}
+
 /** ["Anna", "Bo", "Cy"] -> "Anna, Bo og Cy" ("and" in English). */
 function joinNames(list) {
   if (list.length <= 1) return list.join("");
@@ -460,7 +482,7 @@ function pageSettings() {
 }
 
 // the car lookup by Home Assistant's country: the key's setting and where a free key is had (NL needs none)
-const PLATE_KEYS = { DK: ["motorapi_key", "motorapi.dk", "https://www.motorapi.dk"], NO: ["vegvesen_key", "Statens vegvesen", "https://www.vegvesen.no/om-oss/om-organisasjonen/apne-data/"],
+const PLATE_KEYS = { DK: ["motorapi_key", "MotorAPI", "https://www.motorapi.dk"], NO: ["vegvesen_key", "Statens vegvesen", "https://www.vegvesen.no/om-oss/om-organisasjonen/apne-data/"],
                      GB: ["dvla_key", "DVLA", "https://developer-portal.driver-vehicle-licensing.api.gov.uk/"] };
 let plateKeyState = null;  // "ok" | "bad" | null (after saving)
 function plateKeyRow() {
@@ -469,7 +491,7 @@ function plateKeyRow() {
   const saved = !!S.settings[k[0]];
   const st = plateKeyState === "bad" ? `<span class="keybad">${t.s.keyBad}</span>` : plateKeyState === "ok" || saved ? `<span class="keyok">${OK}${t.s.keyOk}</span>` : "";
   return `<div class="switch" style="display:block"><div class="txt"><b>${t.s.keyTitle}</b>
-      <span class="muted small">${fmt(t.s.keyHint, { p: k[1] })} <a href="${k[2]}" target="_blank" rel="noopener">${esc(k[1])}</a></span></div>
+      <span class="muted small">${fmt(t.s.keyHint, { p: k[1] })} <a href="${k[2]}" target="_blank" rel="noopener">${esc(k[2].replace(/^https:\/\/(www\.)?/, "").split("/")[0])}</a></span></div>
     <div class="row" style="margin-top:8px"><input id="platekey" type="password" autocomplete="off" placeholder="${saved ? "••••••••" : t.s.keyPh}">
       <button class="primary" id="saveplatekey">${t.save}</button></div><div class="small" style="margin-top:6px">${st}</div></div>`;
 }
@@ -947,7 +969,11 @@ document.addEventListener("click", async (ev) => {
   if (d.rename) { const to = prompt(t.rename, d.rename); if (to && to.trim() && to.trim() !== d.rename) await act("rename_person", { from: d.rename, to: to.trim() }); return; }
   if (d.forget) { if (confirm(fmt(t.confirmRemove, { n: d.forget }).replace(/&[a-z#0-9]+;/g, ""))) await act("forget_person", { name: d.forget }); return; }
   if (d.carrename) { const to = prompt(t.rename, d.name); if (to && to.trim()) await act("rename_plate", { plate: d.carrename, name: to.trim() }); return; }
-  if (d.carlookup) { await act("lookup_plate", { plate: d.carlookup }); return; }
+  if (d.carlookup) {
+    const r = await act("lookup_plate", { plate: d.carlookup });
+    if (r) toast(lookupText((r.result || {}), d.carlookup));
+    return;
+  }
   if (d.carforget) { if (confirm(fmt(t.confirmRemove, { n: d.carforget }).replace(/&[a-z#0-9]+;/g, ""))) await act("forget_plate", { plate: d.carforget }); return; }
   if (d.kind) {
     const on = new Set(S.settings.notify_on || []);

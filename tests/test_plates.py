@@ -220,3 +220,48 @@ async def test_0160_the_apps_key_wins_and_a_working_key_looks_up_cars_without_ma
     await hass.async_block_till_done()
     assert ("ui_result", {"ref": "k2", "ok": True, "result": {"ok": True, "keyname": "motorapi_key"}, "error": None}) in a.calls
     assert plates.saved["AB12345"].get("make") == "Volkswagen", "looked up at once with the new key"
+
+
+async def test_0161_lookup_says_why(hass, addon, aioclient_mock):
+    """'Slå op igen' said nothing: now ok / no_key / not_found / bad_key / no_answer / no_lookup_country."""
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.eufy_nest.const import DOMAIN
+
+    hass.config.country = "DK"
+    entry = MockConfigEntry(domain=DOMAIN, data={"host": "127.0.0.1", "port": 8765, "token": "k" * 48}, unique_id=DOMAIN,
+                            options={"addon_settings_adopted": True, "plates": True})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    p = entry.runtime_data.plates
+    a = addon.instances[-1]
+    p.saved["AB12345"] = {"name": "Testbil"}
+    url = "https://v1.motorapi.dk/vehicles/AB12345"
+
+    async def reason(status=None, json=None, exc=None):
+        aioclient_mock.clear_requests()
+        if exc:
+            aioclient_mock.get(url, exc=exc)
+        elif status is not None:
+            aioclient_mock.get(url, status=status, json=json)
+        await p.lookup("AB12345")
+        return p.last_reason
+
+    a.addon_settings = {**(a.addon_settings or {}), "motorapi_key": ""}
+    assert await reason() == "no_key"
+    a.addon_settings["motorapi_key"] = "k-from-the-page"
+    assert await reason(404) == "not_found"
+    assert await reason(200, []) == "not_found", "an empty list is no such plate"
+    assert await reason(401) == "bad_key"
+    assert await reason(500) == "no_answer"
+    assert await reason(exc=TimeoutError()) == "no_answer"
+    assert await reason(200, [{"make": "Tesla", "model": "Model 3", "color": "Hvid", "model_year": 2021}]) == "ok", "a list answer"
+    assert p.saved["AB12345"]["make"] == "Tesla" and p.saved["AB12345"]["year"] == 2021
+    # through the page's action: the reason and the car come back
+    a.push("ui_action", {"event": "ui_action", "ref": "L1", "action": "lookup_plate", "args": {"plate": "AB12345"}})
+    await hass.async_block_till_done()
+    res = next(x for c, x in a.calls if c == "ui_result" and x["ref"] == "L1")
+    assert res["result"]["reason"] == "ok" and res["result"]["make"] == "Tesla"
+    hass.config.country = "FR"
+    assert await reason() == "no_lookup_country"
