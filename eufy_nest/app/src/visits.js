@@ -13,7 +13,7 @@ const { labelsOf, ORDER } = require("./labels");
 const BIG_ENOUGH = 0.02;  // a detected thing's box this share of the frame: its frame is a better picture than Eufy's (a person 20 m away on a real clip: 4 %)
 
 /**
- * Each name once on a visit (it came as "Dennis, manual" and "Dennis, builtin"): the person's own answer wins, then a sure
+ * Each name once on a visit (it came as "Erik, manual" and "Erik, builtin"): the person's own answer wins, then a sure
  * one over a "maybe", then the more confident. Unknown faces stay, one each.
  */
 function dedupePeople(people) {

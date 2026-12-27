@@ -221,7 +221,7 @@ test("the same person on two clips (doorbell and front door) is one face; the wh
 
 test("each name once on a visit - the person's own answer wins", () => {
   const { dedupePeople } = require("../src/visits");
-  assert.deepEqual(dedupePeople([{ name: "Dennis", source: "builtin", confidence: 0.97 }, { name: "Dennis", source: "manual", confidence: 1 }, { name: null }]),
-    [{ name: "Dennis", source: "manual", confidence: 1 }, { name: null }]);
+  assert.deepEqual(dedupePeople([{ name: "Erik", source: "builtin", confidence: 0.97 }, { name: "Erik", source: "manual", confidence: 1 }, { name: null }]),
+    [{ name: "Erik", source: "manual", confidence: 1 }, { name: null }]);
   assert.deepEqual(dedupePeople([{ name: "Bo", maybe: true }, { name: "Bo", source: "builtin", confidence: 0.6 }]).map((p) => p.maybe || false), [false]);
 });

@@ -1,5 +1,5 @@
 /* EufyNest page: free-text search over the kept visits, Danish and English. Every term must match (AND):
- *   a name ("Silas"), a car's name or colour ("hvid bil", "Familiebilen"), a camera ("Baghave"),
+ *   a name ("Cy"), a car's name or colour ("hvid bil", "Familiebilen"), a camera ("Baghave"),
  *   a time ("i dag", "i går", "denne uge" / "today", "yesterday", "this week"),
  *   a kind ("dyr", "pakke", "ukendt", "ringede" / "animal", "package", "unknown", "rang"). */
 "use strict";
