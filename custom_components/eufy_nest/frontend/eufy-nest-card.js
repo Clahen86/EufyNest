@@ -362,3 +362,119 @@ window.customCards.push({ type: "eufy-nest-card", name: "EufyNest – all camera
   description: "Every camera's last picture - tap one for it big, with live only while you watch", preview: true });
 window.customCards.push({ type: "eufy-nest-camera", name: "EufyNest – one camera",
   description: "One camera: its last picture, battery and live only while you watch - pick the camera in the editor", preview: true });
+
+/* ---------- custom:eufynest-card - the house's visits from sensor.eufynest_last_visit / sensor.eufynest_visits ----------
+ * view: "full" (default) - the latest visits as rows, who is home (their faces), a live button per camera
+ * view: "strip" - one line about the last visit, only while it's newer than max_age_min (60) - nothing otherwise
+ * It reads only Home Assistant's own entities (no add-on page calls), so it works through Nabu Casa as well. */
+const ARR = '<svg viewBox="0 0 24 24" width="12" height="12" style="vertical-align:-1px;margin:0 3px"><path d="M5 12h13m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const EN_T = {
+  da: { and: "og", unknown: "ukendt", maybe: "måske", none: "Ingen besøg endnu", home: "Hjemme", live: "Live", visits: "Besøg",
+        kinds: { car: "bil", animal: "dyr", package: "pakke" } },
+  en: { and: "and", unknown: "unknown", maybe: "maybe", none: "No visits yet", home: "Home", live: "Live", visits: "Visits",
+        kinds: { car: "car", animal: "animal", package: "package" } },
+};
+
+class EufyNestHouseCard extends HTMLElement {
+  setConfig(config) { this._config = { view: "full", max_age_min: 60, max_rows: 5, ...(config || {}) }; this._key = null; }
+
+  getCardSize() { return this._config && this._config.view === "strip" ? 1 : 5; }
+
+  static getStubConfig() { return { view: "full" }; }
+
+  get t() { return EN_T[(this._hass && this._hass.language || "en").slice(0, 2)] || EN_T.en; }
+
+  set hass(hass) {
+    this._hass = hass;
+    const last = hass.states["sensor.eufynest_last_visit"], list = hass.states["sensor.eufynest_visits"];
+    const key = `${last && last.last_updated}|${list && list.last_updated}|${this._config.view}|${Math.floor(Date.now() / 60e3)}`;
+    if (key === this._key) return;  // (redrawn only when the visits change - or a minute passed, for the strip's age)
+    this._key = key;
+    this._render(last, list);
+  }
+
+  _esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+  _who(v) {
+    const t = this.t, names = v.names || [];
+    const joined = names.length > 1 ? `${names.slice(0, -1).join(", ")} ${t.and} ${names[names.length - 1]}` : names[0] || "";
+    const extra = [...(v.maybe || []).map((n) => `${t.maybe} ${n}`), ...(v.unknown ? [`${v.unknown > 1 ? `${v.unknown} ` : ""}${t.unknown}`] : [])];
+    const things = (v.cars || []).length ? v.cars.join(", ") : (v.kinds || []).filter((k) => t.kinds[k] && !(k === "car" && (v.cars || []).length)).map((k) => t.kinds[k]).join(", ");
+    return [joined, ...extra, things].filter(Boolean).join(" · ");
+  }
+
+  _time(iso) {
+    const d = new Date(iso);
+    return Number.isFinite(d.getTime()) ? d.toLocaleTimeString(this._hass.language === "da" ? "da-DK" : "en-GB", { hour: "2-digit", minute: "2-digit" }) : "";
+  }
+
+  _go(url) {
+    if (!url) return;
+    window.history.pushState(null, "", url);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  _render(last, list) {
+    if (!this._root) { this._root = this.attachShadow({ mode: "open" }); }
+    const t = this.t, c = this._config, e = (s) => this._esc(s);
+    const style = `<style>
+      ha-card{overflow:hidden}
+      .strip{display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;font-size:15px}
+      .strip.unknown{background:color-mix(in srgb,var(--warning-color,#e6a23c) 22%,transparent)}
+      .strip b{font-variant-numeric:tabular-nums}
+      .strip .txt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .strip img,.row img.th{width:56px;height:38px;border-radius:8px;object-fit:cover;background:#111;flex:none}
+      .head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px 4px;font-weight:600;font-size:16px}
+      .row{display:flex;gap:10px;align-items:center;padding:8px 16px;cursor:pointer;border-top:1px solid var(--divider-color,#e0e0e0)}
+      .row:first-of-type{border-top:0}
+      .row img.th{width:72px;height:48px}
+      .info{flex:1;min-width:0}
+      .info .top{display:flex;align-items:center;gap:6px}
+      .info b{font-variant-numeric:tabular-nums}
+      .who{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .who.unk{color:var(--warning-color,#b86e00);font-weight:600}
+      .cams{color:var(--secondary-text-color);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .face{width:18px;height:18px;border-radius:50%;object-fit:cover;flex:none}
+      .home{display:flex;gap:10px;padding:8px 16px 4px;flex-wrap:wrap;align-items:center}
+      .home .p{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;color:var(--secondary-text-color)}
+      .home img{width:36px;height:36px;border-radius:50%;object-fit:cover;background:var(--secondary-background-color)}
+      .lives{display:flex;gap:6px;flex-wrap:wrap;padding:8px 16px 14px}
+      .lives button{border:0;border-radius:16px;padding:6px 12px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;
+        background:var(--secondary-background-color);color:var(--primary-text-color)}
+      .empty{padding:14px 16px;color:var(--secondary-text-color)}
+    </style>`;
+    const a = (last && last.attributes) || {};
+    if (c.view === "strip") {
+      const at = last && Date.parse(last.state);
+      if (!a.visit_id || !Number.isFinite(at) || Date.now() - at > c.max_age_min * 60e3) { this._root.innerHTML = ""; this.style.display = "none"; return; }
+      this.style.display = "";
+      this._root.innerHTML = `${style}<ha-card><div class="strip ${a.unknown ? "unknown" : ""}" id="go">
+        <span>${(a.kinds || []).includes("rang") ? "🔔" : (a.kinds || []).includes("package") ? "📦" : "👤"}</span><b>${e(this._time(last.state))}</b>
+        <span class="txt">${e(this._who(a).replace(/^./, (x) => x.toUpperCase()))}${(a.cameras || []).length ? ` · ${e(a.cameras[a.cameras.length - 1])}` : ""}</span>
+        ${a.picture ? `<img alt="" src="${e(a.picture)}">` : ""}</div></ha-card>`;
+      this._root.getElementById("go").onclick = () => this._go(a.open_url);
+      return;
+    }
+    const visits = ((list && list.attributes && list.attributes.visits) || []).slice(0, c.max_rows);
+    const home = (list && list.attributes && list.attributes.home) || [];
+    const cams = Object.values(this._hass.entities || {}).filter((x) => x.platform === "eufy_nest" && x.entity_id.startsWith("camera.")).map((x) => x.entity_id);
+    this._root.innerHTML = `${style}<ha-card><div class="head"><span>${e(c.title || t.visits)}</span></div>
+      ${visits.length ? visits.map((v, i) => `<div class="row" data-i="${i}">${v.picture ? `<img class="th" alt="" src="${e(v.picture)}">` : `<span class="th"></span>`}
+        <div class="info"><div class="top"><b>${e(this._time(new Date(v.start).toISOString()))}</b>
+          ${(v.names || []).map((n) => (v.faces || {})[n] ? `<img class="face" alt="" src="${e(v.faces[n])}">` : "").join("")}
+          <span class="who ${v.unknown ? "unk" : ""}">${e(this._who(v))}</span></div>
+        <div class="cams">${(v.cameras || []).map(e).join(ARR)}</div></div></div>`).join("") : `<div class="empty">${t.none}</div>`}
+      ${home.length ? `<div class="home"><span style="font-size:13px;color:var(--secondary-text-color)">${t.home}:</span>${home.map((p) => `<span class="p"><img alt="" src="${e(p.picture)}" onerror="this.style.visibility='hidden'">${e(p.name)}</span>`).join("")}</div>` : ""}
+      ${cams.length ? `<div class="lives">${cams.map((id) => `<button data-cam="${e(id)}"><svg viewBox="0 0 24 24" width="12" height="12" style="vertical-align:-1px;margin-right:4px"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>${e((this._hass.states[id] && this._hass.states[id].attributes.friendly_name) || id)}</button>`).join("")}</div>` : ""}
+    </ha-card>`;
+    this._root.querySelectorAll(".row").forEach((r) => { r.onclick = () => this._go(visits[Number(r.dataset.i)].open_url); });
+    this._root.querySelectorAll("[data-cam]").forEach((b) => {
+      b.onclick = () => this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: b.dataset.cam }, bubbles: true, composed: true }));
+    });
+  }
+}
+
+if (!customElements.get("eufynest-card")) customElements.define("eufynest-card", EufyNestHouseCard);
+window.customCards = window.customCards || [];
+window.customCards.push({ type: "eufynest-card", name: "EufyNest", description: "Latest visits, who is home and live – or a one-line strip about the last visit",
+                          preview: false });

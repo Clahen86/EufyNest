@@ -50,6 +50,7 @@ class Runtime {
       allFaces: (pic, cropPath) => (this.detectOn && this.detector.facesInImage ? this.detector.facesInImage(pic, cropPath) : null) });
     this.pipeline = new Pipeline({ bridge, visits: this.visits, queue: this.queue, store: this.store, detector: this.detector, faces: this.faces });
     this.pipeline.detectOn = () => this.detectOn;
+    this.visits.faceNames = (id) => (this.faces.facesOf ? this.faces.facesOf(id).map((f) => f.name || null) : []);
     const { Hints } = require("./hints");
     this.pipeline.hints = new Hints({ file: dataDir ? require("node:path").join(dataDir, "hints.json") : null });
     // Eufy's own recognised faces on an event (its event list): known people teach the built-in engine (best effort)

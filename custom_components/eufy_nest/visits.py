@@ -75,7 +75,16 @@ class FileView(HomeAssistantView):
     async def get(self, request: web.Request, kind: str, ident: str) -> web.StreamResponse:
         hass = request.app["hass"]
         m = re.match(r"^(.+)\.(mp4|jpg)$", ident)
-        if kind not in ("clip", "visit") or not m or not ID.match(m.group(1)) or (m.group(2) == "mp4") != (kind == "clip"):
+        ok = bool(m) and (m.group(2) == "mp4") == (kind == "clip")
+        if ok and kind in ("clip", "visit"):
+            ok = bool(ID.match(m.group(1)))
+        elif ok and kind == "face":  # (a face on a visit: <visit>_<n>)
+            ok = bool(re.fullmatch(r"[A-Za-z0-9-]{4,64}_\d", m.group(1)))
+        elif ok and kind == "person":  # (a person's newest learnt face)
+            ok = 0 < len(m.group(1)) <= 60 and "/" not in m.group(1)
+        else:
+            ok = False
+        if not ok:
             return web.Response(status=404)
         for entry in hass.config_entries.async_loaded_entries(DOMAIN):
             try:

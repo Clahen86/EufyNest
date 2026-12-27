@@ -165,6 +165,19 @@ class Api {
     }
     m = /^\/clip\/([A-Za-z0-9-]{4,64})\.mp4$/.exec(url.pathname);
     if (m && this.store) { this._file(req, res, this.store.file(m[1]), "video/mp4", () => this.store.used(m[1])); return; }
+    // a face on a visit (which face got which name) and a person's newest learnt face - for the integration's card
+    m = /^\/face\/([A-Za-z0-9-]{4,64})_(\d)\.jpg$/.exec(url.pathname);
+    if (m && this.faces && this.faces.facesOf && this.store) {
+      const f = this.faces.facesOf(m[1])[Number(m[2])];
+      this._file(req, res, f ? this.store.file(f.crop, "jpg") : null, "image/jpeg");
+      return;
+    }
+    m = /^\/person\/([^/]{1,60})\.jpg$/.exec(url.pathname);
+    if (m && this.faces && this.faces.bank && this.faces.bank.gallery) {
+      const g = this.faces.bank.gallery(decodeURIComponent(m[1])).find((x) => x.picture);
+      this._file(req, res, g ? this.faces.bank.thumb(g.id) : null, "image/jpeg");
+      return;
+    }
     m = /^\/visit\/([A-Za-z0-9-]{4,64})\.jpg$/.exec(url.pathname);
     if (m && this.store) { this._file(req, res, this.store.file(m[1], "jpg"), "image/jpeg"); return; }
     m = /^\/live\/([^/]+)\.ts$/.exec(url.pathname);

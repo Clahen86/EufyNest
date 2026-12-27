@@ -9,6 +9,7 @@ Newest first. Each version lists what changed since the one before.
 ## 0.18.0 – 2026-12-27
 - A day per person: the person's sheet shows today's (or yesterday's) "Home 15:40 · Front door", "Out 18:20", "Seen 21:00 · Garden" – from their visits and, with home/away on, their comings and goings. Tap one to open the visit
 - Search the visits: names, cars by name or colour ("white car"), cameras, "today", "yesterday", "this week", "animal", "package", "unknown", "rang" – in Danish or English, every word must match, still grouped by day
+- A new "EufyNest" card for your dashboards (pick it under Add card): the latest visits with faces, who is home and a live button per camera – or `view: strip`, one line about the last visit while it's under an hour old. It works through Nabu Casa too. Behind it: `sensor.eufynest_last_visit` (when, who, unknown, cameras, kinds, saved cars, picture, link to the visit) and `sensor.eufynest_visits` (the last 10)
 - "Whole visit": a visit seen by two or more cameras can be played as one video, its clips in time order (made the first time, kept with the clips and deleted with them)
 
 ## 0.17.1 – 2026-12-27

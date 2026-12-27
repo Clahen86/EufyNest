@@ -173,3 +173,45 @@ async def test_0170_stranded_reminder_once_and_not_at_night(hass):
     assert sent == [], "not at night - it waits until 7"
     assert len(n._later) == 1, "the 07:00 reminder is planned"
     n.stop()
+
+
+async def test_0180_last_visit_sensor_for_the_card(hass, addon):
+    entry = await setup(hass)
+    a = addon.instances[-1]
+    # the saved cars: the integration's own list (an unknown plate isn't one)
+    entry.runtime_data.client.plates.cars_of = lambda v: [{"name": "Familiebilen", "plate": "AB12345"}] if v.get("cars") else []
+    v = visit(vid="20261227211600-3", cams=(CAM, BELL), rang=True, labels=("person", "car"))
+    v["people"] = [{"name": "Anna"}, {"name": "Bo"}, {"name": "Anna", "maybe": True}, {"name": None}, {"name": "Ida", "maybe": True}]
+    v["face_names"] = [None, "Bo", "Anna"]
+    v["cars"] = [{"plate": "AB12345", "name": "Familiebilen"}, {"plate": "XY99999"}]  # (the second: an unknown plate)
+    v["picture_ready"] = True
+    a.push("visit", {"visit": v})
+    await hass.async_block_till_done()
+    st = hass.states.get("sensor.eufynest_last_visit")
+    assert st is not None and st.state.startswith("2026-12-26")
+    at = st.attributes
+    assert at["visit_id"] == "20261227211600-3"
+    assert at["names"] == ["Anna", "Bo"] and at["unknown"] == 1 and at["maybe"] == ["Anna", "Ida"]
+    assert at["cameras"] == ["Garden", "Door"]
+    assert at["kinds"] == ["person", "car", "rang"]
+    assert "XY99999" not in str(at) and "AB12345" not in str(at), "no plates - only saved cars' names"
+    assert at["cars"] == ["Familiebilen"]
+    assert "authSig=" in at["picture"] and "/api/eufy_nest/visit/20261227211600-3.jpg" in at["picture"]
+    assert "/api/eufy_nest/face/20261227211600-3_2.jpg" in at["faces"]["Anna"] and "_1.jpg" in at["faces"]["Bo"]
+    lst = hass.states.get("sensor.eufynest_visits")
+    assert lst.attributes["visits"][0]["visit_id"] == "20261227211600-3"
+    # a newer visit replaces it
+    a.push("visit", {"visit": {**visit(vid="20261227220000-4"), "start": 1798290000000}})
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.eufynest_last_visit").attributes["visit_id"] == "20261227220000-4"
+    assert [x["visit_id"] for x in hass.states.get("sensor.eufynest_visits").attributes["visits"]] == ["20261227220000-4", "20261227211600-3"]
+
+
+async def test_0180_face_pictures_only_with_login_or_signed(hass, addon, hass_client_no_auth):
+    await setup(hass)
+    anon = await hass_client_no_auth()
+    assert (await anon.get("/api/eufy_nest/face/20261227211600-3_0.jpg")).status == 401
+    from homeassistant.components.http.auth import async_sign_path
+
+    for bad in ("/api/eufy_nest/face/..%2Fx_0.jpg", "/api/eufy_nest/face/v-1.mp4", "/api/eufy_nest/nope/v-0001.jpg"):
+        assert (await anon.get(async_sign_path(hass, bad, timedelta(minutes=5)))).status in (401, 404)

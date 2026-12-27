@@ -189,6 +189,10 @@ class AddonClient:
     async def fetch(self, kind: str, ident: str, range_header: str | None = None) -> aiohttp.ClientResponse:
         """A kept clip ("clip") or a visit's picture ("visit") from the add-on - the caller reads and releases it."""
         ext = "mp4" if kind == "clip" else "jpg"
+        if kind == "person":
+            from urllib.parse import quote
+
+            ident = quote(ident, safe="")
         headers = dict(self.headers)
         if range_header:
             headers["Range"] = range_header

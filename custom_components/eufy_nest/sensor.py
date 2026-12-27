@@ -28,6 +28,8 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
     # Eufy's own settings and details the model has (props.py), and each camera's last event
     out += [EufyNestPropSensor(entry, sn, name, station, meta) for sn, name, station, meta in found(client, "sensor")]
     out += [EufyNestLastEvent(entry, sn) for sn, d in client.devices.items() if d.get("camera")]
+    # the house's latest visit and the last 10, for the EufyNest card (and Dash Pilot): sensor.eufynest_last_visit / _visits
+    out += [EufyNestLatest(entry), EufyNestVisits(entry)]
     out += [EufyNestHealth(entry, sn) for sn in client.stations]
     out += [EufyNestLastVisit(entry, sn) for sn in client.stations]
     out += [EufyNestDetectTime(entry, sn) for sn in client.stations]
@@ -276,3 +278,117 @@ class EufyNestLastEvent(EufyNestEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {"kind": self._kind}
+
+
+def visit_card(hass: HomeAssistant, entry, visit: dict[str, Any]) -> dict[str, Any]:
+    """One visit as the card needs it - only HA-loadable (signed) links, never an unknown plate."""
+    from .teach import panel_uri
+    from .visits import signed, summary, visit_path
+
+    client = entry.runtime_data.client
+    info = summary(hass, client, visit)
+    people = visit.get("people") or []
+    names = list(dict.fromkeys(p["name"] for p in people if p.get("name") and not p.get("maybe")))
+    labels = set(visit.get("labels") or [])
+    vk = visit.get("kinds") or []
+    kinds = [k for k, yes in (("person", "person" in labels or "person" in vk), ("car", "car" in labels), ("animal", "animal" in labels),
+                              ("package", any(x.startswith("package_") for x in vk)), ("rang", bool(visit.get("rang")))) if yes]
+    face_names = visit.get("face_names") or []
+    return {
+        "visit_id": visit["id"], "start": visit.get("start"), "names": names, "unknown": sum(1 for p in people if not p.get("name")),
+        "maybe": [p["name"] for p in people if p.get("name") and p.get("maybe")],
+        "cameras": [c.get("name") or c.get("sn") for c in visit.get("cameras") or []], "kinds": kinds,
+        "cars": [c["name"] for c in info.get("cars") or [] if c.get("name")],  # (saved cars only - an unknown plate never)
+        "picture": signed(hass, info["picture"]) if info.get("picture") else None,
+        # which face got which name: a small picture each (the add-on's face, through this integration's own view)
+        "faces": {n: signed(hass, visit_path("face", f"{visit['id']}_{face_names.index(n)}")) for n in names if n in face_names},
+        "open_url": panel_uri(hass, getattr(client, "slug", None), visit["id"]),
+    }
+
+
+class _HouseSensor(SensorEntity):
+    """A sensor of the whole house (no camera's): updated on every new or changed visit."""
+
+    _attr_should_poll = False
+    _attr_has_entity_name = False
+
+    def __init__(self, entry) -> None:
+        self.entry = entry
+        self.client = entry.runtime_data.client
+
+    async def async_added_to_hass(self) -> None:
+        from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+        from .const import SIGNAL_UPDATE
+
+        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_UPDATE.format(self.entry.entry_id), self._changed))
+
+    @callback
+    def _changed(self, kind: str, data: dict[str, Any]) -> None:
+        if kind in ("visit", "online"):
+            self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        return self.client.online
+
+    def _visits(self) -> list[dict[str, Any]]:
+        return sorted(self.client.visits.values(), key=lambda v: v.get("start") or 0, reverse=True)
+
+
+class EufyNestLatest(_HouseSensor):
+    """sensor.eufynest_last_visit: the house's latest visit - when (its state), who, where, a picture and the page's link."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:doorbell-video"
+    _attr_name = "EufyNest last visit"
+
+    def __init__(self, entry) -> None:
+        super().__init__(entry)
+        self._attr_unique_id = f"{entry.entry_id}_eufynest_last_visit"
+        self.entity_id = "sensor.eufynest_last_visit"
+
+    @property
+    def native_value(self):
+        from homeassistant.util import dt as dt_util
+
+        v = next(iter(self._visits()), None)
+        return dt_util.utc_from_timestamp(v["start"] / 1000) if v and v.get("start") else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        v = next(iter(self._visits()), None)
+        if not v:
+            return {}
+        a = visit_card(self.hass, self.entry, v)
+        a.pop("start", None)
+        return a
+
+
+class EufyNestVisits(_HouseSensor):
+    """sensor.eufynest_visits: the last 10 visits (attribute "visits") and who is home with their face (attribute "home")."""
+
+    _attr_icon = "mdi:history"
+    _attr_name = "EufyNest visits"
+
+    def __init__(self, entry) -> None:
+        super().__init__(entry)
+        self._attr_unique_id = f"{entry.entry_id}_eufynest_visits"
+        self.entity_id = "sensor.eufynest_visits"
+
+    @property
+    def native_value(self) -> int:
+        return len(self.client.visits)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        from .visits import signed, visit_path
+
+        home = []
+        for st in self.hass.states.async_all("device_tracker"):
+            who = st.attributes.get("person")
+            if who and "(EufyNest)" in str(st.attributes.get("friendly_name") or "") and st.state == "home":
+                from urllib.parse import quote
+
+                home.append({"name": who, "picture": signed(self.hass, visit_path("person", quote(who, safe="")))})
+        return {"visits": [visit_card(self.hass, self.entry, v) for v in self._visits()[:10]], "home": home}
