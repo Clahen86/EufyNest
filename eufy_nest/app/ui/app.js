@@ -33,6 +33,7 @@ const T = {
     an: { title: "Dyr", which: "Hvilket dyr?", notX: "Ikke {n}?", namePh: "Navn, fx Felix", kinds: { cat: "Kat", dog: "Hund", other: "Andet" },
           unknown: "Ukendt dyr", saved: "Gemt: {n}", unset: "Sat til ukendt", pics: "{n} billeder", learnt: "Lærte billeder",
           none: "Ingen dyr endnu. Tryk på et dyr på et besøg for at give det et navn." },
+    why: { gait: "gang", height: "højde", clothes: "tøj", habit: "vane", car: "bil" },
     wholeVisit: "Hele besøget",
     tl: { title: "Dagen", home: "Hjem", out: "Ud", seen: "Set", none: "Intet set den dag." },
     addPersonVisit: "Tilføj person", noFaceOpt: "Uden ansigt", unknownShort: "Ukendt",
@@ -63,6 +64,7 @@ const T = {
       faces: ["Genkend ansigter", "\"Mor ved Fordør\" i stedet for \"Person\". Kun ansigter, du selv lærer den."],
       plates: ["Læs nummerplader", "Spørger én gang, om en ny bil skal gemmes – kun gemte biler huskes."],
       presence: ["Hvem er hjemme", "Ud fra hvilken vej folk går forbi kameraerne."],
+      gait: ["Genkend på gang og krop (bruger lidt mere regnekraft)", "Når ansigtet ikke kan ses: sandsynligvis hvem, ud fra gang, højde og bygning. Aldrig et sikkert navn."],
       neededBy: "Bruges af: {x}", turnsOn: "Slår også {x} til",
       cams: "Kameraer", alwaysLive: "Altid live", alwaysLiveTxt: "Kun for kameraer på fast strøm – et batteri ville tømmes.",
       role: "Ser", roles: { door: "Døren", outside_in: "Udenfor (kommer hjem mod kameraet)", outside_out: "Udenfor (går ud mod kameraet)", none: "Bruges ikke" },
@@ -70,7 +72,7 @@ const T = {
       guide: "Kør guiden igen", keyTitle: "Nøgle til bilopslag", keyHint: "Mærke, model og farve på gemte biler. Gratis nøgle på", keyPh: "Indsæt nøglen",
       keyOk: "Nøglen virker", keyBad: "Forkert nøgle", log: ["Logniveau", "Debug skriver også hvorfor ting sker i appens log (live, klip der ikke blev fundet). Normalt Info."], rtsp: ["Del kameraerne med Frigate", "Kameraer på fast strøm live, batterikameraer som klip efter hvert besøg."],
     },
-    names: { clips: "Hent klip", detect: "Genkend personer, biler og dyr", faces: "Genkend ansigter", plates: "Læs nummerplader", presence: "Hvem er hjemme" },
+    names: { clips: "Hent klip", detect: "Genkend personer, biler og dyr", faces: "Genkend ansigter", plates: "Læs nummerplader", presence: "Hvem er hjemme", gait: "Genkend på gang og krop" },
     st: {
       conn: "Forbindelse", connOk: "Forbundet til Eufy", connBad: "Ikke forbundet til Eufy", stationOk: "{n}: svarer", stationBad: "{n}: svarer ikke – prøver igen",
       use: "Appens forbrug", cpu: "Processor", ram: "Hukommelse", disk: "Plads tilbage", clips: "Klip",
@@ -148,6 +150,7 @@ const T = {
     an: { title: "Animals", which: "Which animal?", notX: "Not {n}?", namePh: "Name, e.g. Felix", kinds: { cat: "Cat", dog: "Dog", other: "Other" },
           unknown: "Unknown animal", saved: "Saved: {n}", unset: "Set to unknown", pics: "{n} pictures", learnt: "Learnt pictures",
           none: "No animals yet. Tap an animal on a visit to give it a name." },
+    why: { gait: "gait", height: "height", clothes: "clothes", habit: "habit", car: "car" },
     wholeVisit: "Whole visit",
     tl: { title: "The day", home: "Home", out: "Out", seen: "Seen", none: "Nothing seen that day." },
     addPersonVisit: "Add person", noFaceOpt: "No face", unknownShort: "Unknown",
@@ -178,6 +181,7 @@ const T = {
       faces: ["Recognise faces", "\"Mum at the front door\" instead of \"Person\". Only faces you teach it."],
       plates: ["Read number plates", "Asks once whether to save a new car – only saved cars are kept."],
       presence: ["Who is home", "From which way people pass the cameras."],
+      gait: ["Recognise by gait and build (uses a bit more computing power)", "When the face can't be seen: probably who, from how they walk, their height and build. Never a sure name."],
       neededBy: "Used by: {x}", turnsOn: "Also turns on {x}",
       cams: "Cameras", alwaysLive: "Always live", alwaysLiveTxt: "Only for mains cameras – a battery would be emptied.",
       role: "Watches", roles: { door: "The door", outside_in: "Outside (coming home towards it)", outside_out: "Outside (going out towards it)", none: "Not used" },
@@ -185,7 +189,7 @@ const T = {
       guide: "Run the guide again", keyTitle: "Car lookup key", keyHint: "Make, model and colour of saved cars. A free key at", keyPh: "Paste the key",
       keyOk: "The key works", keyBad: "Wrong key", log: ["Log level", "Debug also writes why things happen in the app's log (live, clips that weren't found). Normally Info."], rtsp: ["Share the cameras with Frigate", "Mains cameras live, battery cameras as a clip after each visit."],
     },
-    names: { clips: "Fetch clips", detect: "Recognise people, cars and animals", faces: "Recognise faces", plates: "Read number plates", presence: "Who is home" },
+    names: { clips: "Fetch clips", detect: "Recognise people, cars and animals", faces: "Recognise faces", plates: "Read number plates", presence: "Who is home", gait: "Recognise by gait and build" },
     st: {
       conn: "Connection", connOk: "Connected to Eufy", connBad: "Not connected to Eufy", stationOk: "{n}: answering", stationBad: "{n}: not answering – trying again",
       use: "The app's use", cpu: "Processor", ram: "Memory", disk: "Space left", clips: "Clips",
@@ -379,9 +383,9 @@ function visitWho(v) {
   if (sureNames.length > 1) {
     // several people: "Anna og Bo", "Anna, Bo og Cy" - their faces before the names
     tags.push(`<span class="tag">${sureNames.map(face).join("")}${esc(joinNames(sureNames))}</span>`);
-    for (const p of people.filter((x) => !x.name || x.maybe)) tags.push(p.name ? `<span class="tag warn">${p.source === "hints" ? t.likely : t.maybe} ${esc(p.name)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
+    for (const p of people.filter((x) => !x.name || x.maybe)) tags.push(p.name ? `<span class="tag warn">${p.source === "hints" ? t.likely : t.maybe} ${esc(p.name)}${whyText(p)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
   } else if (people && people.length) {
-    for (const p of people) tags.push(p.name ? `<span class="tag ${p.maybe ? "warn" : ""}">${p.maybe ? "" : face(p.name)}${p.maybe ? `${p.source === "hints" ? t.likely : t.maybe} ` : ""}${esc(p.name)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
+    for (const p of people) tags.push(p.name ? `<span class="tag ${p.maybe ? "warn" : ""}">${p.maybe ? "" : face(p.name)}${p.maybe ? `${p.source === "hints" ? t.likely : t.maybe} ` : ""}${esc(p.name)}${whyText(p)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
   } else if (labels.has("person")) tags.push(`<span class="tag">${t.person}</span>`);
   for (const c of v.cars || []) tags.push(`<span class="tag">${c.name ? esc(c.name) : !c.plate ? `${t.carUnknown}${c.colour && t.colours[c.colour] ? ` (${t.colours[c.colour]})` : ""}` : t.car}</span>`);
   if (labels.has("car") && !(v.cars || []).length) tags.push(`<span class="tag">${t.car}</span>`);
@@ -397,6 +401,12 @@ function visitWho(v) {
   if ((v.kinds || []).includes("package_stranded")) tags.push(`<span class="tag">📦 ${t.pkgStranded}</span>`);
   if (!tags.length) tags.push(`<span class="tag">${t.motion}</span>`);
   return tags.join("");
+}
+
+/** A guess's reasons: " (gang, højde)" */
+function whyText(p) {
+  const w = (p && p.source === "hints" && p.maybe ? p.why || [] : []).map((x) => t.why[x]).filter(Boolean);
+  return w.length ? ` <span class="why">(${w.join(", ")})</span>` : "";
 }
 
 const prettyPlate = (p) => { const m = /^([A-Z]{2})(\d{2})(\d{3})$/.exec(String(p || "")); return m ? `${m[1]} ${m[2]} ${m[3]}` : (p || ""); };
@@ -700,7 +710,7 @@ function openCar(plate) {
 
 function toggle(key, label, txt) {
   const s = S.settings;
-  const NEEDS = { faces: ["detect", "clips"], plates: ["detect", "clips"], presence: ["faces", "detect", "clips"], detect: ["clips"] };
+  const NEEDS = { faces: ["detect", "clips"], plates: ["detect", "clips"], presence: ["faces", "detect", "clips"], gait: ["faces", "detect", "clips"], detect: ["clips"] };
   const users = Object.entries(NEEDS).filter(([k, need]) => s[k] && need.includes(key)).map(([k]) => k);
   // only the ones on top ("Genkend ansigter", not also the detection that faces bring along)
   const by = users.filter((u) => !users.some((o) => o !== u && NEEDS[o].includes(u))).map((k) => t.names[k]);
@@ -749,7 +759,7 @@ function pageSettings() {
       ${quickRows()}
     </div>
     <h2>${t.s.recog}</h2><div class="card">
-      ${toggle("clips", ...t.s.clips)}${toggle("detect", ...t.s.detect)}${toggle("faces", ...t.s.faces)}${toggle("plates", ...t.s.plates)}${plateKeyRow()}${toggle("presence", ...t.s.presence)}
+      ${toggle("clips", ...t.s.clips)}${toggle("detect", ...t.s.detect)}${toggle("faces", ...t.s.faces)}${toggle("plates", ...t.s.plates)}${plateKeyRow()}${toggle("presence", ...t.s.presence)}${toggle("gait", ...t.s.gait)}
       <div class="switch mid"><div class="txt"><b>${t.s.keep}</b></div><select data-num="clip_hours" style="width:auto">${[6, 12, 24, 48, 72].map((h) => `<option value="${h}" ${s.clip_hours === h ? "selected" : ""}>${fmt(t.s.hours, { n: h })}</option>`).join("")}</select></div>
       <div class="switch mid"><div class="txt"><b>${t.s.maxMb}</b></div><select data-num="clip_max_mb" style="width:auto">${[250, 500, 1000, 2000].map((m) => `<option value="${m}" ${s.clip_max_mb === m ? "selected" : ""}>${m >= 1000 ? `${m / 1000} GB` : `${m} MB`}</option>`).join("")}</select></div>
     </div>

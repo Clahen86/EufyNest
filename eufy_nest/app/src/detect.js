@@ -150,7 +150,9 @@ class Detector {
       if (ps.length > crowd.length || (ps.length === crowd.length && ps.length && area > crowd.reduce((a, x) => a + x.area, 0))) { crowd = ps; crowdFrame = frame; }
     });
     const persons = crowd.sort((a, b) => b.area - a.area).map((x) => ({ ...x, frame: crowdFrame }));
-    return { labels: best(hits), frames: hits.length, ms, timeout, track, persons };
+    // every person box per frame (1 a second): gait and body link them into one track per person
+    const personFrames = hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box));
+    return { labels: best(hits), frames: hits.length, ms, timeout, track, persons, personFrames };
   }
 
   /**
@@ -301,6 +303,50 @@ class Detector {
     await this._start();
     const r = await this._ask({ cmd: "animalprint", rgb: rgb.toString("base64"), model: this.animalModel, threads: this.threads }, 60e3);
     return r.ok ? { print: r.print, ms: r.ms } : null;
+  }
+
+  /**
+   * Gait and body: each track's samples (gait.js) -> [{poses: [{t, pts}], ms, perFrame}] per track, or {skipped} when the
+   * machine is busy or too slow (a pose over `budgetMs` a frame: the rest is left out). One clip at a time, lowest priority.
+   */
+  async poses(file, tracks, { budgetMs = 250 } = {}) {
+    const g = require("./gait");
+    if (this.busy()) return { skipped: "busy" };
+    const plans = tracks.map((t) => g.sampleTimes(t));
+    const all = plans.flat();
+    if (!all.length) return { tracks: [] };
+    const t0 = Math.min(...all), t1 = Math.max(...all);
+    const frames = this._gaitFrames ? await this._gaitFrames(file, t0, t1) : await new Promise((ok) => {
+      const n = Math.round((t1 - t0) * g.FPS) + 2, size = g.FW * g.FH * 3;
+      const p = execFile(this.ffmpeg, ["-v", "error", "-ss", String(t0), "-i", file, "-t", String(t1 - t0 + 0.3), "-vf", `fps=${g.FPS},scale=${g.FW}:${g.FH}`,
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: size * (n + 2) }, (err, out) => {
+        if (err || !out) { ok(null); return; }
+        ok(Array.from({ length: Math.floor(out.length / size) }, (_v, i) => out.subarray(i * size, (i + 1) * size)));
+      });
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    });
+    if (!frames || !frames.length) return { skipped: "no frames" };
+    const out = [];
+    for (let k = 0; k < tracks.length; k++) {
+      const crops = [], backs = [];
+      for (const t of plans[k]) {
+        const rgb = frames[Math.min(frames.length - 1, Math.round((t - t0) * g.FPS))];
+        const c = g.cropFor(rgb, g.boxAt(tracks[k], t));
+        crops.push(c.rgb); backs.push({ t, back: c.back });
+      }
+      let r;
+      if (this._poseInfer) r = await this._poseInfer(crops);
+      else {
+        await this._start();
+        r = await this._ask({ cmd: "pose", rgb: Buffer.concat(crops).toString("base64"), n: crops.length, model: this.poseModel, threads: this.threads }, 120e3);
+      }
+      if (!r || !r.ok) return { skipped: "error", tracks: out };
+      const perFrame = Math.round((r.ms || 0) / Math.max(1, crops.length));
+      out.push({ poses: r.poses.map((pts, i) => ({ t: backs[i].t, pts: pts.map(([y, x, sc]) => { const [py, px] = backs[i].back(y, x); return [py, px, sc]; }) })), ms: r.ms || 0, perFrame });
+      if (perFrame > budgetMs) return { skipped: "slow", perFrame, tracks: out };
+      if (this.busy()) return { skipped: "busy", tracks: out };
+    }
+    return { tracks: out };
   }
 
   /** The person's body (shoulders to knees) as a small picture -> its colour histogram (for "the same clothes today"). */

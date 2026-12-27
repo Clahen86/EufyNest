@@ -53,6 +53,7 @@ class Runtime {
       printer: (frame, box, out) => (this.detectOn && this.detector.animalPrint ? this.detector.animalPrint(frame, box, out) : null) });
     this.pipeline = new Pipeline({ bridge, visits: this.visits, queue: this.queue, store: this.store, detector: this.detector, faces: this.faces });
     this.pipeline.animals = this.animals;
+    this.pipeline.gaitOn = () => !!(this.detectOn && this.s.gait);
     this.visits.animalsOf = (id) => this.animals.of(id);
     this.pipeline.detectOn = () => this.detectOn;
     this.visits.faceNames = (id) => (this.faces.facesOf ? this.faces.facesOf(id).map((f) => f.name || null) : []);

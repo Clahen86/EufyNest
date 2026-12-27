@@ -401,6 +401,7 @@ class Ui {
         rt.visits.people(raw.id, people.length ? people : [to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }]);
         if (rt.visits.teachable && rt.faces.teachable) rt.visits.teachable(raw.id, rt.faces.teachable(raw.id));
         result = { removed: out.removed, taught: !!out.taught };
+        if (rt.pipeline && rt.pipeline.unlearnHints && args.from) rt.pipeline.unlearnHints(raw.id, String(args.from));  // (every clue from this visit)
         if (to && rt.pipeline && rt.pipeline.learnHints) rt.pipeline.learnHints(raw.id, to);
         api.uiAction("corrected", { from: args.from || null, to: out.taught ? to : null }).catch(() => {});  // (its counts)
       } else if (action === "delete_print") {

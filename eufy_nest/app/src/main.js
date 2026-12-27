@@ -132,6 +132,8 @@ async function main() {
   // the plate reader's context: Home Assistant's country (its plate format) and the saved plates (a read one letter off snaps)
   rt.pipeline.context = () => ({ country: (api.mirror || {}).country || null, saved: ((api.mirror || {}).cars || []).map((c) => c.plate).filter(Boolean),
                                  household: settings.get().household || [],
+                                 // who is home now (the integration's trackers): someone home is less likely the one arriving
+                                 home: Object.entries((api.mirror || {}).presence || {}).filter(([, p]) => p && p.home).map(([n]) => n),
                                  aliases: Object.fromEntries(((api.mirror || {}).cars || []).flatMap((c) => (c.aliases || []).map((a) => [a, c.plate]))) });
   // a plate's text is kept in visits.json only for saved cars (an unknown plate stays in memory, as always)
   rt.visits.keepPlate = (p) => ((api.mirror || {}).cars || []).some((c) => c.plate === p);
