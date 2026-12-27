@@ -6,6 +6,12 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.17.1 – 2026-12-27
+- Several people in one picture each get their face: every person in the frame is looked at (not only the largest), and the whole frame is searched for faces too – someone at the edge or half outside the picture is found
+- The same person seen by two cameras is one face, not two; and each name appears once on a visit (your own answer wins)
+- You can see who is who: each name has a small picture of the face it belongs to, and the visit shows every face with its name (or "Unknown") – tap one to name or correct it
+- "Add person" on every visit: pick a face, or just add a name to the visit without one (nothing is learnt then)
+
 ## 0.17.0 – 2026-12-27
 - More about each saved car after a lookup: variant, fuel, engine power (kW and hp), engine size, first registration, body, doors and seats, weights, towbar and the last inspection with its mileage. Never the VIN
 - Cars are compact rows ("white Tesla Model 3 Long Range (2021) · Electric"); tapping one shows everything, the next inspection (Denmark: 4 years after first registration, then every 2 – a warning within 60 days), its buttons and last visits

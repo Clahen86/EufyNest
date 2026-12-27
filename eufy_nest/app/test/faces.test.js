@@ -73,8 +73,9 @@ test("a mocked CompreFace: the crop is sent with the key, the name comes back", 
   assert.equal(s.sent.length, 1);
   assert.match(s.sent[0].url, /^http:\/\/cf:8000\/api\/v1\/recognition\/recognize/);
   assert.equal(s.sent[0].opts.headers["x-api-key"], "k");
-  await s.faces.clip("v1", "CAM1", [HIT, HIT, HIT, HIT, HIT, HIT]);
-  assert.equal(s.sent.length, 5, "never more than 5 per visit");
+  const many = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6].map((x, k) => ({ ...HIT, area: 0.05 - k * 0.001, box: [0.1, x, 0.6, x + 0.08] }));
+  await s.faces.clip("v1", "CAM1", many);
+  assert.equal(s.sent.length, 5, "never more than 5 per visit (6 people in the picture)");
 });
 
 test("privacy: nothing sent when faces are off, or this camera's switch is off; Eufy's names ignored then too", async () => {

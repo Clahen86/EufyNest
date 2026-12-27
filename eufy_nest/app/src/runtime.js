@@ -46,7 +46,8 @@ class Runtime {
     this.queue.on("failed", (j, e) => log(`clip ${j.sn.slice(-4)} failed: ${e && e.message}`));
     this.detector = makeDetector ? makeDetector() : new Detector({ model: process.env.MODEL || "/app/model/ssd_mobilenet_v1_12.onnx" });
     this.faces = new Faces({ dataDir, store: this.store, printer: (f) => (this.detectOn ? this.detector.faceprint(f) : null), bank: new FaceBank(dataDir),
-      clipFace: (clip, out) => (this.detectOn && this.detector.faceFromClip ? this.detector.faceFromClip(clip, out) : null) });
+      clipFace: (clip, out) => (this.detectOn && this.detector.faceFromClip ? this.detector.faceFromClip(clip, out) : null),
+      allFaces: (pic, cropPath) => (this.detectOn && this.detector.facesInImage ? this.detector.facesInImage(pic, cropPath) : null) });
     this.pipeline = new Pipeline({ bridge, visits: this.visits, queue: this.queue, store: this.store, detector: this.detector, faces: this.faces });
     this.pipeline.detectOn = () => this.detectOn;
     const { Hints } = require("./hints");

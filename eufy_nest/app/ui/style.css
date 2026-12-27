@@ -168,3 +168,11 @@ a{color:var(--accent)}
 .plate.big{display:inline-block;font-size:18px;margin-top:8px}
 .inspect{margin-top:10px;font-size:14px}
 .inspect.warn{color:var(--warn);font-weight:600}
+.chipface{width:18px;height:18px;border-radius:50%;object-fit:cover;vertical-align:-4px;margin:0 4px 0 -4px;border:1.5px solid var(--card)}
+.chipface+.chipface{margin-left:-10px}
+.facerow{display:flex;gap:10px;margin-top:10px;overflow-x:auto;padding-bottom:2px}
+.vface{display:flex;flex-direction:column;align-items:center;gap:4px;border:0;background:none;padding:0;min-height:0;width:64px;flex:none}
+.vface img{width:56px;height:56px;border-radius:50%;object-fit:cover;background:#000;border:2px solid var(--line)}
+.vface span{font-size:12px;font-weight:600;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vface span.unk{color:var(--warn)}
+.facebtn.noface{display:grid;place-items:center;background:var(--bg);color:var(--muted);font-size:12px;font-weight:600;padding:4px;text-align:center}

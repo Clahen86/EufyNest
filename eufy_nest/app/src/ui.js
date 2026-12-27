@@ -291,6 +291,14 @@ class Ui {
         settings.set({ [keyname]: key });
         api.settingsChanged();
         result = { ok: true };
+      } else if (action === "add_name") {
+        // a person on the visit without a face (behind the camera, turned away): their name only - nothing is learnt
+        const raw = rt.visits.raw ? rt.visits.raw(String(args.visit || "")) : null;
+        const name = String(args.name || "").trim().slice(0, 60);
+        if (!raw || !name) throw Object.assign(new Error("no visit or name"), { code: "no_visit" });
+        rt.visits.people(raw.id, [...(raw.people || []), { name, source: "manual", confidence: 1, maybe: false }]);
+        if (rt.pipeline && rt.pipeline.learnHints) rt.pipeline.learnHints(raw.id, name);
+        result = { added: true };
       } else if (action === "correct") {
         // "Not <name>?": what this visit taught them is taken back; the right one taught (or nobody: unknown)
         const raw = rt.visits.raw ? rt.visits.raw(String(args.visit || "")) : null;

@@ -12,6 +12,22 @@ const { labelsOf, ORDER } = require("./labels");
 
 const BIG_ENOUGH = 0.02;  // a detected thing's box this share of the frame: its frame is a better picture than Eufy's (a person 20 m away on a real clip: 4 %)
 
+/**
+ * Each name once on a visit (it came as "Dennis, manual" and "Dennis, builtin"): the person's own answer wins, then a sure
+ * one over a "maybe", then the more confident. Unknown faces stay, one each.
+ */
+function dedupePeople(people) {
+  const out = [], at = new Map();
+  const rank = (p) => (p.source === "manual" ? 3 : p.maybe ? 1 : 2) * 10 + (p.confidence || 0);
+  for (const p of people || []) {
+    if (!p || !p.name) { out.push(p); continue; }
+    if (!at.has(p.name)) { at.set(p.name, out.length); out.push(p); continue; }
+    const i = at.get(p.name);
+    if (rank(p) > rank(out[i])) out[i] = p;
+  }
+  return out;
+}
+
 class Visits extends EventEmitter {
   constructor({ gapMs = 90e3, keep = 30, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, info = () => ({}), file = null } = {}) {
     super();
@@ -149,7 +165,7 @@ class Visits extends EventEmitter {
   people(visitId, people) {
     const v = this.recent.find((x) => x.id === visitId);
     if (!v || !people) return;
-    v.people = people;
+    v.people = dedupePeople(people);
     this.emit("visit", this.view(v));
   }
 
@@ -219,4 +235,4 @@ class Visits extends EventEmitter {
   stop() { if (this.timer) this.clearTimer(this.timer); if (this._saveT) clearTimeout(this._saveT); }
 }
 
-module.exports = { Visits };
+module.exports = { Visits, dedupePeople };

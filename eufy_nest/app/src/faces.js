@@ -101,8 +101,9 @@ class Faces {
   /**
    * @param {object} opts  store (ClipStore), ffmpeg, fetchFn (tests), cropFn (tests: (frameFile, box, out) -> bool)
    */
-  constructor({ store, ffmpeg = "ffmpeg", fetchFn = fetch, cropFn = null, printer = null, bank = null, clipFace = null, dataDir = null } = {}) {
+  constructor({ store, ffmpeg = "ffmpeg", fetchFn = fetch, cropFn = null, printer = null, bank = null, clipFace = null, dataDir = null, allFaces = null } = {}) {
     this.store = store;
+    this.allFaces = allFaces;  // (picture, cropPath(i)) -> [{print, size, crop}] every face in a picture (YuNet + SFace)
     this.clipFace = clipFace;  // (clip file, crop out) -> {print, size} | null: a face from the clip's whole frames (the fallback)
     this.printer = printer;  // crop file -> {print, score, size} | null (the built-in engine: YuNet + SFace)
     this.bank = bank;        // FaceBank: the taught people's prints
@@ -142,11 +143,42 @@ class Faces {
   }
 
   /** A face found on the visit: its crop and (built-in) print kept together - so the one tapped is the one taught. */
-  _push(v, crop, print, front = false) {
-    if (v.faces.some((f) => f.crop === crop)) return;
-    const f = { crop, print: print || null };
+  _push(v, crop, print, front = false, size = 0, matched = null) {
+    if (v.faces.some((f) => f.crop === crop)) return false;
+    // the same person seen twice (two clips, the person box and the whole frame): one face - the larger kept
+    if (print) {
+      const same = v.faces.find((f) => f.print && cosine(f.print, print) >= this.cfg.builtin_threshold);
+      if (same) {
+        if (size > (same.size || 0)) { same.crop = crop; same.print = print; same.size = size; }
+        if (matched && !same.matched) same.matched = matched;
+        return false;
+      }
+    }
+    const f = { crop, print: print || null, size: size || 0, matched: matched || null };
     if (front) { v.faces.unshift(f); v.crops.unshift(crop); if (print) v.prints.unshift(print); }
     else { v.faces.push(f); v.crops.push(crop); if (print) v.prints.push(print); }
+    return true;
+  }
+
+  /**
+   * The whole best frame searched for faces too (resized, all of them): a face at the edge of the picture, or one whose
+   * person box was cut off, is found. Merged with the crop faces - the same person only once.
+   */
+  async wholeFrame(visit, sn, frameFile) {
+    if (!visit || !this.allFaces || !this.useBuiltin() || (sn && !this.allowed(sn)) || !frameFile || !fs.existsSync(frameFile)) return 0;
+    const base = path.basename(frameFile, ".jpg");
+    const found = await this.allFaces(frameFile, (i) => this.store.file(`${base}-whole-${i}`, "jpg"));
+    const v = this._v(visit);
+    let n = 0;
+    for (const f of found || []) {
+      if (f.size < MIN_FACE) { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } continue; }
+      const m = matchPrint(f.print, this.bank.people, this.cfg.builtin_threshold);
+      if (this._push(v, path.basename(f.crop, ".jpg"), f.print, false, f.size, m && !m.maybe ? m.name : null)) {
+        v.matches.push({ builtin: m });
+        n += 1;
+      } else { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } }
+    }
+    return n;
   }
 
   _usable(v) {
@@ -154,7 +186,7 @@ class Faces {
   }
 
   /** The visit's usable faces (at most 3): one thumbnail each on "Who is it?" - tap one, then the name. */
-  facesOf(visit) { return this._usable(this.byVisit.get(visit)).slice(0, MAX_FACES).map((f, i) => ({ i, crop: f.crop, name: f.name || null })); }
+  facesOf(visit) { return this._usable(this.byVisit.get(visit)).slice(0, MAX_FACES).map((f, i) => ({ i, crop: f.crop, name: f.name || f.matched || null })); }
 
   /** A face's name on this visit (the one taught to it, or corrected): set, or cleared with null. */
   nameFace(visit, faceIndex, name) {
@@ -189,20 +221,29 @@ class Faces {
   async clip(visit, sn, hits) {
     if (!visit || !this.allowed(sn) || !(this.useBuiltin() || this.useCf())) return null;
     const v = this._v(visit);
+    const seenBoxes = new Set();
     for (const h of pickCrops(hits, MAX_CROPS - v.sent)) {
-      const out = this.store.file(`${h.file}-face`, "jpg");
+      // (several people in one frame: a crop each - named by its box, so they don't overwrite each other)
+      const key = `${h.file}|${(h.box || []).map((x) => Math.round(x * 50)).join(",")}`;
+      if (seenBoxes.has(key)) continue;
+      seenBoxes.add(key);
+      const name = v.faces.some((f) => f.crop === `${h.file}-face`) || seenBoxes.size > 1 ? `${h.file}-face-${Math.round((h.box || [0, 0])[1] * 1000)}` : `${h.file}-face`;
+      const out = this.store.file(name, "jpg");
       if (!out || !(await this.crop(this.store.file(h.file, "jpg"), h.box, out))) continue;
       v.sent += 1;
       const r = {};
-      let print = null;
+      let print = null, size = 0;
       if (this.useBuiltin()) {
         const fp = await this.printer(out);
         if (fp && fp.size >= MIN_FACE) {
           print = fp.print;  // (memory only - written to the bank only if someone names it: teach)
+          size = fp.size;
           r.builtin = matchPrint(fp.print, this.bank.people, this.cfg.builtin_threshold);
         }
       }
-      this._push(v, `${h.file}-face`, print);
+      if (!this._push(v, name, print, false, size, r.builtin && !r.builtin.maybe ? r.builtin.name : null) && print) {
+        continue;  // (the same person as a face already on this visit: not counted twice)
+      }
       if (this.useCf()) r.cf = await this.recognize(out);
       if (r.builtin !== undefined || r.cf !== undefined) v.matches.push(r);
     }
@@ -217,7 +258,7 @@ class Faces {
     const v = this.byVisit.get(visit);
     if (!this.useBuiltin() && !this.useCf()) return false;
     // (0.16.0: as long as any face is still without a name - the others can be named too)
-    return this._usable(v).some((f) => !f.name);
+    return this._usable(v).some((f) => !f.name && !f.matched);
   }
 
   /**

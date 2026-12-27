@@ -185,3 +185,43 @@ test("several faces: each face teaches only its own name, the visit stays teacha
   assert.equal(s.bank.names().Alpha, 1);
   assert.deepEqual(s.faces.facesOf("v1").map((f) => f.name), ["Gamma", "Alpha"]);
 });
+
+// ---- 0.17.1: every person in the frame, the whole frame, the same person once ----
+
+test("regression 0.17.1: two people in one frame give two faces and two names", async () => {
+  const prints = { left: print(31), right: print(77) };  // (two different people: their prints far apart)
+  const s = setup();
+  s.bank.add("Anna", prints.left);
+  s.bank.add("Bo", prints.right);
+  fs.writeFileSync(s.store.file("v1-0002-1-persons", "jpg"), "frame");
+  // the frame where most people are: both boxes (0.17.0 sent only the largest)
+  const both = [{ area: 0.05, box: [0.2, 0.05, 0.9, 0.3], file: "v1-0002-1-persons" }, { area: 0.04, box: [0.2, 0.6, 0.9, 0.85], file: "v1-0002-1-persons" }];
+  let k = 0;
+  s.faces.printer = async () => ({ print: k++ === 0 ? prints.left : prints.right, score: 0.9, size: 90 });
+  const people = await s.faces.clip("v1", "CAM1", both);
+  assert.equal(s.faces.facesOf("v1").length, 2, "two faces");
+  assert.deepEqual(people.map((p) => p.name).sort(), ["Anna", "Bo"], "two names");
+  assert.deepEqual(s.faces.facesOf("v1").map((f) => f.name).sort(), ["Anna", "Bo"], "each face knows whose it is (for the chips)");
+});
+
+test("the same person on two clips (doorbell and front door) is one face; the whole frame adds a face at the edge", async () => {
+  const anna = print(31), edge = print(77);
+  const s = setup({ printer: async () => ({ print: anna, score: 0.9, size: 80 }) });
+  await s.faces.clip("v1", "CAM1", [HIT]);
+  fs.writeFileSync(s.store.file("v1-0003-1-person", "jpg"), "jpg");
+  s.faces.printer = async () => ({ print: normalize(anna.map((x, i) => x + (i % 7 === 0 ? 0.02 : 0))), score: 0.9, size: 120 });
+  await s.faces.clip("v1", "CAM2", [{ ...HIT, file: "v1-0003-1-person" }]);
+  assert.equal(s.faces.facesOf("v1").length, 1, "one face, not two");
+  // the whole best frame: the person at the edge whose box was cut off
+  fs.writeFileSync(s.store.file("v1-0003-1-persons", "jpg"), "frame");
+  s.faces.allFaces = async (_pic, cropPath) => [anna, edge].map((p, i) => { const c = cropPath(i); fs.writeFileSync(c, "c"); return { print: p, size: 90, crop: c }; });
+  assert.equal(await s.faces.wholeFrame("v1", "CAM1", s.store.file("v1-0003-1-persons", "jpg")), 1, "only the new face");
+  assert.equal(s.faces.facesOf("v1").length, 2);
+});
+
+test("each name once on a visit - the person's own answer wins", () => {
+  const { dedupePeople } = require("../src/visits");
+  assert.deepEqual(dedupePeople([{ name: "Dennis", source: "builtin", confidence: 0.97 }, { name: "Dennis", source: "manual", confidence: 1 }, { name: null }]),
+    [{ name: "Dennis", source: "manual", confidence: 1 }, { name: null }]);
+  assert.deepEqual(dedupePeople([{ name: "Bo", maybe: true }, { name: "Bo", source: "builtin", confidence: 0.6 }]).map((p) => p.maybe || false), [false]);
+});

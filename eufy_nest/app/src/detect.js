@@ -141,7 +141,15 @@ class Detector {
     s.last_ms = ms;
     s.avg_ms = Math.round(s.avg_ms == null ? ms : s.avg_ms * 0.8 + ms * 0.2);
     s.per_frame_ms = hits.length ? Math.round(inferMs / hits.length) : s.per_frame_ms;
-    return { labels: best(hits), frames: hits.length, ms, timeout, track };
+    // every person in the frame where most people are (several at the door: each one's box - not only the largest)
+    let crowdFrame = -1, crowd = [];
+    hits.forEach((h, frame) => {
+      const ps = h.filter((x) => x.label === "person");
+      const area = ps.reduce((a, x) => a + x.area, 0);
+      if (ps.length > crowd.length || (ps.length === crowd.length && ps.length && area > crowd.reduce((a, x) => a + x.area, 0))) { crowd = ps; crowdFrame = frame; }
+    });
+    const persons = crowd.sort((a, b) => b.area - a.area).map((x) => ({ ...x, frame: crowdFrame }));
+    return { labels: best(hits), frames: hits.length, ms, timeout, track, persons };
   }
 
   /**

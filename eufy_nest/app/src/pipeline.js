@@ -130,9 +130,30 @@ class Pipeline {
     }
     const v = clip.visit ? this.visits.detected(clip.visit, clip.sn, res) : null;
     if (v && this.plates && res.labels && res.labels.car) await this._plate(v, clip.sn, file, res.labels.car, false);
-    if (v && this.faces && res.labels && res.labels.person && res.labels.person.file) {
-      const people = await this.faces.clip(v.id, clip.sn, [res.labels.person]);
-      if (people) this.visits.people(v.id, people);
+    if (v && this.faces && res.labels && res.labels.person) {
+      // every person in the frame where most people are (not only the largest box), and that frame's own faces too:
+      // several people at the door each get a face - the same person only once (faces.js)
+      const hits = res.labels.person.file ? [res.labels.person] : [];
+      const crowd = res.persons || [];
+      let crowdFile = null;
+      if (crowd.length && this.store) {
+        crowdFile = `${clip.id}-persons`;
+        const out = this.store.file(crowdFile, "jpg");
+        if (out && await this.detector.saveFrame(file, crowd[0].frame, out)) hits.push(...crowd.map((h) => ({ ...h, file: crowdFile })));
+        else crowdFile = null;
+      }
+      if (hits.length) {
+        const people = await this.faces.clip(v.id, clip.sn, hits);
+        if (people) this.visits.people(v.id, people);
+      }
+      if (crowdFile && this.faces.wholeFrame) {
+        await this.faces.wholeFrame(v.id, clip.sn, this.store.file(crowdFile, "jpg"));
+        const people = this.faces.people(v.id);
+        if (people && people.length) this.visits.people(v.id, people);
+      }
+      // (no names in the log)
+      const fs_ = this.faces.facesOf ? this.faces.facesOf(v.id) : [];
+      console.log(`clip of visit ${v.id}: ${Math.max(crowd.length, hits.length ? 1 : 0)} persons, ${fs_.length} faces (${fs_.filter((f) => f.name).length} known)`);
     }
     // no usable face yet, but someone was there (our detection or Eufy's own flag - at night ours often sees nobody):
     // the clip's whole frames searched for a face. Teach buttons only once there is one.

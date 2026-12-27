@@ -27,6 +27,7 @@ const T = {
     itsWho: "Hvem er det?", itsX: "Det er {n}", taught: "Lært: {n} ✓", newPerson: "Ny person…", noFace: "Kunne ikke finde et ansigt i klippet.",
     addPhoto: "Tilføj billede", photoBusy: "Lærer billede {i} af {n} …", photoDone: "{k} af {n} lært", photoNone: "Intet tydeligt ansigt i billedet",
     photoWhich: "Hvilket ansigt?", photoNoneOf: "Ingen af dem", photoBig: "Billedet er for stort (højst 10 MB)", photoBad: "Filen kunne ikke læses som et billede",
+    addPersonVisit: "Tilføj person", noFaceOpt: "Uden ansigt", unknownShort: "Ukendt",
     notX: "Ikke {n}?", pickFace: "Tryk på ansigtet – så navnet:", unknownBtn: "Ukendt",
     correctTxt: "Det, der blev lært om {n} fra dette besøg, fjernes. Vælg det rigtige navn.", corrected: "Rettet – ikke {n}",
     delPrintAsk: "Slette dette billede? Det, der blev lært fra det, glemmes.",
@@ -131,6 +132,7 @@ const T = {
     itsWho: "Who is it?", itsX: "It's {n}", taught: "Learnt: {n} ✓", newPerson: "New person…", noFace: "Couldn't find a face in the clip.",
     addPhoto: "Add picture", photoBusy: "Learning picture {i} of {n} …", photoDone: "{k} of {n} learnt", photoNone: "No clear face in the picture",
     photoWhich: "Which face?", photoNoneOf: "None of them", photoBig: "The picture is too big (at most 10 MB)", photoBad: "The file couldn't be read as a picture",
+    addPersonVisit: "Add person", noFaceOpt: "No face", unknownShort: "Unknown",
     notX: "Not {n}?", pickFace: "Tap the face – then the name:", unknownBtn: "Unknown",
     correctTxt: "What was learnt about {n} from this visit is removed. Pick the right name.", corrected: "Corrected – not {n}",
     delPrintAsk: "Delete this picture? What was learnt from it is forgotten.",
@@ -350,12 +352,15 @@ function visitWho(v) {
   if ((v.kinds || []).includes("person")) labels.add("person");
   const tags = [];
   const sureNames = [...new Set((people || []).filter((p) => p.name && !p.maybe).map((p) => p.name))];
+  // which face got which name: a small round picture of that face in the name's chip
+  const fi = (n) => (v.face_names || []).indexOf(n);
+  const face = (n) => (fi(n) >= 0 ? `<img class="chipface" alt="" src="api/face/${esc(v.id)}.jpg?i=${fi(n)}">` : "");
   if (sureNames.length > 1) {
-    // several people: "Anna og Bo", "Anna, Bo og Cy"
-    tags.push(`<span class="tag">${esc(joinNames(sureNames))}</span>`);
+    // several people: "Anna og Bo", "Anna, Bo og Cy" - their faces before the names
+    tags.push(`<span class="tag">${sureNames.map(face).join("")}${esc(joinNames(sureNames))}</span>`);
     for (const p of people.filter((x) => !x.name || x.maybe)) tags.push(p.name ? `<span class="tag warn">${p.source === "hints" ? t.likely : t.maybe} ${esc(p.name)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
   } else if (people && people.length) {
-    for (const p of people) tags.push(p.name ? `<span class="tag ${p.maybe ? "warn" : ""}">${p.maybe ? `${p.source === "hints" ? t.likely : t.maybe} ` : ""}${esc(p.name)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
+    for (const p of people) tags.push(p.name ? `<span class="tag ${p.maybe ? "warn" : ""}">${p.maybe ? "" : face(p.name)}${p.maybe ? `${p.source === "hints" ? t.likely : t.maybe} ` : ""}${esc(p.name)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
   } else if (labels.has("person")) tags.push(`<span class="tag">${t.person}</span>`);
   for (const c of v.cars || []) tags.push(`<span class="tag">${c.name ? esc(c.name) : !c.plate ? `${t.carUnknown}${c.colour && t.colours[c.colour] ? ` (${t.colours[c.colour]})` : ""}` : t.car}</span>`);
   if (labels.has("car") && !(v.cars || []).length) tags.push(`<span class="tag">${t.car}</span>`);
@@ -480,10 +485,15 @@ function openVisit(vid, clipIndex = 0) {
     : v.picture_ready ? `<img class="vpic" alt="" src="api/visit/${esc(v.id)}.jpg">` : "";
   const seg = clips.length > 1 ? `<div class="seg">${clips.map((c, k) => `<button class="${k === i ? "on" : ""}" data-vclip="${k}" data-vid="${esc(v.id)}">${esc(camName(c.sn) || `${t.clip} ${k + 1}`)}</button>`).join("")}</div>` : "";
   const sure = [...new Set((v.people || []).filter((p) => p.name && !p.maybe).map((p) => p.name))];
+  // every face found: its name (or "Ukendt") under it - tap it to name or correct that face
+  const fnames = v.face_names || [];
+  const facesRow = fnames.length ? `<div class="facerow">${fnames.map((n, k) => `<button class="vface" data-vface="${k}" data-vid="${esc(v.id)}" data-fname="${esc(n || "")}">
+      <img alt="" src="api/face/${esc(v.id)}.jpg?i=${k}"><span class="${n ? "" : "unk"}">${n ? esc(n) : t.unknownShort}</span></button>`).join("")}</div>` : "";
   const acts = [isUnknown(v) && (v.teachable || S.settings.faces) ? `<button class="primary" data-who="${esc(v.id)}">${t.itsWho}</button>` : "",
+    `<button data-addperson="${esc(v.id)}">${t.addPersonVisit}</button>`,
     ...sure.map((nm) => `<button data-notname="${esc(v.id)}" data-name="${esc(nm)}">${fmt(t.notX, { n: nm })}</button>`),
     clips.length || v.picture_ready ? `<button class="danger" data-delvisit="${esc(v.id)}">${t.delVisitSheet}</button>` : ""].join("");
-  $("#sheet").innerHTML = `<div class="panel vsheet">${media}${seg}
+  $("#sheet").innerHTML = `<div class="panel vsheet">${media}${seg}${facesRow}
     <div class="vmeta"><b>${dayLabel(v.start)} ${hhmm(v.start)}</b><div class="muted vpath">${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div>
       <div class="chips" style="margin-top:6px">${visitWho(v)}</div>${v.deleted ? `<div class="muted small">${t.clipDeleted}</div>` : ""}
       ${(v.cars || []).length ? `<div class="carbtns">${v.cars.map((c, k) => `<button data-vcar="${k}" data-vid="${esc(v.id)}">${esc(carLabel(c))} · ${t.fixPlate}</button>`).join("")}</div>` : ""}</div>
@@ -892,25 +902,28 @@ async function setProp(sn, name, value) {
 
 /* ---------- "Who is it?": the visit's face and every name (the notification's "Vælg…" opens here) ---------- */
 
-let who = { vid: null, face: 0, correct: null };
-function openWho(vid, correct = null, keepFace = null) {
+let who = { vid: null, face: 0, correct: null, add: false };
+function openWho(vid, correct = null, keepFace = null, add = false) {
   const v = S.visits.find((x) => x.id === vid);
   const sheet = $("#sheet");
   if (!v) { toast(t.visitGone); return; }
   const fnames = v.face_names || [];
   // the face being named: the one asked about, else the first still without a name
   const first = correct ? Math.max(0, fnames.indexOf(correct)) : Math.max(0, fnames.findIndex((x) => !x));
-  who = { vid, face: who.vid === vid && keepFace !== null ? keepFace : first, correct };
+  // (adding a person: the first face without a name, else none - a name only on the visit)
+  const firstFree = fnames.findIndex((x) => !x);
+  who = { vid, face: keepFace !== null ? keepFace : add ? firstFree : first, correct, add };
   const names = (S.settings.household || []).filter((n) => n !== correct);
   const n = Math.max(1, v.faces || 0);
   // one picture per face found (up to 5): tap the face, then the name - a named face shows its name and a tick
-  const faces = n > 1 ? `<p class="muted small" style="margin:0 0 6px">${t.pickFace}</p><div class="facepick">${Array.from({ length: Math.min(5, n) }, (_x, i) =>
-    `<button class="facebtn ${i === who.face ? "sel" : ""} ${fnames[i] ? "named" : ""}" data-face="${i}"><img alt="" src="api/face/${esc(v.id)}.jpg?i=${i}">${fnames[i] ? `<span class="fname">${OK}${esc(fnames[i])}</span>` : ""}</button>`).join("")}</div>`
+  const faces = n > 1 || add ? `<p class="muted small" style="margin:0 0 6px">${t.pickFace}</p><div class="facepick">${Array.from({ length: Math.min(5, v.faces || 0) }, (_x, i) =>
+    `<button class="facebtn ${i === who.face ? "sel" : ""} ${fnames[i] ? "named" : ""}" data-face="${i}"><img alt="" src="api/face/${esc(v.id)}.jpg?i=${i}">${fnames[i] ? `<span class="fname">${OK}${esc(fnames[i])}</span>` : ""}</button>`).join("")}
+    ${add ? `<button class="facebtn noface ${who.face === -1 ? "sel" : ""}" data-face="-1"><span>${t.noFaceOpt}</span></button>` : ""}</div>`
     : `<img class="face" alt="" src="api/face/${esc(v.id)}.jpg" onerror="this.style.display='none'">`;
-  sheet.innerHTML = `<div class="panel"><h3>${correct ? fmt(t.notX, { n: correct }) : t.itsWho}</h3>
-    <div class="row" style="align-items:flex-start;gap:14px">${n > 1 ? "" : faces}
+  sheet.innerHTML = `<div class="panel"><h3>${correct ? fmt(t.notX, { n: correct }) : add ? t.addPersonVisit : t.itsWho}</h3>
+    <div class="row" style="align-items:flex-start;gap:14px">${n > 1 || add ? "" : faces}
       <div class="grow muted small">${clock(v.start)}<br>${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div></div>
-    ${n > 1 ? faces : ""}
+    ${n > 1 || add ? faces : ""}
     ${v.teachable ? "" : `<p class="muted small">${t.noFaceHere}</p>`}
     ${correct ? `<p class="muted small">${fmt(t.correctTxt, { n: correct })}</p>` : ""}
     <div id="whomsg" class="whomsg" hidden></div>
@@ -929,9 +942,11 @@ async function teachFromSheet(vid, name, isNew) {
     const args = { visit: vid, name, new: isNew, face: who.vid === vid ? who.face : 0 };
     const r = who.correct && who.vid === vid
       ? await api("api/action", { method: "POST", body: JSON.stringify({ action: "correct", args: { visit: vid, from: who.correct, to: name || null, face: args.face } }) })
-      : await api("api/action", { method: "POST", body: JSON.stringify({ action: "teach", args }) });
+      : who.add && who.vid === vid && who.face === -1
+        ? await api("api/action", { method: "POST", body: JSON.stringify({ action: "add_name", args: { visit: vid, name } }) })  // (a name only - nothing learnt)
+        : await api("api/action", { method: "POST", body: JSON.stringify({ action: "teach", args }) });
     S = r.state;
-    const named = r.result && (r.result.named || (who.correct && !r.result.taught && name));
+    const named = r.result && (r.result.named || r.result.added || (who.correct && !r.result.taught && name));
     const text = who.correct && !name ? fmt(t.corrected, { n: who.correct }) : fmt(named ? t.namedOnly : t.taught, { n: name });
     render();
     // several faces: the sheet stays - the named one gets its tick, the next one without a name is chosen; all named: closed
@@ -1090,6 +1105,8 @@ document.addEventListener("click", async (ev) => {
   if (d.live) { openLive(d.live); return; }
   if ("close" in d) { closeSheet(); return; }
   if (d.vclip !== undefined && d.vid) { openVisit(d.vid, Number(d.vclip)); const p = $("#vplayer"); if (p) p.play().catch(() => {}); return; }
+  if (d.addperson) { openWho(d.addperson, null, null, true); return; }
+  if (d.vface !== undefined && d.vid) { const k = Number(d.vface); if (d.fname) openWho(d.vid, d.fname, k); else openWho(d.vid, null, k); return; }
   if (d.who) { openWho(d.who); return; }
   if (d.notname) { openWho(d.notname, d.name); return; }
   if (d.face !== undefined && el.classList.contains("facebtn")) {

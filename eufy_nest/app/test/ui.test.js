@@ -466,3 +466,12 @@ test("a visit's car corrected: a saved car gets its name and the misread is reme
   assert.equal(r.body.result.conflict, true, "asked first before a merge");
   await s.ui.close();
 });
+
+test("'Add person' on a visit without a face: the name goes on the visit, nothing is learnt", async () => {
+  const s = await serve();
+  const r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "add_name", args: { visit: "v-0002", name: "Ida" } }) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.state.visits.find((v) => v.id === "v-0002").people.map((p) => p.name), ["Anna", "Ida"]);
+  assert.ok(!s.api.actions.some((a) => a[0] === "teach"), "nothing taught");
+  await s.ui.close();
+});
