@@ -189,3 +189,34 @@ def test_unreadable_plate_with_its_colour_and_a_likely_saved_car():
     assert text("da", v, cars) == "Bil, ukendt plade (hvid) – sandsynligvis Mors bil ved Indkørsel"
     v["cars"][0]["colour"] = "red"
     assert text("en", v, p.cars_of(v)) == "Car, plate unknown (red) at Indkørsel", "no saved red car: no guess"
+
+
+async def test_0160_the_apps_key_wins_and_a_working_key_looks_up_cars_without_make(hass, addon, aioclient_mock):
+    """0.16.0: the key typed on the app's page (its settings) is used, tested first; then saved cars without a make are looked up."""
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.eufy_nest.const import DOMAIN
+
+    hass.config.country = "DK"
+    entry = MockConfigEntry(domain=DOMAIN, data={"host": "127.0.0.1", "port": 8765, "token": "k" * 48}, unique_id=DOMAIN,
+                            options={"addon_settings_adopted": True, "plates": True, "motorapi_key": "old"})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    a = addon.instances[-1]
+    plates = entry.runtime_data.plates
+    assert plates.key("motorapi_key") == "old"
+    a.addon_settings = {**(a.addon_settings or {}), "motorapi_key": "from-app"}
+    assert plates.key("motorapi_key") == "from-app", "the app's key wins"
+    plates.saved["AB12345"] = {"name": "Testbil", "looked_up": True}
+    aioclient_mock.get("https://v1.motorapi.dk/vehicles/ZZ99999", status=401)
+    a.push("ui_action", {"event": "ui_action", "ref": "k1", "action": "test_plate_key", "args": {"key": "bad"}})
+    await hass.async_block_till_done()
+    assert ("ui_result", {"ref": "k1", "ok": True, "result": {"ok": False, "keyname": "motorapi_key"}, "error": None}) in a.calls
+    aioclient_mock.clear_requests()
+    aioclient_mock.get("https://v1.motorapi.dk/vehicles/ZZ99999", status=404)
+    aioclient_mock.get("https://v1.motorapi.dk/vehicles/AB12345", json={"make": "Volkswagen", "model": "ID.3", "color": "Grå", "model_year": 2022})
+    a.push("ui_action", {"event": "ui_action", "ref": "k2", "action": "test_plate_key", "args": {"key": "good"}})
+    await hass.async_block_till_done()
+    assert ("ui_result", {"ref": "k2", "ok": True, "result": {"ok": True, "keyname": "motorapi_key"}, "error": None}) in a.calls
+    assert plates.saved["AB12345"].get("make") == "Volkswagen", "looked up at once with the new key"

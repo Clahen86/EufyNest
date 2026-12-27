@@ -196,7 +196,10 @@ class Visits extends EventEmitter {
              people: v.people ? v.people.map((p) => ({ ...p })) : null,
              tracks: (v.tracks || []).map((t) => ({ sn: t.sn, areas: [...t.areas] })),
              cars: (v.cars || []).map((c) => ({ ...c })),
-             teachable: !!v.teachable, deleted: !!v.deleted };
+             teachable: !!v.teachable, deleted: !!v.deleted,
+             // every sure name (several people: "Anna og Bo"); `name` stays the first, for what read only one
+             names: [...new Set((v.people || []).filter((p) => p && p.name && !p.maybe).map((p) => p.name))],
+             name: ((v.people || []).find((p) => p && p.name && !p.maybe) || {}).name || null };
   }
 
   list() { return this.recent.map((v) => this.view(v)); }

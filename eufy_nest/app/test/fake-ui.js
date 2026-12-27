@@ -108,11 +108,21 @@ function make(opts = {}) {
       facesOf: (id) => (id === "v-0001" ? [{ i: 0, crop: "c-0001-face" }, { i: 1, crop: "c-0001-face" }] : []),
       correct: async (vid, from, to, o) => { corrections.push([vid, from, to, o.faceIndex]); return { removed: 1, taught: to ? { subject: to } : null }; },
       teachable: () => true,
+      teachPhoto: async (name, face) => { photos.push([name, face.size, fs.existsSync(face.crop)]); return { subject: name, builtin: true }; },
     },
+    dataDir: dir,
+    // (tests set nextFaces: what the built-in engine finds in an uploaded photo)
+    detector: { facesInImage: async (file, cropPath) => {
+      seenUploads.push(fs.existsSync(file));
+      if (rt.nextFaces === null) return null;
+      return (rt.nextFaces || []).map((size, i) => { const c = cropPath(i); fs.writeFileSync(c, "crop"); return { print: [0.1], size, crop: c }; });
+    } },
     get rtsp() { return settings.get().frigate ? { paths: Object.fromEntries(cams.map((c) => [c.sn, c.name.toLowerCase().replace(/ø/g, "oe")])), creds: { read: { user: "frigate", pass: "x" } }, port: 8554 } : null; },
   };
   const actions = [];
   const corrections = [];
+  const photos = [];
+  const seenUploads = [];
   const gallery = { Anna: [{ id: "pA1aaaa", visit: "v-0002", at: now - 2 * H }, { id: "pA2bbbb", visit: "v-0005", at: now - 26 * H }] };
   const api = {
     mirror: { at: now, language: en ? "en" : "da", country: "DK", frigate: false, host: "homeassistant.local",
@@ -120,7 +130,8 @@ function make(opts = {}) {
               cars: [{ plate: "AB12345", name: en ? "Family car" : "Familiebilen", make: "Volkswagen", model: "ID.3", colour: en ? "Grey" : "Grå", year: 2022 }],
               taught: { Anna: { total: 6, night: 1 }, [en ? "Ben" : "Bo"]: { total: 2, night: 0 } } },
     actions,
-    async uiAction(action, args) { actions.push([action, args]); return {}; },
+    answers: {},  // (tests: what the integration answers per action)
+    async uiAction(action, args) { actions.push([action, args]); return api.answers[action] || {}; },
     settingsChanged() { actions.push(["settings_changed"]); },
   };
   const status = new Status({ dir, store });
@@ -131,7 +142,7 @@ function make(opts = {}) {
   // (the fake's pictures are drawings: served as SVG)
   const orig = ui._file.bind(ui);
   ui._file = (req, res, f, type) => orig(req, res, f, f && f.endsWith(".svg") || (f && f.endsWith(".jpg")) ? "image/svg+xml" : type);
-  return { ui, settings, api, bridge, rt, status, cams, visits, corrections, gallery };
+  return { ui, settings, api, bridge, rt, status, cams, visits, corrections, gallery, photos, seenUploads, dir };
 }
 
 module.exports = { make, scene };

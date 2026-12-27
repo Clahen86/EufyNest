@@ -9,10 +9,12 @@ const T = {
     live: "Live", close: "Luk", liveLeft: "Stopper om {s} sek. for at spare batteriet", liveMains: "Fast strøm – ingen tidsgrænse", liveStart: "Henter live …", liveFailed: "Kameraet svarede ikke. Prøv igen om lidt.", liveNoHa: "Live kan ikke åbnes her. Åbn live fra kortet på dit dashboard.", liveEnded: "Live er stoppet for at spare batteriet.",
     noCams: "Ingen kameraer endnu. Er appen logget ind hos Eufy?",
     all: "Alle", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
-    likely: "sandsynligvis", carUnknown: "Bil, ukendt plade",
+    likely: "sandsynligvis", carUnknown: "Bil, ukendt plade", and: "og",
     colours: { white: "hvid", black: "sort", grey: "grå", red: "rød", blue: "blå", green: "grøn", yellow: "gul", brown: "brun", orange: "orange" },
     person: "Person", car: "Bil", bicycle: "Cykel", motorcycle: "Motorcykel", animal: "Dyr", rang: "ringede på", motion: "Bevægelse", unknown: "Ukendt person", maybe: "måske",
     itsWho: "Hvem er det?", itsX: "Det er {n}", taught: "Lært: {n} ✓", newPerson: "Ny person…", noFace: "Kunne ikke finde et ansigt i klippet.",
+    addPhoto: "Tilføj billede", photoBusy: "Lærer billede {i} af {n} …", photoDone: "{k} af {n} lært", photoNone: "Intet tydeligt ansigt i billedet",
+    photoWhich: "Hvilket ansigt?", photoNoneOf: "Ingen af dem", photoBig: "Billedet er for stort (højst 10 MB)", photoBad: "Filen kunne ikke læses som et billede",
     notX: "Ikke {n}?", pickFace: "Tryk på ansigtet – så navnet:", unknownBtn: "Ukendt",
     correctTxt: "Det, der blev lært om {n} fra dette besøg, fjernes. Vælg det rigtige navn.", corrected: "Rettet – ikke {n}",
     delPrintAsk: "Slette dette billede? Det, der blev lært fra det, glemmes.",
@@ -41,7 +43,8 @@ const T = {
       cams: "Kameraer", alwaysLive: "Altid live", alwaysLiveTxt: "Kun for kameraer på fast strøm – et batteri ville tømmes.",
       role: "Ser", roles: { door: "Døren", outside_in: "Udenfor (kommer hjem mod kameraet)", outside_out: "Udenfor (går ud mod kameraet)", none: "Bruges ikke" },
       keep: "Gem klip i", hours: "{n} timer", maxMb: "Højst", adv: "Avanceret", frigate: "Frigate", compreface: "CompreFace",
-      guide: "Kør guiden igen", log: ["Logniveau", "Debug skriver også hvorfor ting sker i appens log (live, klip der ikke blev fundet). Normalt Info."], rtsp: ["Del kameraerne med Frigate", "Kameraer på fast strøm live, batterikameraer som klip efter hvert besøg."],
+      guide: "Kør guiden igen", keyTitle: "Nøgle til bilopslag", keyHint: "Mærke, model og farve på gemte biler. Gratis nøgle på", keyPh: "Indsæt nøglen",
+      keyOk: "Nøglen virker", keyBad: "Forkert nøgle", log: ["Logniveau", "Debug skriver også hvorfor ting sker i appens log (live, klip der ikke blev fundet). Normalt Info."], rtsp: ["Del kameraerne med Frigate", "Kameraer på fast strøm live, batterikameraer som klip efter hvert besøg."],
     },
     names: { clips: "Hent klip", detect: "Genkend personer, biler og dyr", faces: "Genkend ansigter", plates: "Læs nummerplader", presence: "Hvem er hjemme" },
     st: {
@@ -97,10 +100,12 @@ const T = {
     live: "Live", close: "Close", liveLeft: "Stops in {s} s to save the battery", liveMains: "Mains – no time limit", liveStart: "Getting live …", liveFailed: "The camera didn't answer. Try again in a moment.", liveNoHa: "Live can't be opened here. Open live from the card on your dashboard.", liveEnded: "Live stopped to save the battery.",
     noCams: "No cameras yet. Is the app logged in to Eufy?",
     all: "All", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
-    likely: "probably", carUnknown: "Car, plate unknown",
+    likely: "probably", carUnknown: "Car, plate unknown", and: "and",
     colours: { white: "white", black: "black", grey: "grey", red: "red", blue: "blue", green: "green", yellow: "yellow", brown: "brown", orange: "orange" },
     person: "Person", car: "Car", bicycle: "Bicycle", motorcycle: "Motorcycle", animal: "Animal", rang: "rang the bell", motion: "Motion", unknown: "Unknown person", maybe: "maybe",
     itsWho: "Who is it?", itsX: "It's {n}", taught: "Learnt: {n} ✓", newPerson: "New person…", noFace: "Couldn't find a face in the clip.",
+    addPhoto: "Add picture", photoBusy: "Learning picture {i} of {n} …", photoDone: "{k} of {n} learnt", photoNone: "No clear face in the picture",
+    photoWhich: "Which face?", photoNoneOf: "None of them", photoBig: "The picture is too big (at most 10 MB)", photoBad: "The file couldn't be read as a picture",
     notX: "Not {n}?", pickFace: "Tap the face – then the name:", unknownBtn: "Unknown",
     correctTxt: "What was learnt about {n} from this visit is removed. Pick the right name.", corrected: "Corrected – not {n}",
     delPrintAsk: "Delete this picture? What was learnt from it is forgotten.",
@@ -129,7 +134,8 @@ const T = {
       cams: "Cameras", alwaysLive: "Always live", alwaysLiveTxt: "Only for mains cameras – a battery would be emptied.",
       role: "Watches", roles: { door: "The door", outside_in: "Outside (coming home towards it)", outside_out: "Outside (going out towards it)", none: "Not used" },
       keep: "Keep clips for", hours: "{n} hours", maxMb: "At most", adv: "Advanced", frigate: "Frigate", compreface: "CompreFace",
-      guide: "Run the guide again", log: ["Log level", "Debug also writes why things happen in the app's log (live, clips that weren't found). Normally Info."], rtsp: ["Share the cameras with Frigate", "Mains cameras live, battery cameras as a clip after each visit."],
+      guide: "Run the guide again", keyTitle: "Car lookup key", keyHint: "Make, model and colour of saved cars. A free key at", keyPh: "Paste the key",
+      keyOk: "The key works", keyBad: "Wrong key", log: ["Log level", "Debug also writes why things happen in the app's log (live, clips that weren't found). Normally Info."], rtsp: ["Share the cameras with Frigate", "Mains cameras live, battery cameras as a clip after each visit."],
     },
     names: { clips: "Fetch clips", detect: "Recognise people, cars and animals", faces: "Recognise faces", plates: "Read number plates", presence: "Who is home" },
     st: {
@@ -317,7 +323,12 @@ function visitWho(v) {
   const labels = new Set(v.labels || []);
   if ((v.kinds || []).includes("person")) labels.add("person");
   const tags = [];
-  if (people && people.length) {
+  const sureNames = [...new Set((people || []).filter((p) => p.name && !p.maybe).map((p) => p.name))];
+  if (sureNames.length > 1) {
+    // several people: "Anna og Bo", "Anna, Bo og Cy"
+    tags.push(`<span class="tag">${esc(joinNames(sureNames))}</span>`);
+    for (const p of people.filter((x) => !x.name || x.maybe)) tags.push(p.name ? `<span class="tag warn">${p.source === "hints" ? t.likely : t.maybe} ${esc(p.name)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
+  } else if (people && people.length) {
     for (const p of people) tags.push(p.name ? `<span class="tag ${p.maybe ? "warn" : ""}">${p.maybe ? `${p.source === "hints" ? t.likely : t.maybe} ` : ""}${esc(p.name)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
   } else if (labels.has("person")) tags.push(`<span class="tag">${t.person}</span>`);
   for (const c of v.cars || []) tags.push(`<span class="tag">${c.name ? esc(c.name) : !c.plate ? `${t.carUnknown}${c.colour && t.colours[c.colour] ? ` (${t.colours[c.colour]})` : ""}` : t.car}</span>`);
@@ -328,6 +339,12 @@ function visitWho(v) {
   if (v.rang) tags.push(`<span class="tag">🔔 ${t.rang}</span>`);
   if (!tags.length) tags.push(`<span class="tag">${t.motion}</span>`);
   return tags.join("");
+}
+
+/** ["Anna", "Bo", "Cy"] -> "Anna, Bo og Cy" ("and" in English). */
+function joinNames(list) {
+  if (list.length <= 1) return list.join("");
+  return `${list.slice(0, -1).join(", ")} ${t.and} ${list[list.length - 1]}`;
 }
 
 function visitMatches(v) {
@@ -351,8 +368,9 @@ function pageVisits() {
       // "Who is it?": with a usable face it teaches it; without one a name only names the visit
       const teach = unknown && (v.teachable || S.settings.faces) ? `<button class="primary" data-who="${esc(v.id)}">${t.itsWho}</button>` : "";
       const hasFiles = (v.clips || []).length || v.picture_ready;
-      const sure = (v.people || []).find((p) => p.name && !p.maybe);
-      const notBtn = sure && !unknown ? `<button data-notname="${esc(v.id)}" data-name="${esc(sure.name)}">${fmt(t.notX, { n: sure.name })}</button>` : "";
+      // "Ikke X?" for each sure name (several people: one each)
+      const sureAll = [...new Set((v.people || []).filter((p) => p.name && !p.maybe).map((p) => p.name))];
+      const notBtn = sureAll.map((nm) => `<button data-notname="${esc(v.id)}" data-name="${esc(nm)}">${fmt(t.notX, { n: nm })}</button>`).join("");
       const actions = teach || hasFiles || notBtn ? `<div class="actions">${teach}${notBtn}${hasFiles ? `<button class="danger" data-delvisit="${esc(v.id)}">${t.delVisit}</button>` : ""}</div>` : "";
       return `<div class="card visit">
         ${v.picture_ready && !(v.clips || []).length ? `<img class="pic" alt="" loading="lazy" src="api/visit/${esc(v.id)}.jpg">` : ""}
@@ -378,7 +396,8 @@ function pagePeople() {
       const galHtml = gal.length ? `<div class="gallery">${gal.map((g) => `<span class="thumb"><img alt="" loading="lazy" src="api/learnt/${esc(g.id)}.jpg"><button class="x" data-delprint="${esc(g.id)}" data-pname="${esc(n)}" aria-label="${t.remove}">×</button></span>`).join("")}</div>` : "";
       return `<div class="card"><div class="row"><div class="grow"><b>${esc(n)}</b><div class="muted small">${fmt(t.learnt, { n: c.total || 0, d: day, nt: c.night || 0 })}</div>
         ${nudge ? `<div class="small" style="color:var(--warn);margin-top:4px">${nudge}</div>` : ""}</div></div>
-        ${galHtml}<div class="actions"><button data-rename="${esc(n)}">${t.rename}</button><button class="danger" data-forget="${esc(n)}">${t.remove}</button></div></div>`;
+        ${galHtml}<div class="actions"><label class="btn upload">${t.addPhoto}<input type="file" accept="image/*" multiple data-photo="${esc(n)}" hidden></label>
+          <button data-rename="${esc(n)}">${t.rename}</button><button class="danger" data-forget="${esc(n)}">${t.remove}</button></div></div>`;
     }).join("") : `<div class="card muted">${t.noPeople}</div>`}
     <div class="card"><div class="row"><input id="newname" type="text" placeholder="${t.addName}" autocomplete="off" maxlength="40"><button class="primary" id="addname">${t.add}</button></div></div>
     <p class="muted small" style="margin:6px 4px">${t.howTeach}</p>`;
@@ -426,7 +445,7 @@ function pageSettings() {
       <label class="switch"><div class="txt"><b>${t.s.skipKnown}</b></div><span class="tg"><input type="checkbox" data-set="notify_skip_known" ${s.notify_skip_known ? "checked" : ""}><span></span></span></label>
     </div>
     <h2>${t.s.recog}</h2><div class="card">
-      ${toggle("clips", ...t.s.clips)}${toggle("detect", ...t.s.detect)}${toggle("faces", ...t.s.faces)}${toggle("plates", ...t.s.plates)}${toggle("presence", ...t.s.presence)}
+      ${toggle("clips", ...t.s.clips)}${toggle("detect", ...t.s.detect)}${toggle("faces", ...t.s.faces)}${toggle("plates", ...t.s.plates)}${plateKeyRow()}${toggle("presence", ...t.s.presence)}
       <div class="switch mid"><div class="txt"><b>${t.s.keep}</b></div><select data-num="clip_hours" style="width:auto">${[6, 12, 24, 48, 72].map((h) => `<option value="${h}" ${s.clip_hours === h ? "selected" : ""}>${fmt(t.s.hours, { n: h })}</option>`).join("")}</select></div>
       <div class="switch mid"><div class="txt"><b>${t.s.maxMb}</b></div><select data-num="clip_max_mb" style="width:auto">${[250, 500, 1000, 2000].map((m) => `<option value="${m}" ${s.clip_max_mb === m ? "selected" : ""}>${m >= 1000 ? `${m / 1000} GB` : `${m} MB`}</option>`).join("")}</select></div>
     </div>
@@ -438,6 +457,21 @@ function pageSettings() {
         <select data-str="log_level" style="width:auto">${["info", "debug"].map((v) => `<option value="${v}" ${s.log_level === v ? "selected" : ""}>${v === "info" ? "Info" : "Debug"}</option>`).join("")}</select></div>
       <div class="actions"><button data-open="frigate">${t.s.frigate}</button><button data-open="compreface">${t.s.compreface}</button><button data-open="guide">${t.s.guide}</button></div>
     </div>`;
+}
+
+// the car lookup by Home Assistant's country: the key's setting and where a free key is had (NL needs none)
+const PLATE_KEYS = { DK: ["motorapi_key", "motorapi.dk", "https://www.motorapi.dk"], NO: ["vegvesen_key", "Statens vegvesen", "https://www.vegvesen.no/om-oss/om-organisasjonen/apne-data/"],
+                     GB: ["dvla_key", "DVLA", "https://developer-portal.driver-vehicle-licensing.api.gov.uk/"] };
+let plateKeyState = null;  // "ok" | "bad" | null (after saving)
+function plateKeyRow() {
+  const k = PLATE_KEYS[String(S.country || "").toUpperCase()];
+  if (!S.settings.plates || !k) return "";
+  const saved = !!S.settings[k[0]];
+  const st = plateKeyState === "bad" ? `<span class="keybad">${t.s.keyBad}</span>` : plateKeyState === "ok" || saved ? `<span class="keyok">${OK}${t.s.keyOk}</span>` : "";
+  return `<div class="switch" style="display:block"><div class="txt"><b>${t.s.keyTitle}</b>
+      <span class="muted small">${fmt(t.s.keyHint, { p: k[1] })} <a href="${k[2]}" target="_blank" rel="noopener">${esc(k[1])}</a></span></div>
+    <div class="row" style="margin-top:8px"><input id="platekey" type="password" autocomplete="off" placeholder="${saved ? "••••••••" : t.s.keyPh}">
+      <button class="primary" id="saveplatekey">${t.save}</button></div><div class="small" style="margin-top:6px">${st}</div></div>`;
 }
 
 function pct(a, b) { return b ? Math.min(100, Math.round((a / b) * 100)) : 0; }
@@ -665,16 +699,19 @@ async function setProp(sn, name, value) {
 /* ---------- "Who is it?": the visit's face and every name (the notification's "Vælg…" opens here) ---------- */
 
 let who = { vid: null, face: 0, correct: null };
-function openWho(vid, correct = null) {
+function openWho(vid, correct = null, keepFace = null) {
   const v = S.visits.find((x) => x.id === vid);
   const sheet = $("#sheet");
   if (!v) { toast(t.visitGone); return; }
-  who = { vid, face: 0, correct };
+  const fnames = v.face_names || [];
+  // the face being named: the one asked about, else the first still without a name
+  const first = correct ? Math.max(0, fnames.indexOf(correct)) : Math.max(0, fnames.findIndex((x) => !x));
+  who = { vid, face: who.vid === vid && keepFace !== null ? keepFace : first, correct };
   const names = (S.settings.household || []).filter((n) => n !== correct);
   const n = Math.max(1, v.faces || 0);
-  // one picture per face found (up to 3): tap the face, then the name
-  const faces = n > 1 ? `<p class="muted small" style="margin:0 0 6px">${t.pickFace}</p><div class="facepick">${Array.from({ length: Math.min(3, n) }, (_x, i) =>
-    `<button class="facebtn ${i === 0 ? "sel" : ""}" data-face="${i}"><img alt="" src="api/face/${esc(v.id)}.jpg?i=${i}"></button>`).join("")}</div>`
+  // one picture per face found (up to 5): tap the face, then the name - a named face shows its name and a tick
+  const faces = n > 1 ? `<p class="muted small" style="margin:0 0 6px">${t.pickFace}</p><div class="facepick">${Array.from({ length: Math.min(5, n) }, (_x, i) =>
+    `<button class="facebtn ${i === who.face ? "sel" : ""} ${fnames[i] ? "named" : ""}" data-face="${i}"><img alt="" src="api/face/${esc(v.id)}.jpg?i=${i}">${fnames[i] ? `<span class="fname">${OK}${esc(fnames[i])}</span>` : ""}</button>`).join("")}</div>`
     : `<img class="face" alt="" src="api/face/${esc(v.id)}.jpg" onerror="this.style.display='none'">`;
   sheet.innerHTML = `<div class="panel"><h3>${correct ? fmt(t.notX, { n: correct }) : t.itsWho}</h3>
     <div class="row" style="align-items:flex-start;gap:14px">${n > 1 ? "" : faces}
@@ -702,8 +739,17 @@ async function teachFromSheet(vid, name, isNew) {
     S = r.state;
     const named = r.result && (r.result.named || (who.correct && !r.result.taught && name));
     const text = who.correct && !name ? fmt(t.corrected, { n: who.correct }) : fmt(named ? t.namedOnly : t.taught, { n: name });
-    if (msg) { msg.hidden = false; msg.className = "whomsg ok"; msg.textContent = text.replace(/&amp;/g, "&"); }
     render();
+    // several faces: the sheet stays - the named one gets its tick, the next one without a name is chosen; all named: closed
+    const v = S.visits.find((x) => x.id === vid);
+    const left = v && (v.face_names || []).length > 1 ? (v.face_names || []).findIndex((x) => !x) : -1;
+    if (left >= 0 && !who.correct) {
+      openWho(vid, null, left);
+      const m = $("#whomsg");
+      if (m) { m.hidden = false; m.className = "whomsg ok"; m.textContent = text.replace(/&amp;/g, "&"); }
+      return;
+    }
+    if (msg) { msg.hidden = false; msg.className = "whomsg ok"; msg.textContent = text.replace(/&amp;/g, "&"); }
     setTimeout(() => { if ($("#whomsg")) closeSheet(); }, 1600);
   } catch (e) {
     if (msg) { msg.hidden = false; msg.className = "whomsg bad"; msg.textContent = errText(e).replace(/&amp;/g, "&"); }
@@ -874,6 +920,23 @@ document.addEventListener("click", async (ev) => {
     if (r) toast(fmt(t.freed, { x: gb((r.result || {}).freed || 0) }).replace(/&amp;/g, "&"));
     return;
   }
+  if (el.id === "saveplatekey") {
+    const key = $("#platekey").value.trim();
+    if (!key) return;
+    el.disabled = true;
+    try {
+      const r = await api("api/action", { method: "POST", body: JSON.stringify({ action: "plate_key", args: { key } }) });
+      S = r.state;
+      plateKeyState = "ok";
+    } catch (e) {
+      plateKeyState = e.code === "bad_key" ? "bad" : null;
+      if (e.code !== "bad_key") toast(errText(e));
+    }
+    $("#platekey").value = "";
+    $("#platekey").blur();
+    render();
+    return;
+  }
   if (el.id === "delall") {
     if (!confirm(fmt(t.delAllAsk, { x: gb((S.status || {}).clips || 0) }).replace(/&amp;/g, "&"))) return;
     const r = await act("delete_all_clips", {});
@@ -914,8 +977,57 @@ document.addEventListener("click", async (ev) => {
   }
 });
 
+/**
+ * People → Add picture: each photo sent to the app (the camera or the gallery on a phone). One face is taught at once;
+ * several: tap the right one; none: said so. Progress per file; the gallery refreshed after.
+ */
+async function uploadPhotos(name, files) {
+  let taught = 0, i = 0;
+  for (const f of files) {
+    i += 1;
+    toast(fmt(t.photoBusy, { i, n: files.length }).replace(/&amp;/g, "&"));
+    let r;
+    try {
+      const resp = await fetch(`api/people/${encodeURIComponent(name)}/photo`, { method: "POST", body: f, headers: { "content-type": f.type || "application/octet-stream" } });
+      r = await resp.json().catch(() => ({}));
+      if (!resp.ok) { toast(r.code === "too_big" ? t.photoBig : r.code === "not_picture" ? t.photoBad : errText(r)); continue; }
+    } catch (e) { toast(errText(e)); continue; }
+    if (r.status === "taught") taught += 1;
+    else if (r.status === "none") toast(t.photoNone);
+    else if (r.status === "choose") {
+      const pick = await chooseFace(r.faces);
+      const c = await fetch(`api/people/${encodeURIComponent(name)}/photo/choose`, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: r.token, i: pick }) }).then((x) => x.json()).catch(() => ({}));
+      if (c.status === "taught") taught += 1;
+    }
+  }
+  toast(fmt(t.photoDone, { k: taught, n: files.length }).replace(/&amp;/g, "&"));
+  await load();
+}
+
+/** Several faces in one photo: their pictures to tap - resolves with the index, or null for none of them. */
+function chooseFace(faces) {
+  return new Promise((resolve) => {
+    const sheet = $("#sheet");
+    sheet.innerHTML = `<div class="panel"><h3>${t.photoWhich}</h3><div class="facepick">${faces.map((src, i) =>
+      `<button class="facebtn" data-pickphoto="${i}"><img alt="" src="${src}"></button>`).join("")}</div>
+      <div class="actions"><button data-pickphoto="">${t.photoNoneOf}</button></div></div>`;
+    sheet.hidden = false;
+    const done = (ev) => {
+      const b = ev.target.closest("[data-pickphoto]");
+      if (!b) return;
+      sheet.removeEventListener("click", done);
+      sheet.hidden = true;
+      sheet.innerHTML = "";
+      resolve(b.dataset.pickphoto === "" ? null : Number(b.dataset.pickphoto));
+    };
+    sheet.addEventListener("click", done);
+  });
+}
+
 document.addEventListener("change", async (ev) => {
   const el = ev.target, d = el.dataset;
+  if (d.photo && el.files && el.files.length) { const files = [...el.files]; el.value = ""; await uploadPhotos(d.photo, files); return; }
   if (d.prop) {
     const v = el.type === "checkbox" ? el.checked : Number(el.value);
     await setProp(d.psn, d.prop, v);

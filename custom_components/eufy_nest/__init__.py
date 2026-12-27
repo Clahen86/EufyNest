@@ -414,6 +414,18 @@ async def ui_action(hass: HomeAssistant, entry: EufyNestConfigEntry, d: dict) ->
             ok = rt.plates.forget(str(args.get("plate")))
         elif act == "lookup_plate":
             ok = await rt.plates.lookup(str(args.get("plate"))) is not None
+        elif act == "test_plate_key":
+            # the car-lookup key typed on the app's page: tested with the country's lookup (never logged)
+            from .plates import LOOKUPS, key_works
+
+            country = str(hass.config.country or "").upper()
+            keyname = LOOKUPS.get(country, (None, None))[1]
+            key = str(args.get("key") or "").strip()
+            ok = bool(keyname and key) and await key_works(hass, country, key)
+            result = {"ok": ok, "keyname": keyname}
+            if ok and rt.plates:
+                hass.async_create_task(rt.plates.lookup_missing(key))  # (cars saved before the key: looked up now)
+            ok = True  # (the answer is in result; the call itself went fine)
         elif act == "corrected":
             # a wrong name undone on the page (and maybe the right one taught): the teaching counts follow
             rt.teacher.recount(args.get("from"), args.get("to"))

@@ -19,7 +19,8 @@ const path = require("node:path");
 const os = require("node:os");
 
 const EUFY_CONFIDENCE = 0.9;
-const MAX_CROPS = 3;
+const MAX_CROPS = 5;  // faces per visit (0.16.0: 5 - several people at the door, each named)
+const MAX_FACES = 5;
 const MAYBE_BAND = 0.1;
 const MIN_FACE = 60;  // px wide in the 640 picture: smaller (far away, blurred at night) isn't recognised nor taught
 
@@ -153,7 +154,29 @@ class Faces {
   }
 
   /** The visit's usable faces (at most 3): one thumbnail each on "Who is it?" - tap one, then the name. */
-  facesOf(visit) { return this._usable(this.byVisit.get(visit)).slice(0, 3).map((f, i) => ({ i, crop: f.crop })); }
+  facesOf(visit) { return this._usable(this.byVisit.get(visit)).slice(0, MAX_FACES).map((f, i) => ({ i, crop: f.crop, name: f.name || null })); }
+
+  /** A face's name on this visit (the one taught to it, or corrected): set, or cleared with null. */
+  nameFace(visit, faceIndex, name) {
+    const f = this._usable(this.byVisit.get(visit))[Number(faceIndex) || 0];
+    if (f) f.name = name || null;
+    return !!f;
+  }
+
+  /**
+   * The visit's people after naming: each named face once, then whoever else was already sure (Eufy, a match), then one
+   * "unknown" per face still without a name.
+   */
+  namedPeople(visit, before = []) {
+    const faces = this.facesOf(visit);
+    const named = [...new Set(faces.filter((f) => f.name).map((f) => f.name))];
+    const out = named.map((name) => ({ name, source: "manual", confidence: 1, maybe: false }));
+    for (const p of before || []) if (p && p.name && !p.maybe && !named.includes(p.name)) out.push(p);
+    const unnamed = faces.filter((f) => !f.name).length;
+    const sureOthers = out.length - named.length;
+    for (let i = 0; i < Math.max(0, unnamed - sureOthers); i++) out.push({ name: null });
+    return out;
+  }
 
   /** Eufy's own name on a person event (only when faces are on for that camera). */
   eufy(visit, sn, name) {
@@ -193,7 +216,8 @@ class Faces {
   teachable(visit) {
     const v = this.byVisit.get(visit);
     if (!this.useBuiltin() && !this.useCf()) return false;
-    return this._usable(v).length > 0;
+    // (0.16.0: as long as any face is still without a name - the others can be named too)
+    return this._usable(v).some((f) => !f.name);
   }
 
   /**
@@ -301,7 +325,8 @@ class Faces {
     }
     const usable = this._usable(v);
     if (!usable.length) throw Object.assign(new Error("no face found in the clip"), { code: "no_face" });
-    const face = (faceIndex !== null && faceIndex !== undefined && usable[Number(faceIndex)]) || usable[0];
+    const face = (faceIndex !== null && faceIndex !== undefined && usable[Number(faceIndex)]) || usable.find((f) => !f.name) || usable[0];
+    face.name = String(name).trim().slice(0, 60) || null;  // (each face teaches only its own name)
     const file = this.store.file(face.crop, "jpg");
     const subject = String(name).trim().slice(0, 60);
     if (!subject) throw new Error("no name");
@@ -333,9 +358,38 @@ class Faces {
     const removed = this.bank ? this.bank.removeFrom(visit, from || null) : 0;
     const v = this.byVisit.get(visit);
     if (v) v.matches = [];  // (the old answer isn't trusted any more)
+    // the face that had the wrong name (the one asked about, else the one named `from`) loses it
+    const usable = this._usable(v);
+    const face = (faceIndex !== null && faceIndex !== undefined && usable[Number(faceIndex)]) || usable.find((f) => f.name === from);
+    if (face) face.name = null;
+    if (face && faceIndex === null) faceIndex = usable.indexOf(face);
     let taught = null;
     if (to) taught = await this.teach(visit, to, bestHits, clipFiles, faceIndex);
     return { removed, taught };
+  }
+
+  /**
+   * A face from an uploaded photo (People → Add picture), taught like one from a visit: its print to the built-in engine,
+   * a 96 px picture for the gallery, and to CompreFace when it's set up. The photo itself is never kept (the caller deletes it).
+   */
+  async teachPhoto(name, face) {
+    const subject = String(name || "").trim().slice(0, 60);
+    if (!subject || !face || !face.print || (face.size || 0) < MIN_FACE) throw Object.assign(new Error("no clear face in the picture"), { code: "no_face" });
+    const taught = { subject, builtin: false, compreface: false };
+    if (this.bank) {
+      taught.id = this.bank.add(subject, face.print, { photo: true });
+      taught.builtin = true;
+      await this._thumb(face.crop, this.bank.thumb(taught.id));
+    }
+    if (this.cfg.url && this.cfg.key && this.cfg.engines !== "builtin" && face.crop && fs.existsSync(face.crop)) {
+      try {
+        await this._post("/api/v1/recognition/subjects", JSON.stringify({ subject }), { "content-type": "application/json" });
+        const form = new FormData();
+        form.append("file", new Blob([fs.readFileSync(face.crop)], { type: "image/jpeg" }), "face.jpg");
+        taught.compreface = (await this._post(`/api/v1/recognition/faces?subject=${encodeURIComponent(subject)}`, form)).status < 300;
+      } catch (_e) { /* the built-in one has it */ }
+    }
+    return taught;
   }
 
   /** A small picture of a learnt face (96 px) for the person's gallery - best effort. */
@@ -351,4 +405,4 @@ class Faces {
   }
 }
 
-module.exports = { Faces, combine, cropResult, cfMatch, eufyName, pickCrops, EUFY_CONFIDENCE, MAX_CROPS, MIN_FACE };
+module.exports = { Faces, combine, cropResult, cfMatch, eufyName, pickCrops, EUFY_CONFIDENCE, MAX_CROPS, MAX_FACES, MIN_FACE };

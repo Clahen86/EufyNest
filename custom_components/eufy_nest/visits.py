@@ -140,7 +140,7 @@ def text(lang: str, visit: dict[str, Any], cars: list[dict[str, Any]] | None = N
     if people is not None and (top == "person" or people):
         # faces on: "Mor ved Fordør", "måske Mor ved …", "Ukendt person ved …"
         named = [(f"{t['likely'] if p.get('source') == 'hints' else t['maybe']} " if p.get("maybe") else "") + p["name"] for p in people if p.get("name")]
-        what = f" {t['and']} ".join(named) if named else t["unknown"]
+        what = (f"{', '.join(named[:-1])} {t['and']} {named[-1]}" if len(named) > 1 else named[0]) if named else t["unknown"]
         what = what[:1].upper() + what[1:]
     known_cars = [c["name"] for c in cars or [] if c.get("name")]
     if known_cars and top in (None, "car"):

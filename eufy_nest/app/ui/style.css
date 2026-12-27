@@ -107,3 +107,12 @@ input[type=range]{accent-color:var(--accent);margin-top:8px}
 .thumb{position:relative;width:56px;height:56px;border-radius:10px;overflow:hidden;background:#000}
 .thumb img{width:100%;height:100%;object-fit:cover}
 .thumb .x{position:absolute;top:2px;right:2px;width:22px;height:22px;min-height:0;padding:0;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:14px;line-height:22px}
+.facepick{flex-wrap:wrap}
+.facebtn{position:relative}
+.facebtn .fname{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:2px;padding:2px 4px;background:rgba(0,0,0,.6);color:#fff;font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden}
+.facebtn .fname .ic{width:13px;height:13px;color:#7dff9c}
+.facebtn.named img{opacity:.75}
+.keyok{color:var(--good);font-weight:600;display:inline-flex;align-items:center;gap:4px}
+.keybad{color:var(--bad);font-weight:600}
+label.btn.upload{cursor:pointer;display:inline-flex;align-items:center}
+a{color:var(--accent)}

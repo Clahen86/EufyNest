@@ -275,14 +275,32 @@ class Plates:
                                     "data": {"tag": f"eufy_nest_plate_{p}", "alert_once": True}})
         return self.saved[p]
 
-    async def lookup(self, plate: str) -> dict[str, Any] | None:
+    def key(self, keyname: str | None) -> str | None:
+        """The lookup key: the one saved in the app's own settings (its page) wins; else this integration's options."""
+        if not keyname:
+            return None
+        client = getattr(self.entry.runtime_data, "client", None) if hasattr(self.entry, "runtime_data") else None
+        there = (getattr(client, "addon_settings", None) or {}).get(keyname) if client else None
+        return there or self.entry.options.get(keyname) or None
+
+    async def lookup_missing(self, key: str | None = None) -> int:
+        """A key that works (just saved on the app's page): every saved car without a make or model looked up at once."""
+        n = 0
+        for p, car in list(self.saved.items()):
+            if not (car.get("make") or car.get("model")):
+                car["looked_up"] = False
+                if await self.lookup(p, key=key):
+                    n += 1
+        return n
+
+    async def lookup(self, plate: str, key: str | None = None) -> dict[str, Any] | None:
         """The car's make, model, colour and year - by Home Assistant's country, once (or when asked). Saved plates only."""
         p = normalise(plate)
         car = self.saved.get(p)
         if car is None:
             return None  # never for an unknown plate
         fn, keyname = LOOKUPS.get(str(self.hass.config.country or "").upper(), (None, None))
-        key = self.entry.options.get(keyname) if keyname else None
+        key = key or self.key(keyname)
         car["looked_up"] = True
         if fn and (key or keyname is None):
             try:

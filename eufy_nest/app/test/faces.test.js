@@ -44,9 +44,9 @@ test("threshold and maybe: just under the threshold (within 0.1) is maybe, furth
   assert.equal(eufyName(" "), null);
 });
 
-test("crops: the largest boxes first, at most 3", () => {
+test("crops: the largest boxes first, at most 5 (0.16.0)", () => {
   const h = (a) => ({ area: a, box: [0, 0, 1, 1], file: `c${a}` });
-  assert.deepEqual(pickCrops([h(0.01), h(0.2), h(0.05), h(0.1), { area: 0.9 }]).map((x) => x.area), [0.2, 0.1, 0.05]);
+  assert.deepEqual(pickCrops([h(0.01), h(0.2), h(0.05), h(0.1), h(0.03), h(0.02), { area: 0.9 }]).map((x) => x.area), [0.2, 0.1, 0.05, 0.03, 0.02]);
 });
 
 function setup(cfg) {
@@ -73,8 +73,8 @@ test("a mocked CompreFace: the crop is sent with the key, the name comes back", 
   assert.equal(s.sent.length, 1);
   assert.match(s.sent[0].url, /^http:\/\/cf:8000\/api\/v1\/recognition\/recognize/);
   assert.equal(s.sent[0].opts.headers["x-api-key"], "k");
-  await s.faces.clip("v1", "CAM1", [HIT, HIT, HIT]);
-  assert.equal(s.sent.length, 3, "never more than 3 per visit");
+  await s.faces.clip("v1", "CAM1", [HIT, HIT, HIT, HIT, HIT, HIT]);
+  assert.equal(s.sent.length, 5, "never more than 5 per visit");
 });
 
 test("privacy: nothing sent when faces are off, or this camera's switch is off; Eufy's names ignored then too", async () => {

@@ -391,3 +391,55 @@ test("a person's learnt pictures: shown, and one can be deleted", async () => {
   assert.equal(r.body.state.people.gallery.Anna.length, 1);
   await s.ui.close();
 });
+
+// ---- 0.16.0: the car-lookup key, face photos ----
+
+test("the car-lookup key: tested by the integration, kept only when it works, never shown", async () => {
+  const s = await serve();
+  let r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "plate_key", args: { key: "wrong-key" } }) });
+  assert.equal(r.status, 400);
+  assert.equal(r.body.code, "bad_key");
+  assert.equal(s.settings.get().motorapi_key, "", "a wrong key isn't kept");
+  s.api.answers.test_plate_key = { ok: true, keyname: "motorapi_key" };
+  r = await s.call("/api/action", { method: "POST", body: JSON.stringify({ action: "plate_key", args: { key: "good-key-123" } }) });
+  assert.equal(r.status, 200);
+  assert.equal(s.settings.get().motorapi_key, "good-key-123", "kept in the app's settings (synced to the integration)");
+  assert.equal(r.body.state.settings.motorapi_key, "••••", "never sent back in clear");
+  assert.ok(!JSON.stringify(r.body).includes("good-key-123"));
+  assert.deepEqual(s.api.actions.filter((a) => a[0] === "test_plate_key").map((a) => a[1].key), ["wrong-key", "good-key-123"]);
+  await s.ui.close();
+});
+
+test("face photos: one face taught at once; the photo itself is never kept", async () => {
+  const s = await serve();
+  s.rt.nextFaces = [120];
+  const r = await fetch(`${s.base}/api/people/Anna/photo`, { method: "POST", body: Buffer.from("JPEGDATA"), headers: { "content-type": "image/jpeg" } });
+  const body = await r.json();
+  assert.equal(body.status, "taught");
+  assert.deepEqual(s.photos, [["Anna", 120, true]]);
+  assert.deepEqual(s.seenUploads, [true], "the photo was there while it was read");
+  assert.deepEqual(fs.readdirSync(path.join(s.dir, "upload")), [], "and is gone now, crop too");
+  assert.ok(s.api.actions.some((a) => a[0] === "corrected" && a[1].to === "Anna"), "the count follows");
+  await s.ui.close();
+});
+
+test("face photos: several faces - tap one, only that one is taught; none or too small - said so; not a household name - refused", async () => {
+  const s = await serve();
+  s.rt.nextFaces = [150, 90, 20];
+  let r = await (await fetch(`${s.base}/api/people/Ida/photo`, { method: "POST", body: Buffer.from("x") })).json();
+  assert.equal(r.status, "choose");
+  assert.equal(r.faces.length, 2, "the clear faces only");
+  assert.match(r.faces[0], /^data:image\/jpeg;base64,/);
+  const c = await (await fetch(`${s.base}/api/people/Ida/photo/choose`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: r.token, i: 1 }) })).json();
+  assert.equal(c.status, "taught");
+  assert.deepEqual(s.photos, [["Ida", 90, true]], "the tapped face");
+  assert.deepEqual(fs.readdirSync(path.join(s.dir, "upload")), []);
+  s.rt.nextFaces = [30];
+  r = await (await fetch(`${s.base}/api/people/Ida/photo`, { method: "POST", body: Buffer.from("x") })).json();
+  assert.equal(r.status, "none");
+  const bad = await fetch(`${s.base}/api/people/Stranger/photo`, { method: "POST", body: Buffer.from("x") });
+  assert.equal(bad.status, 400);
+  const big = await fetch(`${s.base}/api/people/Ida/photo`, { method: "POST", body: Buffer.alloc(11 * 1024 * 1024) }).catch(() => ({ status: 413 }));
+  assert.equal(big.status, 413);
+  await s.ui.close();
+});

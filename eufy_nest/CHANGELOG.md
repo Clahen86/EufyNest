@@ -6,6 +6,11 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.16.0 – 2026-12-27
+- Car lookup key on the page: Settings → Number plates has a field for your country's key (Denmark MotorAPI, Norway Statens vegvesen, UK DVLA; the Netherlands needs none), with a link to get one. It is tested before it's kept, and saved cars without a make or model are looked up at once
+- Every face in a visit can be named: "Who is it?" stays open after a name, ticks the named face and moves to the next – up to 5 faces. The visit shows "Anna and Bo", the notification, sensors and home/away get every name, and "Not X?" works per name
+- Add pictures under People: take or pick photos of a household member and their face is learnt (tap the right face when there are several). The photo itself is never kept – only the face print and a small picture
+
 ## 0.15.0 – 2026-12-27
 - Wrong name? "Ikke Anna?" on a visit: pick the right name (or Unknown). What that visit taught is taken back out, and the right face is taught
 - Several people: "Who is it?" shows each face found (up to 3) – tap the face, then the name

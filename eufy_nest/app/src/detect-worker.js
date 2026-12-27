@@ -63,6 +63,24 @@ process.on("message", async (msg) => {
                      ms: Date.now() - t0 });
       return;
     }
+    if (msg.cmd === "faces") {
+      // every face in a picture (an uploaded photo): YuNet finds them, SFace prints each - the largest first, at most 5
+      const fp = require("./faceprint");
+      if (!ort) { ort = require("onnxruntime-web"); ort.env.wasm.numThreads = msg.threads || 1; ort.env.logLevel = "error"; }
+      const rgb = Buffer.from(msg.rgb, "base64");
+      const yunet = await faceSession("yunet", msg.yunet);
+      const out = await yunet.run({ input: new ort.Tensor("float32", fp.yunetInput(rgb), [1, 3, fp.SIZE, fp.SIZE]) });
+      const faces = fp.decodeYunet(Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.data])), msg.minScore || 0.7)
+        .sort((a, b) => b.box[2] * b.box[3] - a.box[2] * a.box[3]).slice(0, 5);
+      const sface = faces.length ? await faceSession("sface", msg.sface) : null;
+      const res = [];
+      for (const face of faces) {
+        const emb = await sface.run({ data: new ort.Tensor("float32", fp.alignToSface(rgb, fp.SIZE, fp.SIZE, face.points), [1, 3, 112, 112]) });
+        res.push({ score: face.score, size: Math.round(face.box[2]), box: face.box.map((n) => Math.round(n)), print: fp.normalize(emb.fc1.data) });
+      }
+      process.send({ id: msg.id, ok: true, faces: res });
+      return;
+    }
     if (msg.cmd === "load") {
       ort = await load(msg.model, msg.threads);
       process.send({ id: msg.id, ok: true });

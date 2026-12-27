@@ -229,6 +229,16 @@ class EufyNestPropSensor(PropMixin, EufyNestEntity, SensorEntity):
         return self.client.online and bool(self.data)  # (a setting: also while the camera sleeps or is offline)
 
     @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if self.prop != "personName":
+            return None
+        # everyone named on this camera's latest visit (several people: all of them)
+        visits = sorted((v for v in self.client.visits.values() if any(c.get("sn") == self.sn for c in v.get("cameras") or [])),
+                        key=lambda v: v.get("start") or 0)
+        last = visits[-1] if visits else {}
+        return {"visit_names": [p["name"] for p in last.get("people") or [] if p.get("name") and not p.get("maybe")]}
+
+    @property
     def native_value(self) -> Any:
         v = label(self.meta, self.raw)
         if self.prop == "personName":

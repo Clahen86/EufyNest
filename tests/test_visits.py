@@ -113,3 +113,14 @@ async def test_options_pick_phones(hass, addon):
     await hass.async_block_till_done()
     assert entry.options["notify"] == ["mobile_app_phone"]
     assert entry.runtime_data.notifier.targets == ["mobile_app_phone"]
+
+
+def test_0160_several_names_are_joined():
+    """'Anna, Bo og Cy ved Fordør' - every named person in the notification."""
+    from custom_components.eufy_nest.visits import text
+
+    v = visit()
+    v["people"] = [{"name": "Anna"}, {"name": "Bo"}, {"name": "Cy"}]
+    assert text("da", v).startswith("Anna, Bo og Cy ved")
+    v["people"] = [{"name": "Anna"}, {"name": "Bo"}]
+    assert text("en", v).startswith("Anna and Bo at")

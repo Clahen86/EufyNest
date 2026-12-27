@@ -234,6 +234,39 @@ class Detector {
     return reads;
   }
 
+  /**
+   * Every face in a still picture (an uploaded photo), largest first, at most 5: {print, size, crop} each - the crop is a
+   * small square picture of that face (written to `cropPath(i)`). Asked for on purpose: not skipped when busy.
+   */
+  async facesInImage(file, cropPath) {
+    const S = 640, one = S * S * 3;
+    const rgb = await new Promise((ok) => {
+      const p = execFile(this.ffmpeg, ["-v", "error", "-i", file, "-vf", `scale=${S}:${S}:force_original_aspect_ratio=decrease,pad=${S}:${S}`,
+        "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: one + 1024 },
+      (err, buf) => ok(err || !buf || buf.length < one ? null : buf.subarray(0, one)));
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    });
+    if (!rgb) return null;  // (not a picture ffmpeg can read)
+    await this._start();
+    const r = await this._ask({ cmd: "faces", rgb: Buffer.from(rgb).toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads, minScore: 0.6 }, this.limitMs);
+    if (!r.ok) return null;
+    const out = [];
+    for (const [i, f] of (r.faces || []).entries()) {
+      const [x, y, w, h] = f.box, m = 0.35;
+      const cx = Math.max(0, Math.round(x - w * m)), cy = Math.max(0, Math.round(y - h * m));
+      const cw = Math.min(S - cx, Math.round(w * (1 + 2 * m))), ch = Math.min(S - cy, Math.round(h * (1 + 2 * m)));
+      const crop = cropPath(i);
+      await new Promise((ok) => {
+        const p = spawn(this.ffmpeg, ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${S}x${S}`, "-i", "pipe:0",
+          "-vf", `crop=${cw}:${ch}:${cx}:${cy}`, "-frames:v", "1", "-q:v", "3", crop], { stdio: ["pipe", "ignore", "ignore"] });
+        p.on("exit", () => ok()); p.on("error", () => ok()); p.stdin.on("error", () => {});
+        p.stdin.end(Buffer.from(rgb));
+      });
+      out.push({ print: f.print, size: f.size, score: f.score, crop });
+    }
+    return out;
+  }
+
   /** The person's body (shoulders to knees) as a small picture -> its colour histogram (for "the same clothes today"). */
   personHist(file, box) {
     const { histogram } = require("./hints");

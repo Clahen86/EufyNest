@@ -160,3 +160,28 @@ test("teach buttons only with a usable face: after the fallback found one, the v
   const t = setup({ clipFace: async () => ({ print: print(5), size: 20 }) });
   assert.equal(await t.faces.fromClip("v2", "CAM1", t.store.file("v1-0002-1"), "v1-0002-1"), false, "a face too small isn't usable");
 });
+
+// ---- 0.16.0: several faces, each named ----
+
+test("several faces: each face teaches only its own name, the visit stays teachable until all are named", async () => {
+  const prints = [print(11), print(22)];
+  let k = 0;
+  const s = setup({ printer: async () => ({ print: prints[k++ % 2], score: 0.9, size: 100 }) });
+  fs.writeFileSync(s.store.file("v1-0003-1-person", "jpg"), "jpg");
+  await s.faces.clip("v1", "CAM1", [HIT, { ...HIT, area: 0.03, file: "v1-0003-1-person" }]);
+  assert.equal(s.faces.facesOf("v1").length, 2);
+  await s.faces.teach("v1", "Alpha", [], [], 1);
+  assert.deepEqual(s.faces.facesOf("v1").map((f) => f.name), [null, "Alpha"], "the tapped face, and only it");
+  assert.equal(s.faces.teachable("v1"), true, "one face is still without a name");
+  assert.deepEqual(s.faces.namedPeople("v1", []).map((p) => p.name), ["Alpha", null]);
+  await s.faces.teach("v1", "Beta", [], [], 0);
+  assert.equal(s.faces.teachable("v1"), false, "everyone named");
+  assert.deepEqual(s.faces.namedPeople("v1", []).map((p) => p.name), ["Beta", "Alpha"]);
+  assert.equal(s.bank.names().Alpha, 1);
+  assert.equal(s.bank.names().Beta, 1);
+  // "Not Beta?" on face 0: only Beta's print from this visit goes; Alpha's stays
+  await s.faces.correct("v1", "Beta", "Gamma", { faceIndex: 0 });
+  assert.equal(s.bank.names().Beta, undefined);
+  assert.equal(s.bank.names().Alpha, 1);
+  assert.deepEqual(s.faces.facesOf("v1").map((f) => f.name), ["Gamma", "Alpha"]);
+});

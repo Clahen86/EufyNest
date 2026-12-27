@@ -7,10 +7,15 @@
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
+const os = require("node:os");
 const { suggest, guessRoles, missing } = require("./guide");
 const frigateSetup = require("./frigate_setup");
 const compreSetup = require("./compreface_setup");
 
+// the car lookups that need a key, by Home Assistant's country (the Netherlands' RDW needs none)
+const PLATE_KEYS = { DK: "motorapi_key", NO: "vegvesen_key", GB: "dvla_key" };
+const PHOTO_MAX = 10 * 1024 * 1024;  // an uploaded face photo: at most 10 MB
+const MIN_FACE_PX = 60;              // (the built-in engine's smallest usable face, as in faces.js)
 const INGRESS = new Set(["172.30.32.2", "::ffff:172.30.32.2"]);
 const UI_DIR = path.join(__dirname, "..", "ui");
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -69,7 +74,8 @@ class Ui {
       version: this.c.version, lang: m.language || null, country: m.country || null,
       settings: { ...s, compreface_key: hide("compreface_key"), motorapi_key: hide("motorapi_key"), vegvesen_key: hide("vegvesen_key"), dvla_key: hide("dvla_key") },
       capabilities: caps, cameras: cams,
-      visits: rt.visits.list().map((v) => ({ ...v, faces: rt.faces.facesOf ? rt.faces.facesOf(v.id).length : 0 })),
+      visits: rt.visits.list().map((v) => ({ ...v, faces: rt.faces.facesOf ? rt.faces.facesOf(v.id).length : 0,
+        face_names: rt.faces.facesOf ? rt.faces.facesOf(v.id).map((f) => f.name) : [] })),
       login: { connected: !!st.connected, auth: st.auth ? { type: st.auth.type, image: st.auth.image } : null },
       health: rt.watchdog.all(), stations: (st.stations || []).map((x) => ({ sn: x.sn, name: x.name, model: x.model, props: x.props || {},
         props_meta: x.props_meta || {}, commands: x.commands || [] })),
@@ -102,6 +108,10 @@ class Ui {
       return;
     }
     if (p === "/api/action" && req.method === "POST") return this._action(await json(req), res);
+    let up = /^\/api\/people\/([^/]{1,60})\/photo$/.exec(p);
+    if (up && req.method === "POST") return this._photo(decodeURIComponent(up[1]), req, res);
+    up = /^\/api\/people\/([^/]{1,60})\/photo\/choose$/.exec(p);
+    if (up && req.method === "POST") return this._photoChoose(decodeURIComponent(up[1]), await json(req), res);
     let m = /^\/api\/snapshot\/([^/]+)\.jpg$/.exec(p);
     if (m && SN.test(m[1])) return this._file(req, res, this.c.bridge.snapshotFile(m[1]), "image/jpeg");
     m = /^\/api\/visit\/([^/]+)\.jpg$/.exec(p);
@@ -117,6 +127,67 @@ class Ui {
     if (p === "/api/compreface" && req.method === "GET") { send(res, 200, await compreSetup.detect({ fetchFn: this.fetch })); return; }
     if (p === "/api/compreface/connect" && req.method === "POST") return this._compreface(await json(req), res);
     send(res, 404, { error: "not found" });
+  }
+
+  /**
+   * People → Add picture: one uploaded photo (up to 10 MB, anything ffmpeg can read). Its faces are found; one face is
+   * taught at once, several come back as small pictures to tap (only that one is taught), none says so. The photo is
+   * never kept: written to a temporary file only for the moment it is read, then deleted.
+   */
+  async _photo(name, req, res) {
+    const { rt, settings, api } = this.c;
+    if (!(settings.get().household || []).includes(name)) { send(res, 400, { error: "not in the household", code: "no_person" }); return; }
+    if (!rt.detector || !rt.detector.facesInImage || !rt.faces) { send(res, 400, { error: "faces need the detection", code: "no_engine" }); return; }
+    const chunks = [];
+    let size = 0;
+    for await (const c of req) { size += c.length; if (size > PHOTO_MAX) { send(res, 413, { error: "too big", code: "too_big" }); return; } chunks.push(c); }
+    const dir = path.join(rt.dataDir || os.tmpdir(), "upload");
+    fs.mkdirSync(dir, { recursive: true });
+    const tag = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const file = path.join(dir, `${tag}.img`);
+    const crops = [];
+    let faces = null;
+    try {
+      fs.writeFileSync(file, Buffer.concat(chunks), { mode: 0o600 });
+      faces = await rt.detector.facesInImage(file, (i) => { const c = path.join(dir, `${tag}-${i}.jpg`); crops.push(c); return c; });
+    } finally {
+      try { fs.unlinkSync(file); } catch (_e) { /* gone */ }  // (the photo itself is never kept)
+    }
+    const clear = (faces || []).filter((f) => f.size >= MIN_FACE_PX);
+    const drop = (keep = []) => { for (const c of crops) if (!keep.includes(c)) { try { fs.unlinkSync(c); } catch (_e) { /* gone */ } } };
+    if (!faces) { drop(); send(res, 400, { error: "not a picture", code: "not_picture" }); return; }
+    if (!clear.length) { drop(); send(res, 200, { status: "none" }); return; }
+    if (clear.length === 1) {
+      try {
+        await rt.faces.teachPhoto(name, clear[0]);
+        api.uiAction("corrected", { from: null, to: name }).catch(() => {});  // (its count)
+      } finally { drop(); }
+      send(res, 200, { status: "taught", state: this.state() });
+      return;
+    }
+    // several faces: their small pictures to tap - kept two minutes, then forgotten
+    drop(clear.map((f) => f.crop));
+    this.pending = this.pending || new Map();
+    this.pending.set(tag, { name, faces: clear, at: Date.now() });
+    const t = setTimeout(() => { const pnd = this.pending.get(tag); if (pnd) { this.pending.delete(tag); for (const f of pnd.faces) { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } } } }, 120e3);
+    if (t.unref) t.unref();
+    send(res, 200, { status: "choose", token: tag, faces: clear.map((f) => `data:image/jpeg;base64,${fs.readFileSync(f.crop).toString("base64")}`) });
+  }
+
+  async _photoChoose(name, body, res) {
+    const pnd = this.pending && this.pending.get(String(body.token || ""));
+    if (!pnd || pnd.name !== name) { send(res, 400, { error: "expired", code: "expired" }); return; }
+    this.pending.delete(String(body.token));
+    try {
+      const face = pnd.faces[Number(body.i) || 0];
+      if (body.i !== null && body.i !== undefined && face) {
+        await this.c.rt.faces.teachPhoto(name, face);
+        this.c.api.uiAction("corrected", { from: null, to: name }).catch(() => {});
+      }
+    } finally {
+      for (const f of pnd.faces) { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } }
+    }
+    send(res, 200, { status: body.i === null || body.i === undefined ? "skipped" : "taught", state: this.state() });
   }
 
   /** The visit's face picture (what teaching would use) - for the page's "Who is it?". */
@@ -188,6 +259,18 @@ class Ui {
       } else if (action === "delete_all_clips") {
         result = { freed: rt.store.removeAll() };
         rt.visits.clipsDeleted();
+      } else if (action === "plate_key") {
+        // the car-lookup key for Home Assistant's country: tested by the integration first, kept only when it works
+        const country = String((api.mirror || {}).country || "").toUpperCase();
+        const keyname = PLATE_KEYS[country];
+        if (!keyname) throw Object.assign(new Error("no key needed here"), { code: "no_key" });
+        const key = String(args.key || "").trim();
+        if (!key || key.length > 200) throw Object.assign(new Error("bad key"), { code: "bad_key" });
+        const r = await api.uiAction("test_plate_key", { key });
+        if (!r || !r.ok) throw Object.assign(new Error("wrong key"), { code: "bad_key" });
+        settings.set({ [keyname]: key });
+        api.settingsChanged();
+        result = { ok: true };
       } else if (action === "correct") {
         // "Not <name>?": what this visit taught them is taken back; the right one taught (or nobody: unknown)
         const raw = rt.visits.raw ? rt.visits.raw(String(args.visit || "")) : null;
@@ -201,8 +284,10 @@ class Ui {
           if (e.code !== "no_face") throw e;
           out = { removed: rt.faces.bank ? rt.faces.bank.removeFrom(raw.id, String(args.from || "")) : 0, taught: null, named: true };
         }
-        const people = (raw.people || []).map((p) => (p.name === args.from ? (to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }) : p));
+        let people = (raw.people || []).map((p) => (p.name === args.from ? (to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }) : p));
+        if (rt.faces.namedPeople && rt.faces.facesOf && rt.faces.facesOf(raw.id).length) people = rt.faces.namedPeople(raw.id, people.filter((p) => p.name !== args.from));
         rt.visits.people(raw.id, people.length ? people : [to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }]);
+        if (rt.visits.teachable && rt.faces.teachable) rt.visits.teachable(raw.id, rt.faces.teachable(raw.id));
         result = { removed: out.removed, taught: !!out.taught };
         if (to && rt.pipeline && rt.pipeline.learnHints) rt.pipeline.learnHints(raw.id, to);
         api.uiAction("corrected", { from: args.from || null, to: out.taught ? to : null }).catch(() => {});  // (its counts)
