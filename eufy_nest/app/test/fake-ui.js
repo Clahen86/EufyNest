@@ -65,6 +65,19 @@ function make(opts = {}) {
     ] : []),
   ].map((v) => { pic(v.id, v.kind); return { clips: [], cars: [], ...v, cameras: v.cameras.map((c) => ({ sn: c.sn, name: c.name })) }; });
   if (opts.rich) visits[0].clips.push({ id: "c-0009", sn: cams[1].sn });
+  if (opts.rich) {
+    // 0.19.0: a cat on the garden camera, the family car driven away by Bo, a gait guess
+    visits.find((v) => v.id === "v-0003").drove = { plate: "AB12345", names: [en ? "Ben" : "Bo"], maybe: false, at: now - 3 * H };
+    visits.find((v) => v.id === "v-0005").people = [{ name: en ? "Ben" : "Bo", maybe: true, source: "hints", why: ["gait", "height"] }];
+    const pet = { id: "v-0010", start: now - 5 * H, cameras: [{ sn: cams[2].sn, name: cams[2].name }], kinds: ["motion"], labels: ["animal"], picture_ready: true,
+                  clips: [], cars: [], animals: [{ name: null, kind: "cat", maybe: false }] };
+    pic(pet.id, "car");
+    visits.splice(3, 0, pet);
+    const pet2 = { ...pet, id: "v-0011", start: now - 28 * H, animals: [{ name: "Felix", kind: "cat", maybe: false }] };
+    pic(pet2.id, "car");
+    visits.splice(5, 0, pet2);
+    fs.writeFileSync(path.join(dir, "store", "pet.jpg"), scene("car", 120));
+  }
   const devices = new Map(cams.map((c) => [c.sn, c]));
   // Eufy's own settings for these made-up models (what the add-on gets from eufy-security-client)
   const META = {
@@ -94,6 +107,10 @@ function make(opts = {}) {
     stationCommand: async (sn, command) => { sets.push([sn, command]); },
     snapshotFile: (sn) => path.join(dir, "snaps", `snap-${sn}.svg`),
     login: async () => { bridge.auth = null; },
+    // the doorbell's own quick responses (0.19.0)
+    _voices: new Map([["T8210AAAA0001", { at: now, list: en ? [{ id: 1, name: "Leave it at the door" }, { id: 2, name: "Coming now" }, { id: 3, name: "Nobody home" }, { id: 4, name: "Thank you" }]
+                                                             : [{ id: 1, name: "Læg pakken ved døren" }, { id: 2, name: "Vi kommer nu" }, { id: 3, name: "Ingen hjemme" }, { id: 4, name: "Tak" }] }]]),
+    voices: async () => [],
   });
   const settings = new Settings(dir, {});
   if (guideDone) settings.set({ guide_done: true, clips: true, detect: true, faces: true, plates: true, household: en ? ["Anna", "Ben", "Ida"] : ["Anna", "Bo", "Ida"], notify: ["mobile_app_annas_telefon"] });
@@ -130,6 +147,12 @@ function make(opts = {}) {
       teachPhoto: async (name, face) => { photos.push([name, face.size, fs.existsSync(face.crop)]); return { subject: name, builtin: true }; },
     },
     dataDir: dir,
+    animals: opts.rich ? {
+      list: () => [{ name: "Felix", kind: "cat", pictures: 3, thumbs: ["aaaaaaaaaaaa"] }],
+      of: (id) => ((visits.find((v) => v.id === id) || {}).animals || []),
+      cropFile: () => path.join(dir, "store", "pet.jpg"), thumb: () => path.join(dir, "store", "pet.jpg"),
+      teach: () => true, correct: () => true,
+    } : null,
     // (tests set nextFaces: what the built-in engine finds in an uploaded photo)
     detector: { facesInImage: async (file, cropPath) => {
       seenUploads.push(fs.existsSync(file));
@@ -152,7 +175,9 @@ function make(opts = {}) {
               phones: [{ service: "mobile_app_annas_telefon", name: en ? "Anna's phone" : "Annas telefon" }, { service: "mobile_app_bos_telefon", name: en ? "Ben's phone" : "Bos telefon" }],
               cars: [{ plate: "AB12345", name: en ? "Family car" : "Familiebilen", make: "Volkswagen", model: "ID.3", colour: en ? "Grey" : "Grå", year: 2022,
                        variant: "Pro Performance", fuel_type: en ? "Electric" : "El", power_kw: 150, hp: 204, first_registration: "2022-03-14", body: "Hatchback",
-                       doors: 5, seats: 5, own_weight: 1772, total_weight: 2260, coupling: false, next_inspection: new Date(now + 40 * 864e5).toISOString().slice(0, 10) }],
+                       doors: 5, seats: 5, own_weight: 1772, total_weight: 2260, coupling: false, next_inspection: new Date(now + 40 * 864e5).toISOString().slice(0, 10),
+                       drives: opts.rich ? [{ names: ["Anna"], maybe: false, at: new Date(now - 26 * H).toISOString() }, { names: [en ? "Ben" : "Bo"], maybe: false, at: new Date(now - 3 * H).toISOString() }] : [] }],
+              post: opts.rich ? (en ? "The post usually comes between 11 and 12" : "Posten kommer nok mellem 11 og 12") : null,
               taught: { Anna: { total: 6, night: 1 }, [en ? "Ben" : "Bo"]: { total: 2, night: 0 } },
               presence: { Anna: { home: true, when: new Date(now - 0.3 * H).toISOString(), camera: en ? "Front door" : "Fordør",
                                   changes: [{ home: false, when: new Date(now - 6 * H).toISOString(), camera: en ? "Driveway" : "Indkørsel" },

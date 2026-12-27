@@ -225,4 +225,24 @@ function assign(scores, { min = 1.5, margin = 0.5 } = {}) {
   });
 }
 
-module.exports = { iou, trackPersons, boxAt, sampleTimes, cropFor, gaitPrint, period, similarity, assign, FPS, SAMPLES, CROP, FW, FH, P };
+/**
+ * A car through a clip (its largest box per frame, null: none) -> "left" (seen, then gone or shrinking away), "arrived"
+ * (the other way round), "parked" (there all along, about the same size), or null (too little seen).
+ */
+function carMotion(frames) {
+  const f = (frames || []).map((b) => (b ? area(b) : 0));
+  const seen = f.map((a) => a > 0);
+  if (f.length < 3 || seen.filter(Boolean).length < 2) return null;
+  const first = seen.indexOf(true), last = seen.lastIndexOf(true);
+  const maxA = Math.max(...f), endA = f[last], startA = f[first];
+  if (first <= 1 && last <= f.length - 3) return "left";          // there at the start, gone for the last frames
+  if (first >= 2 && last >= f.length - 2) return "arrived";
+  if (seen[0] && seen[f.length - 1]) {
+    if (endA < maxA * 0.5 && startA >= maxA * 0.8) return "left";  // driving away: smaller and smaller
+    if (startA < maxA * 0.5 && endA >= maxA * 0.8) return "arrived";
+    return "parked";
+  }
+  return null;
+}
+
+module.exports = { carMotion, iou, trackPersons, boxAt, sampleTimes, cropFor, gaitPrint, period, similarity, assign, FPS, SAMPLES, CROP, FW, FH, P };

@@ -122,6 +122,34 @@ class Pipeline {
     this.visits.people(v.id, [...out, ...left]);
   }
 
+  /**
+   * Who drove the car: a saved car that leaves during the clip (seen, then gone - or shrinking away) gets the person seen
+   * in the same visit (a sure name; else the "sandsynligvis" one), or on the same camera just before (10 minutes).
+   * -> the visit's `drove` {plate, names, maybe, at} ("Bo kørte Familiebilen 08.12").
+   */
+  _drove(v, clip, res) {
+    const { carMotion } = require("./gait");
+    if (carMotion(res.carFrames) !== "left") return;
+    const ctx = this.context ? this.context() : {};
+    const plate = (v.cars || []).map((c) => c.plate).find((p) => p && (ctx.saved || []).includes(p));
+    if (!plate) return;
+    const at = (clip.start || v.start) + Math.max(0, res.carFrames.findIndex((b, i) => b && !res.carFrames.slice(i + 1).some(Boolean))) * 1000;
+    const pick = (people) => {
+      const sure = [...new Set((people || []).filter((p) => p.name && !p.maybe).map((p) => p.name))];
+      if (sure.length) return { names: sure, maybe: false };
+      const guess = [...new Set((people || []).filter((p) => p.name && p.maybe).map((p) => p.name))];
+      return guess.length ? { names: guess, maybe: true } : null;
+    };
+    let who = pick(v.people);
+    if (!who && this.visits.recent) {
+      const before = this.visits.recent.find((x) => x.id !== v.id && (x.cameras || []).includes(clip.sn) && v.start - (x.end || x.start || 0) < 600e3 && v.start >= (x.start || 0));
+      who = before ? pick(before.people) : null;
+    }
+    if (!who) return;
+    if (this.visits.drove) this.visits.drove(v.id, { plate, names: who.names, maybe: who.maybe, at });
+    console.log(`clip of visit ${v.id}: a saved car left (${who.maybe ? "probably " : ""}${who.names.length} driver${who.names.length === 1 ? "" : "s"})`);
+  }
+
   /** "Ikke Bo?": every clue (height, clothes, habit, car, gait) that visit taught Bo is taken back. */
   unlearnHints(visitId, name) {
     if (this.hints && name) this.hints.unlearn(visitId, name);
@@ -247,6 +275,7 @@ class Pipeline {
     }
     if (v && res.labels && res.labels.person) await this._clues(v, clip.sn, res.labels.person);
     if (v && this.gaitOn && this.gaitOn() && this.hints && this.detector.poses && (res.personFrames || []).some((f) => f.length)) await this._gait(v, clip, file, res);
+    if (v && (res.carFrames || []).some(Boolean)) this._drove(v, clip, res);
     if (v && v.picture_frame) this._copy(this.store.file(v.picture_frame, "jpg"), this.store.file(v.id, "jpg"));
     this.bridge.emit("detected", { sn: clip.sn, visit: clip.visit, labels: Object.keys(res.labels || {}), ms: res.ms, skipped: res.skipped || null,
                                    at: this.now() });

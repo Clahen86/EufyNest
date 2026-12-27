@@ -498,6 +498,7 @@ async def mirror(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
     country = str(hass.config.country or "").upper()
     # every field the lookup gave (never the VIN), and when the next inspection is
     cars = [{"plate": p, "name": c.get("name"), "aliases": c.get("aliases"), **{k: c.get(k) for k in CAR_FIELDS},
+             "drives": [{k: d.get(k) for k in ("names", "maybe", "at")} for d in c.get("drives") or []],
              "next_inspection": next_inspection(c, country)} for p, c in (rt.plates.saved if rt.plates else {}).items()]
     # who is home, from the cameras (the presence trackers): for the People cards on the app's page
     presence = {}

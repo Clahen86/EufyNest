@@ -333,10 +333,28 @@ class Plates:
         return hits[0] if len(hits) == 1 else None
 
     @callback
+    def drove(self, visit: dict[str, Any]) -> bool:
+        """Who drove a saved car away (the add-on saw it leave): kept with the car - its last driver and the last 10 drives."""
+        d = visit.get("drove") or {}
+        p = self.resolve(d.get("plate"))
+        car = self.saved.get(p)
+        if not car or not d.get("names"):
+            return False
+        drives = car.setdefault("drives", [])
+        if any(x.get("visit") == visit.get("id") for x in drives):
+            return False
+        at = dt_util.utc_from_timestamp((d.get("at") or visit.get("start") or 0) / 1000).isoformat(timespec="seconds")
+        drives.append({"visit": visit.get("id"), "names": list(d["names"])[:3], "maybe": bool(d.get("maybe")), "at": at})
+        del drives[:-10]
+        car["last_driver"] = {"names": list(d["names"])[:3], "maybe": bool(d.get("maybe")), "at": at}
+        self._save()
+        return True
+
     def visit(self, visit: dict[str, Any]) -> None:
         """Saved cars: last seen. A new plate (sure enough, not muted, not asked yet): one notification."""
         if not self.on:
             return
+        self.drove(visit)
         now = dt_util.utcnow().isoformat(timespec="seconds")
         for c in visit.get("cars") or []:
             p = self.resolve(c.get("plate"))

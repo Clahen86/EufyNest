@@ -188,6 +188,14 @@ class Visits extends EventEmitter {
 
   raw(visitId) { return this.recent.find((x) => x.id === visitId) || null; }
 
+  /** A saved car left during the visit, and who drove it: {plate, names, maybe, at}. */
+  drove(visitId, d) {
+    const v = this.raw(visitId);
+    if (!v || !d || !d.plate) return;
+    v.drove = { plate: d.plate, names: [...(d.names || [])], maybe: !!d.maybe, at: d.at || v.start };
+    this.emit("visit", this.view(v));
+  }
+
   /** Something about the visit changed elsewhere (its animals named): told again. */
   touch(visitId) {
     const v = this.raw(visitId);
@@ -235,6 +243,8 @@ class Visits extends EventEmitter {
              face_names: this.faceNames ? this.faceNames(v.id) : [],
              // the household's animals on it: [{name ("Felix", or null: unknown), kind, maybe}]
              animals: this.animalsOf ? this.animalsOf(v.id) : [],
+             // who drove a saved car away: {plate, names, maybe, at}
+             drove: v.drove ? { ...v.drove, names: [...v.drove.names] } : null,
              // every sure name (several people: "Anna og Bo"); `name` stays the first, for what read only one
              names: [...new Set((v.people || []).filter((p) => p && p.name && !p.maybe).map((p) => p.name))],
              name: ((v.people || []).find((p) => p && p.name && !p.maybe) || {}).name || null };

@@ -33,6 +33,7 @@ const T = {
     an: { title: "Dyr", which: "Hvilket dyr?", notX: "Ikke {n}?", namePh: "Navn, fx Felix", kinds: { cat: "Kat", dog: "Hund", other: "Andet" },
           unknown: "Ukendt dyr", saved: "Gemt: {n}", unset: "Sat til ukendt", pics: "{n} billeder", learnt: "Lærte billeder",
           none: "Ingen dyr endnu. Tryk på et dyr på et besøg for at give det et navn." },
+    drove: { sure: "{n} kørte {c} {t}", maybe: "Sandsynligvis {n}, der kørte {c} {t}", title: "Hvem kørte" },
     why: { gait: "gang", height: "højde", clothes: "tøj", habit: "vane", car: "bil" },
     wholeVisit: "Hele besøget",
     tl: { title: "Dagen", home: "Hjem", out: "Ud", seen: "Set", none: "Intet set den dag." },
@@ -150,6 +151,7 @@ const T = {
     an: { title: "Animals", which: "Which animal?", notX: "Not {n}?", namePh: "Name, e.g. Felix", kinds: { cat: "Cat", dog: "Dog", other: "Other" },
           unknown: "Unknown animal", saved: "Saved: {n}", unset: "Set to unknown", pics: "{n} pictures", learnt: "Learnt pictures",
           none: "No animals yet. Tap an animal on a visit to give it a name." },
+    drove: { sure: "{n} drove {c} at {t}", maybe: "Probably {n} drove {c} at {t}", title: "Who drove" },
     why: { gait: "gait", height: "height", clothes: "clothes", habit: "habit", car: "car" },
     wholeVisit: "Whole visit",
     tl: { title: "The day", home: "Home", out: "Out", seen: "Seen", none: "Nothing seen that day." },
@@ -403,6 +405,13 @@ function visitWho(v) {
   return tags.join("");
 }
 
+/** "Bo kørte Familiebilen 08.12" / "Sandsynligvis Bo kørte …" */
+function droveText(d) {
+  const car = ((S.cars || []).find((c) => c.plate === d.plate) || {}).name || prettyPlate(d.plate);
+  const who = joinNames(d.names || []);
+  return fmt(d.maybe ? t.drove.maybe : t.drove.sure, { n: who, c: car, t: hhmm(typeof d.at === "number" ? d.at : Date.parse(d.at)) }).replace(/&amp;/g, "&");
+}
+
 /** A guess's reasons: " (gang, højde)" */
 function whyText(p) {
   const w = (p && p.source === "hints" && p.maybe ? p.why || [] : []).map((x) => t.why[x]).filter(Boolean);
@@ -541,6 +550,7 @@ function openVisit(vid, clipIndex = null) {
   $("#sheet").innerHTML = `<div class="panel vsheet">${media}${seg}${facesRow}${petsRow}
     <div class="vmeta"><b>${dayLabel(v.start)} ${hhmm(v.start)}</b><div class="muted vpath">${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div>
       <div class="chips" style="margin-top:6px">${visitWho(v)}</div>${v.deleted ? `<div class="muted small">${t.clipDeleted}</div>` : ""}
+      ${v.drove ? `<div class="drove">🔑 ${esc(droveText(v.drove))}</div>` : ""}
       ${(v.cars || []).length ? `<div class="carbtns">${v.cars.map((c, k) => `<button data-vcar="${k}" data-vid="${esc(v.id)}">${esc(carLabel(c))} · ${t.fixPlate}</button>`).join("")}</div>` : ""}</div>
     ${acts ? `<div class="actions">${acts}</div>` : ""}<div class="actions"><button data-close>${t.close}</button></div></div>`;
   $("#sheet").hidden = false;
@@ -700,6 +710,8 @@ function openCar(plate) {
       ${row(L.lastInspection, c.inspection_date ? `${date(c.inspection_date)}${c.inspection_result ? ` · ${c.inspection_result}` : ""}` : null)}
       ${row(L.mileage, c.inspection_mileage ? `${Number(c.inspection_mileage).toLocaleString(lang === "da" ? "da-DK" : "en-GB")} km` : null)}
       ${row(L.mot, c.mot_status)}${row(L.tax, c.tax_status)}</div>
+    ${(c.drives || []).length ? `<h2>${t.drove.title}</h2><div class="vlist tl">${[...c.drives].reverse().map((d) => `<div class="tlrow novisit"><span class="tldot seen"></span>
+      <b>${esc(joinNames(d.names || []))}</b>${d.maybe ? `<span class="muted small">${t.likely}</span>` : ""}<span class="tltime">${dayLabel(Date.parse(d.at))} ${hhmm(Date.parse(d.at))}</span></div>`).join("")}</div>` : ""}
     <div class="actions"><button data-carfix="${esc(c.plate)}">${t.fixPlate}</button><button data-carlookup="${esc(c.plate)}">${t.lookup}</button>
       <button data-carrename="${esc(c.plate)}" data-name="${esc(c.name)}">${t.rename}</button><button class="danger" data-carforget="${esc(c.plate)}">${t.remove}</button></div>
     <h2>${t.tl.title}</h2><div id="tlbox">${timelineHtml(n, personDay)}</div>

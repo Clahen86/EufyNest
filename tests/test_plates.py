@@ -384,3 +384,20 @@ async def test_0190_add_car_by_hand_saves_and_looks_up(hass, addon):
     # from now on like any saved car
     assert p.cars_of({"cars": [{"plate": "AB12345"}]})[0]["name"] == "Familiebilen"
     assert (await p.add("nope", "X"))["error"] == "bad_plate"
+
+
+async def test_0190_who_drove_the_car(hass, addon):
+    entry = await setup(hass, plates=True)
+    p = entry.runtime_data.plates
+    p.saved["AB12345"] = {"name": "Familiebilen"}
+    a = addon.instances[-1]
+    v = {**visit(vid="20261228081200-1", cams=(CAM,)), "cars": [{"plate": "AB12345"}],
+         "drove": {"plate": "AB12345", "names": ["Bo"], "maybe": False, "at": 1798445520000}}
+    a.push("visit", {"visit": v})
+    a.push("visit", {"visit": v})
+    await hass.async_block_till_done()
+    car = p.saved["AB12345"]
+    assert len(car["drives"]) == 1 and car["last_driver"]["names"] == ["Bo"]
+    st = hass.states.get("sensor.eufynest_last_driver")
+    assert st.state == "Bo" and st.attributes["car"] == "Familiebilen" and st.attributes["probably"] is False
+    assert "AB12345" not in str(st.attributes), "never the plate"

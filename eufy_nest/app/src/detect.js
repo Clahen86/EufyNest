@@ -152,7 +152,9 @@ class Detector {
     const persons = crowd.sort((a, b) => b.area - a.area).map((x) => ({ ...x, frame: crowdFrame }));
     // every person box per frame (1 a second): gait and body link them into one track per person
     const personFrames = hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box));
-    return { labels: best(hits), frames: hits.length, ms, timeout, track, persons, personFrames };
+    // the largest car per frame (null: none) - did a car leave or arrive during the clip ("who drove the car")
+    const carFrames = hits.map((h) => { const c = h.filter((x) => x.label === "car").sort((a, b) => b.area - a.area)[0]; return c ? c.box : null; });
+    return { labels: best(hits), frames: hits.length, ms, timeout, track, persons, personFrames, carFrames };
   }
 
   /**

@@ -29,7 +29,7 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
     out += [EufyNestPropSensor(entry, sn, name, station, meta) for sn, name, station, meta in found(client, "sensor")]
     out += [EufyNestLastEvent(entry, sn) for sn, d in client.devices.items() if d.get("camera")]
     # the house's latest visit and the last 10, for the EufyNest card (and Dash Pilot): sensor.eufynest_last_visit / _visits
-    out += [EufyNestLatest(entry), EufyNestVisits(entry), EufyNestPost(entry)]
+    out += [EufyNestLatest(entry), EufyNestVisits(entry), EufyNestPost(entry), EufyNestDriver(entry)]
     out += [EufyNestHealth(entry, sn) for sn in client.stations]
     out += [EufyNestLastVisit(entry, sn) for sn in client.stations]
     out += [EufyNestDetectTime(entry, sn) for sn in client.stations]
@@ -424,3 +424,34 @@ class EufyNestPost(_HouseSensor):
         came = p.came_today()
         return {"from_hour": e.get("from"), "to_hour": e.get("to"), "observations": len(p.obs), "by_weekday": e.get("by_weekday"),
                 "came_today": came.isoformat() if came else None, "text": p.text(self.hass.config.language)}
+
+
+class EufyNestDriver(_HouseSensor):
+    """sensor.eufynest_last_driver: who last drove a saved car away ("Bo"), which car and when - and the last per car."""
+
+    _attr_icon = "mdi:car-key"
+    _attr_name = "EufyNest last driver"
+
+    def __init__(self, entry) -> None:
+        super().__init__(entry)
+        self._attr_unique_id = f"{entry.entry_id}_eufynest_last_driver"
+        self.entity_id = "sensor.eufynest_last_driver"
+
+    def _last(self) -> list[tuple[str, dict]]:
+        rt = getattr(self.entry, "runtime_data", None)
+        cars = (rt.plates.saved if rt and rt.plates else {}).values()
+        return sorted(((c.get("name"), c["last_driver"]) for c in cars if c.get("last_driver")), key=lambda x: x[1].get("at") or "", reverse=True)
+
+    @property
+    def native_value(self) -> str | None:
+        last = self._last()
+        return " & ".join(last[0][1]["names"]) if last else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        last = self._last()
+        if not last:
+            return {}
+        car, d = last[0]
+        # (car names only - never a plate)
+        return {"car": car, "at": d.get("at"), "probably": d.get("maybe"), "cars": {n: {"driver": " & ".join(x["names"]), "at": x.get("at"), "probably": x.get("maybe")} for n, x in last}}

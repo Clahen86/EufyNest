@@ -6,6 +6,15 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.19.0 – 2026-12-28
+- Add a car by hand: Cars → "Add car" with its plate and a name – fitted to your country's plate format, saved and looked up at once (also the `eufy_nest.add_car` action)
+- Answer the doorbell from the notification: when someone rings, the notification gets buttons with the doorbell's own quick responses – tap one and the doorbell says it. Pick up to 3 under Settings → Notifications → Quick responses (also `eufy_nest.quick_response`)
+- Your own animals: tap an animal on a visit ("Which animal?"), give it a name and say cat or dog – next time the visit says "Felix" instead of "Animal". A new Animals section under People shows them. An unknown animal can notify you (off by default)
+- Recognise by gait and build (its own setting, off by default): when the face can't be seen, EufyNest can say "probably Bo (gait, height)" from how someone walks and their build, together with height, clothes, habits, the car that just arrived and who is already home. It is never a sure name; several people never get the same name; and "Not Bo?" takes back everything that visit taught
+- Ask Assist: "Who was at the door today?", "When did Bo come home?", "Has the post been?", "Is anyone at the door?" – in Danish and English
+- Guess the post: after 5 deliveries EufyNest says when the post usually comes ("between 11 and 12") on the Visits page, in `sensor.eufynest_post_expected` and in Assist
+- Who drove the car: when a saved car leaves, the person seen with it is noted – "Bo drove the family car at 08:12" on the visit, in the car's history and in `sensor.eufynest_last_driver`
+
 ## 0.18.0 – 2026-12-27
 - A day per person: the person's sheet shows today's (or yesterday's) "Home 15:40 · Front door", "Out 18:20", "Seen 21:00 · Garden" – from their visits and, with home/away on, their comings and goings. Tap one to open the visit
 - Search the visits: names, cars by name or colour ("white car"), cameras, "today", "yesterday", "this week", "animal", "package", "unknown", "rang" – in Danish or English, every word must match, still grouped by day
