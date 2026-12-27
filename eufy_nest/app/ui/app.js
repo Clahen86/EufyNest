@@ -10,6 +10,9 @@ const T = {
     noCams: "Ingen kameraer endnu. Er appen logget ind hos Eufy?",
     all: "Alle", fUnknown: "Ukendte", fPeople: "Personer", fCars: "Biler", fAnimals: "Dyr", fRang: "Ringede", noVisits: "Ingen besøg endnu.",
     likely: "sandsynligvis", carUnknown: "Bil, ukendt plade", and: "og", clip: "Klip",
+    car: { soon: "Syn snart", nextInspection: "Næste syn", inDays: "om {n} dage", hp: "hk", firstReg: "Første registrering", fuel: "Drivmiddel",
+           power: "Motor", engine: "Slagvolumen", body: "Karrosseri", doors: "Døre", seats: "Sæder", ownWeight: "Egenvægt", totalWeight: "Totalvægt",
+           towbar: "Anhængertræk", yes: "Ja", no: "Nej", lastInspection: "Sidste syn", mileage: "Km ved syn", mot: "MOT", tax: "Afgift" },
     fixPlate: "Ret plade", fixPlateAsk: "Den rigtige plade:", fixPlateTxt: "Ret det, der blev læst – eller vælg en af de gemte biler.",
     savedCars: "Gemte biler", mergeAsk: "Der er allerede en bil med den plade – slå dem sammen?", merged: "Slået sammen",
     plateIsCar: "Det var {n}", plateFixed: "Pladen er rettet", fixPlateBad: "Pladen kunne ikke rettes",
@@ -110,6 +113,9 @@ const T = {
     noCams: "No cameras yet. Is the app logged in to Eufy?",
     all: "All", fUnknown: "Unknown", fPeople: "People", fCars: "Cars", fAnimals: "Animals", fRang: "Rang", noVisits: "No visits yet.",
     likely: "probably", carUnknown: "Car, plate unknown", and: "and", clip: "Clip",
+    car: { soon: "Inspection soon", nextInspection: "Next inspection", inDays: "in {n} days", hp: "hp", firstReg: "First registered", fuel: "Fuel",
+           power: "Engine power", engine: "Engine size", body: "Body", doors: "Doors", seats: "Seats", ownWeight: "Kerb weight", totalWeight: "Gross weight",
+           towbar: "Towbar", yes: "Yes", no: "No", lastInspection: "Last inspection", mileage: "Mileage at inspection", mot: "MOT", tax: "Tax" },
     fixPlate: "Correct plate", fixPlateAsk: "The right plate:", fixPlateTxt: "Correct what was read – or pick one of the saved cars.",
     savedCars: "Saved cars", mergeAsk: "There's already a car with that plate – merge them?", merged: "Merged",
     plateIsCar: "It was {n}", plateFixed: "The plate is corrected", fixPlateBad: "The plate couldn't be corrected",
@@ -528,13 +534,49 @@ function openPerson(n) {
   $("#sheet").hidden = false;
 }
 
+/** "hvid Tesla Model 3 Long Range (2021) · El" - the car in one line. */
+function carLine(c) {
+  const what = [c.colour ? String(c.colour).toLowerCase() : "", c.make, c.model, c.variant].filter(Boolean).join(" ");
+  return `${what}${c.year ? ` (${c.year})` : ""}${c.fuel_type ? ` · ${c.fuel_type}` : ""}`;
+}
+
+function daysTo(iso) { const t0 = Date.parse(iso); return Number.isFinite(t0) ? Math.ceil((t0 - Date.now()) / 864e5) : null; }
+
 function pageCars() {
   if (!S.settings.plates && !S.cars.length) return `<div class="empty">${t.carsOff}</div>`;
   if (!S.cars.length) return `<div class="empty">${t.noCars}</div>`;
-  return S.cars.map((c) => `<div class="card"><b>${esc(c.name)}</b>
-    <div class="muted small">${esc([c.colour, c.make, c.model].filter(Boolean).join(" "))}${c.year ? ` · ${esc(c.year)}` : ""} · ${esc(c.plate)}</div>
-    <div class="actions"><button data-carrename="${esc(c.plate)}" data-name="${esc(c.name)}">${t.rename}</button>
-    <button data-carfix="${esc(c.plate)}">${t.fixPlate}</button><button data-carlookup="${esc(c.plate)}">${t.lookup}</button><button class="danger" data-carforget="${esc(c.plate)}">${t.remove}</button></div></div>`).join("");
+  return `<div class="vlist">${S.cars.map((c) => {
+    const due = c.next_inspection ? daysTo(c.next_inspection) : null;
+    return `<div class="crow" data-key="${esc(c.plate)}" data-car="${esc(c.plate)}" role="button" tabindex="0">
+      <div class="grow"><b>${esc(c.name)}</b><div class="muted small">${esc(carLine(c)) || esc(prettyPlate(c.plate))}</div></div>
+      ${due !== null && due <= 60 ? `<span class="tag warn">${t.car.soon}</span>` : ""}<span class="plate">${esc(prettyPlate(c.plate))}</span></div>`;
+  }).join("")}</div>`;
+}
+
+/** A car's sheet: everything the lookup gave, the next inspection (a warning within 60 days), its buttons and last visits. */
+function openCar(plate) {
+  const c = (S.cars || []).find((x) => x.plate === plate);
+  if (!c) return;
+  const L = t.car, row = (label, v) => (v === null || v === undefined || v === "" ? "" : `<div class="kv"><span>${label}</span><span>${esc(v)}</span></div>`);
+  const date = (iso) => { if (!iso) return null; const d = new Date(iso); return Number.isFinite(d.getTime()) ? d.toLocaleDateString(lang === "da" ? "da-DK" : "en-GB", { day: "numeric", month: "short", year: "numeric" }) : iso; };
+  const due = c.next_inspection ? daysTo(c.next_inspection) : null;
+  const power = c.power_kw ? `${c.power_kw} kW${c.hp ? ` (${c.hp} ${L.hp})` : ""}` : null;
+  const visits = S.visits.filter((v) => (v.cars || []).some((x) => x.plate === plate || (x.name && x.name === c.name))).slice(0, 5);
+  $("#sheet").innerHTML = `<div class="panel"><h3 style="margin-bottom:2px">${esc(c.name)}</h3><div class="muted">${esc(carLine(c))}</div>
+    <div class="plate big">${esc(prettyPlate(c.plate))}</div>
+    ${c.next_inspection ? `<div class="inspect ${due !== null && due <= 60 ? "warn" : ""}">${L.nextInspection}: <b>${date(c.next_inspection)}</b>${due !== null && due <= 60 ? ` – ${fmt(L.inDays, { n: Math.max(0, due) })}` : ""}</div>` : ""}
+    <div class="card" style="margin-top:10px">
+      ${row(L.firstReg, date(c.first_registration))}${row(L.fuel, c.fuel_type)}${row(L.power, power)}${row(L.engine, c.engine_volume ? `${c.engine_volume} cm³` : null)}
+      ${row(L.body, c.body)}${row(L.doors, c.doors)}${row(L.seats, c.seats)}${row(L.ownWeight, c.own_weight ? `${c.own_weight} kg` : null)}
+      ${row(L.totalWeight, c.total_weight ? `${c.total_weight} kg` : null)}${row(L.towbar, c.coupling === true ? L.yes : c.coupling === false ? L.no : null)}
+      ${row(L.lastInspection, c.inspection_date ? `${date(c.inspection_date)}${c.inspection_result ? ` · ${c.inspection_result}` : ""}` : null)}
+      ${row(L.mileage, c.inspection_mileage ? `${Number(c.inspection_mileage).toLocaleString(lang === "da" ? "da-DK" : "en-GB")} km` : null)}
+      ${row(L.mot, c.mot_status)}${row(L.tax, c.tax_status)}</div>
+    <div class="actions"><button data-carfix="${esc(c.plate)}">${t.fixPlate}</button><button data-carlookup="${esc(c.plate)}">${t.lookup}</button>
+      <button data-carrename="${esc(c.plate)}" data-name="${esc(c.name)}">${t.rename}</button><button class="danger" data-carforget="${esc(c.plate)}">${t.remove}</button></div>
+    ${visits.length ? `<h2>${t.lastVisits}</h2><div class="vlist">${visits.map(visitRow).join("")}</div>` : ""}
+    <div class="actions"><button data-close>${t.close}</button></div></div>`;
+  $("#sheet").hidden = false;
 }
 
 function toggle(key, label, txt) {
@@ -1023,6 +1065,8 @@ document.addEventListener("click", async (ev) => {
   const el = ev.target.closest("button, a");
   const row = !el && ev.target.closest("[data-visitrow]");
   if (row) { openVisit(row.dataset.visitrow); return; }
+  const carRow = !el && ev.target.closest("[data-car]");
+  if (carRow) { openCar(carRow.dataset.car); return; }
   const card = !el && ev.target.closest("[data-person]");
   if (card && !ev.target.closest("label")) { openPerson(card.dataset.person); return; }
   if (!el) {

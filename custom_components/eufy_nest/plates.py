@@ -95,7 +95,45 @@ def _ok(status: int) -> None:
         raise PermissionError("the key was refused")
 
 
+# what a car lookup may give (never the VIN / stelnummer - it is dropped wherever a lookup returns it)
+CAR_FIELDS = ("make", "model", "variant", "colour", "year", "fuel_type", "power_kw", "hp", "engine_volume", "first_registration",
+              "body", "doors", "seats", "own_weight", "total_weight", "coupling", "inspection_date", "inspection_result",
+              "inspection_mileage", "next_inspection", "mot_status", "tax_status")
+
+
+def _num(v: Any) -> float | int | None:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return int(f) if f.is_integer() else round(f, 1)
+
+
+def _date(v: Any) -> str | None:
+    """'2019-08-26+02:00', '20190826', '2019-08' -> '2019-08-26' / '2019-08' (the date part only)."""
+    s = str(v or "").strip()
+    if re.fullmatch(r"\d{8}", s):
+        return f"{s[:4]}-{s[4:6]}-{s[6:]}"
+    m = re.match(r"(\d{4}-\d{2}(-\d{2})?)", s)
+    return m[1] if m else None
+
+
+def _first(d: dict, *names: str) -> Any:
+    for n in names:
+        if d.get(n) not in (None, "", []):
+            return d.get(n)
+    return None
+
+
+def _kw(car: dict[str, Any]) -> dict[str, Any]:
+    """kW -> hp as well (kW x 1.36)."""
+    if car.get("power_kw") is not None and car.get("hp") is None:
+        car["hp"] = int(round(float(car["power_kw"]) * 1.36))
+    return car
+
+
 async def lookup_dk(session, plate: str, key: str) -> dict[str, Any] | None:
+    """MotorAPI v1: one vehicle object (a list is read too); the inspection (syn) is its mot_info. Names read defensively."""
     status, d = await _get_json(session, "GET", f"https://v1.motorapi.dk/vehicles/{plate}", headers={"X-AUTH-TOKEN": key})
     _ok(status)
     if status == 404:
@@ -106,18 +144,34 @@ async def lookup_dk(session, plate: str, key: str) -> dict[str, Any] | None:
         d = d[0] if d else None
     if not isinstance(d, dict) or not d:
         raise NotFound
-    year = d.get("model_year") or d.get("year") or str(d.get("first_registration") or "")[:4] or None
-    return {"make": d.get("make") or d.get("brand"), "model": d.get("model"), "colour": d.get("color") or d.get("colour") or d.get("farve"),
-            "year": year}
+    mot = d.get("mot_info") if isinstance(d.get("mot_info"), dict) else {}
+    reg = _date(_first(d, "first_registration", "first_registration_date"))
+    return _kw({
+        "make": _first(d, "make", "brand"), "model": d.get("model"), "variant": d.get("variant"),
+        "colour": _first(d, "color", "colour", "farve"),
+        "year": _first(d, "model_year", "year") or (reg[:4] if reg else None),
+        "fuel_type": d.get("fuel_type"), "power_kw": _num(d.get("engine_power")), "engine_volume": _num(d.get("engine_volume")),
+        "first_registration": reg, "body": _first(d, "chassis_type", "body_type"),
+        "doors": _num(d.get("doors")), "seats": _num(d.get("seats")),
+        "own_weight": _num(_first(d, "own_weight", "cerb_weight", "curb_weight")),
+        "total_weight": _num(_first(d, "total_weight", "technical_total_weight")),
+        "coupling": d.get("coupling") if isinstance(d.get("coupling"), bool) else None,
+        "inspection_date": _date(mot.get("date")), "inspection_result": mot.get("result"),
+        "inspection_mileage": _num(mot.get("mileage")), "next_inspection": _date(mot.get("next_inspection_date")),
+    })
 
 
 async def lookup_nl(session, plate: str, key: str | None = None) -> dict[str, Any] | None:
+    """RDW open data (no key). Its fuel is in another dataset - left out."""
     status, d = await _get_json(session, "GET", "https://opendata.rdw.nl/resource/m9d7-ebf2.json", params={"kenteken": plate})
     if status != 200 or not isinstance(d, list) or not d:
         return None
     v = d[0]
-    year = str(v.get("datum_eerste_toelating") or "")[:4] or None
-    return {"make": v.get("merk"), "model": v.get("handelsbenaming"), "colour": v.get("eerste_kleur"), "year": year}
+    reg = _date(v.get("datum_eerste_toelating"))
+    return {"make": v.get("merk"), "model": v.get("handelsbenaming"), "colour": v.get("eerste_kleur"), "year": reg[:4] if reg else None,
+            "first_registration": reg, "body": v.get("inrichting"), "doors": _num(v.get("aantal_deuren")), "seats": _num(v.get("aantal_zitplaatsen")),
+            "own_weight": _num(v.get("massa_ledig_voertuig")), "total_weight": _num(v.get("toegestane_maximum_massa_voertuig")),
+            "engine_volume": _num(v.get("cilinderinhoud")), "next_inspection": _date(v.get("vervaldatum_apk"))}
 
 
 async def lookup_no(session, plate: str, key: str) -> dict[str, Any] | None:
@@ -128,13 +182,29 @@ async def lookup_no(session, plate: str, key: str) -> dict[str, Any] | None:
         return None
     try:
         k = (d.get("kjoretoydataListe") or [])[0]
-        gen = k["godkjenning"]["tekniskGodkjenning"]["tekniskeData"]["generelt"]
-        colour = ((k["godkjenning"]["tekniskGodkjenning"]["tekniskeData"].get("karosseriOgLasteplan") or {}).get("rFarge") or [{}])[0].get("kodeNavn")
-        year = str((k.get("forstegangsregistrering") or {}).get("registrertForstegangNorgeDato") or "")[:4] or None
-        return {"make": (gen.get("merke") or [{}])[0].get("merke"), "model": (gen.get("handelsbetegnelse") or [None])[0],
-                "colour": colour, "year": year}
+        tek = k["godkjenning"]["tekniskGodkjenning"]["tekniskeData"]
+        gen = tek["generelt"]
+        colour = ((tek.get("karosseriOgLasteplan") or {}).get("rFarge") or [{}])[0].get("kodeNavn")
+        reg = _date((k.get("forstegangsregistrering") or {}).get("registrertForstegangNorgeDato"))
+        out = {"make": (gen.get("merke") or [{}])[0].get("merke"), "model": (gen.get("handelsbetegnelse") or [None])[0],
+               "colour": colour, "year": reg[:4] if reg else None, "first_registration": reg}
     except (KeyError, IndexError, TypeError, AttributeError):
         return None
+    # the rest where it is (Vegvesen's tree is deep; anything missing is just left out)
+    try:
+        motor = ((tek.get("motorOgDrivverk") or {}).get("motor") or [{}])[0]
+        fuel = (motor.get("drivstoff") or [{}])[0]
+        out["power_kw"] = _num(fuel.get("maksNettoEffekt"))
+        out["fuel_type"] = (fuel.get("drivstoffKode") or {}).get("kodeNavn")
+        out["engine_volume"] = _num(motor.get("slagvolum"))
+        out["seats"] = _num((tek.get("persontall") or {}).get("sitteplasserTotalt"))
+        vekt = tek.get("vekter") or {}
+        out["own_weight"], out["total_weight"] = _num(vekt.get("egenvekt")), _num(vekt.get("tillattTotalvekt"))
+        pkk = k.get("periodiskKjoretoyKontroll") or {}
+        out["next_inspection"], out["inspection_date"] = _date(pkk.get("kontrollfrist")), _date(pkk.get("sistGodkjent"))
+    except (KeyError, IndexError, TypeError, AttributeError):
+        pass
+    return _kw(out)
 
 
 async def lookup_gb(session, plate: str, key: str) -> dict[str, Any] | None:
@@ -143,7 +213,32 @@ async def lookup_gb(session, plate: str, key: str) -> dict[str, Any] | None:
     _ok(status)
     if status != 200 or not isinstance(d, dict):
         return None
-    return {"make": d.get("make"), "model": None, "colour": d.get("colour"), "year": d.get("yearOfManufacture")}
+    return {"make": d.get("make"), "model": None, "colour": d.get("colour"), "year": d.get("yearOfManufacture"),
+            "fuel_type": d.get("fuelType"), "engine_volume": _num(d.get("engineCapacity")),
+            "first_registration": _date(d.get("monthOfFirstRegistration")), "next_inspection": _date(d.get("motExpiryDate")),
+            "mot_status": d.get("motStatus"), "tax_status": d.get("taxStatus")}
+
+
+def next_inspection(car: dict[str, Any], country: str, today: str | None = None) -> str | None:
+    """When the next inspection is: given by the lookup, or (Denmark) 4 years after first registration, then every 2."""
+    if car.get("next_inspection"):
+        return car["next_inspection"]
+    reg = car.get("first_registration")
+    if country != "DK" or not reg or len(reg) < 10:
+        return None
+    from datetime import date
+
+    today_d = date.fromisoformat(today) if today else date.today()
+    y, m, d = (int(x) for x in reg[:10].split("-"))
+    yr = y + 4
+    while True:
+        try:
+            due = date(yr, m, d)
+        except ValueError:
+            due = date(yr, m, 28)
+        if due >= today_d:
+            return due.isoformat()
+        yr += 2
 
 
 LOOKUPS = {"DK": (lookup_dk, "motorapi_key"), "NL": (lookup_nl, None), "NO": (lookup_no, "vegvesen_key"), "GB": (lookup_gb, "dvla_key")}
@@ -308,6 +403,18 @@ class Plates:
         there = (getattr(client, "addon_settings", None) or {}).get(keyname) if client else None
         return there or self.entry.options.get(keyname) or None
 
+    async def lookup_old(self) -> int:
+        """Cars looked up before 0.17.0 have only make/model/colour/year: looked up once more for the rest (with a key)."""
+        _fn, keyname = LOOKUPS.get(str(self.hass.config.country or "").upper(), (None, None))
+        if not _fn or (keyname and not self.key(keyname)):
+            return 0
+        n = 0
+        for p, car in list(self.saved.items()):
+            if car.get("lookup_v", 0) < 2:
+                await self.lookup(p)
+                n += 1
+        return n
+
     async def lookup_missing(self, key: str | None = None) -> int:
         """A key that works (just saved on the app's page): every saved car without a make or model looked up at once."""
         n = 0
@@ -347,7 +454,9 @@ class Plates:
             except (aiohttp.ClientError, TimeoutError):
                 found, reason = None, "no_answer"
             if found:
-                car.update({k: v for k, v in found.items() if v not in (None, "")})
+                car.update({k: v for k, v in found.items() if k in CAR_FIELDS and v not in (None, "")})
+        car.pop("vin", None)
+        car["lookup_v"] = 2  # (looked up with the full set of fields - older cars are looked up again once)
         self.last_reason = reason
         # (never the key or the plate in the log)
         _LOGGER.debug("EufyNest: car lookup: %s%s", reason, f" (HTTP {status})" if status else "")

@@ -204,6 +204,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     notifier.actions_for = buttons
     plates = Plates(hass, entry)
     await plates.load()
+
+    async def _lookup_old() -> None:
+        # cars looked up before 0.17.0 (only make/model/colour/year): once more for the rest, then the page hears it
+        if await plates.lookup_old():
+            await mirror(hass, entry)
+
+    entry.async_create_background_task(hass, _lookup_old(), "eufy_nest_lookup_old")
     frigate = FrigateFindings(hass, entry)
     frigate.on_change = lambda v: visit_seen(v)
     client.plates = plates  # (the visit's cars as shown: saved names only)
@@ -391,7 +398,12 @@ async def mirror(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
             if d.name and svc == f"mobile_app_{_slug(d.name_by_user or d.name)}":
                 name = d.name_by_user or d.name
         phones.append({"service": svc, "name": name})
-    cars = [{"plate": p, **{k: c.get(k) for k in ("name", "make", "model", "colour", "year", "aliases")}} for p, c in (rt.plates.saved if rt.plates else {}).items()]
+    from .plates import CAR_FIELDS, next_inspection
+
+    country = str(hass.config.country or "").upper()
+    # every field the lookup gave (never the VIN), and when the next inspection is
+    cars = [{"plate": p, "name": c.get("name"), "aliases": c.get("aliases"), **{k: c.get(k) for k in CAR_FIELDS},
+             "next_inspection": next_inspection(c, country)} for p, c in (rt.plates.saved if rt.plates else {}).items()]
     # who is home, from the cameras (the presence trackers): for the People cards on the app's page
     presence = {}
     for st in hass.states.async_all("device_tracker"):

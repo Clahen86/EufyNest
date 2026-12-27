@@ -6,6 +6,11 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.17.0 – 2026-12-27
+- More about each saved car after a lookup: variant, fuel, engine power (kW and hp), engine size, first registration, body, doors and seats, weights, towbar and the last inspection with its mileage. Never the VIN
+- Cars are compact rows ("white Tesla Model 3 Long Range (2021) · Electric"); tapping one shows everything, the next inspection (Denmark: 4 years after first registration, then every 2 – a warning within 60 days), its buttons and last visits
+- Cars looked up before this version are looked up once more for the new details (when there's a key)
+
 ## 0.16.1 – 2026-12-27
 - Visits and People redesigned: visits are compact rows grouped by day (Today, Yesterday, …) with a picture, who and the cameras, and an "Unknown" filter; tapping one opens a sheet with one player and a button per camera's clip. People are cards with their face, whether they're home, and how well their face is known; tapping one shows their learnt faces, add picture and their last visits
 - "Look up again" on a car says why: found (colour, make, model, year), no key, no such plate, wrong key, no answer, or no lookup for your country. MotorAPI answers that come as a list are read too

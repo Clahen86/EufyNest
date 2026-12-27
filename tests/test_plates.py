@@ -308,3 +308,51 @@ async def test_0161_correct_a_misread_plate(hass, addon, aioclient_mock):
     for i in range(7):
         p.add_alias("CD11111", f"XX{i}0000")
     assert len(p.saved["CD11111"]["aliases"]) == 5
+
+
+MOTORAPI_V1 = {  # the shape MotorAPI v1 documents (values made up; the VIN must never be kept)
+    "registration_number": "AB12345", "status": "Registreret", "type": "Personbil", "first_registration": "2019-08-26+02:00",
+    "vin": "WVWZZZ1KZAW000000", "own_weight": None, "cerb_weight": 1621, "total_weight": 2000, "seats": 5, "coupling": True, "doors": 5,
+    "make": "KIA", "model": "Niro", "variant": "1.6 PHEV", "model_year": 2020, "color": "Grå", "chassis_type": "Stationcar",
+    "engine_volume": 1580, "engine_power": 77.2, "fuel_type": "Benzin",
+    "mot_info": {"type": "PeriodiskSyn", "date": "2023-08-09", "result": "Godkendt", "mileage": 60000, "next_inspection_date": "2025-08-09"},
+}
+
+
+async def test_0170_full_car_info_never_the_vin(hass, addon, aioclient_mock):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.eufy_nest.const import DOMAIN
+    from custom_components.eufy_nest.plates import next_inspection
+
+    hass.config.country = "DK"
+    entry = MockConfigEntry(domain=DOMAIN, data={"host": "127.0.0.1", "port": 8765, "token": "k" * 48}, unique_id=DOMAIN,
+                            options={"addon_settings_adopted": True, "plates": True, "motorapi_key": "k"})
+    entry.add_to_hass(hass)
+    aioclient_mock.get("https://v1.motorapi.dk/vehicles/AB12345", json=MOTORAPI_V1)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    p = entry.runtime_data.plates
+    p.saved = {"AB12345": {"name": "Familiebilen", "make": "KIA", "looked_up": True}}  # (looked up before 0.17.0)
+    assert await p.lookup_old() == 1, "an old car is looked up once more"
+    car = p.saved["AB12345"]
+    assert car["variant"] == "1.6 PHEV" and car["fuel_type"] == "Benzin" and car["power_kw"] == 77.2 and car["hp"] == 105
+    assert car["first_registration"] == "2019-08-26" and car["body"] == "Stationcar" and car["doors"] == 5 and car["seats"] == 5
+    assert car["own_weight"] == 1621 and car["total_weight"] == 2000 and car["coupling"] is True
+    assert car["inspection_date"] == "2023-08-09" and car["inspection_result"] == "Godkendt" and car["inspection_mileage"] == 60000
+    assert "vin" not in car and "WVWZZZ" not in str(p.saved), "never the VIN"
+    assert car["lookup_v"] == 2
+    assert await p.lookup_old() == 0, "only once"
+    # the next inspection: given, or (DK) 4 years after first registration, then every 2
+    assert next_inspection({"next_inspection": "2025-08-09"}, "DK") == "2025-08-09"
+    assert next_inspection({"first_registration": "2019-08-26"}, "DK", today="2026-12-27") == "2027-08-26"
+    assert next_inspection({"first_registration": "2024-03-01"}, "DK", today="2026-12-27") == "2028-03-01"
+    assert next_inspection({"first_registration": "2019-08-26"}, "SE") is None
+    # the page gets it, without the VIN
+    calls = [x for c, x in addon.instances[-1].calls if c == "mirror"]
+    from custom_components.eufy_nest import mirror
+
+    await mirror(hass, entry)
+    m = [x for c, x in addon.instances[-1].calls if c == "mirror"][-1]["data"]["cars"][0]
+    assert m["variant"] == "1.6 PHEV" and "vin" not in m and m["next_inspection"] == "2025-08-09"
+    assert calls is not None

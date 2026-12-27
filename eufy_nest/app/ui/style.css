@@ -161,3 +161,10 @@ a{color:var(--accent)}
 #addname{white-space:nowrap}
 .carbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .carbtns button{min-height:32px;font-size:13px;padding:4px 12px}
+.crow{display:flex;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid var(--line);cursor:pointer}
+.crow:first-child{border-top:0}
+.crow:active{background:var(--accent-2)}
+.plate{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700;font-size:13px;border:2px solid var(--text);border-radius:6px;padding:1px 6px;white-space:nowrap}
+.plate.big{display:inline-block;font-size:18px;margin-top:8px}
+.inspect{margin-top:10px;font-size:14px}
+.inspect.warn{color:var(--warn);font-weight:600}
