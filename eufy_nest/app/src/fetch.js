@@ -86,7 +86,7 @@ class ClipFetcher {
       if (!hit) {
         const n = nearest(rows, from, to);
         debug(`no clip matched via ${method} for a camera ending ${String(sn).slice(-4)}: window ${new Date(from).toISOString()} - ${new Date(to).toISOString()}, `
-          + `${n.rows} rows${n.closest ? `, closest ${n.closest.start} - ${n.closest.end} (${n.closest.off_s} s outside)` : ""}`);
+          + `${n.rows} rows${n.closest ? `, closest ${n.closest.start} - ${n.closest.end} (${n.closest.off_s} s outside)` : ""}${rows && rows.why ? ` [${rows.why}]` : ""}`);
       }
       if (hit) {
         this.methods.worked(station, method);

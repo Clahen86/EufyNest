@@ -120,7 +120,7 @@ class Bridge extends EventEmitter {
     c.on("station database query by date", (s, code, data) => {
       const done = this._queries.get(s.getSerial());
       // (the HomeBase's local times, read again in the home's zone - see localtime.js)
-      if (done) { this._queries.delete(s.getSerial()); done(fixRows(Array.isArray(data) ? data : [], this.timeZone)); }
+      if (done) { this._queries.delete(s.getSerial()); done(fixRows(Array.isArray(data) ? data : [], this.timeZone), code); }
     });
     c.on("station download start", (s, d, meta, video, audio) => {
       const w = this._downloads.get(d.getSerial());
@@ -214,22 +214,52 @@ class Bridge extends EventEmitter {
    */
   async queryClips(deviceSn, from, to, answerMs = 30e3) {
     // The HomeBase answers for one date at a time (the query's start date), in its own (the home's) calendar: each home date
-    // the window spans is asked - after midnight that's two (0.12.x asked the UTC date: clips after midnight weren't found)
+    // the window spans is asked - after midnight that's two (0.12.x asked the UTC date: clips after midnight weren't found).
+    // A clip the Eufy app could play wasn't found (#: "0 rows" all morning): no answer, a "not ready" code and an empty list
+    // all looked the same. Now: asked again on no answer or an error code, and an empty day asked as the day before to that
+    // day too (a HomeBase that reads the dates its own way). The result carries why, for the log.
     const rows = [];
-    for (const day of localDays(from, to, this.timeZone)) rows.push(...await this._queryDay(deviceSn, day.date, answerMs));
+    const why = [];
+    for (const day of localDays(from, to, this.timeZone)) {
+      let r = await this._askDay(deviceSn, day.date, day.date, answerMs);
+      if (r.ok && !r.rows.length) {
+        const before = new Date(day.date.getTime() - 24 * 3600e3);
+        const r2 = await this._askDay(deviceSn, before, day.date, answerMs);
+        if (r2.ok && r2.rows.length) r = { ...r2, how: "the day before to this day" };
+      }
+      why.push(r.ok ? `${day.key}: ${r.rows.length} rows${r.how ? ` (${r.how})` : ""}` : `${day.key}: ${r.why}`);
+      rows.push(...r.rows);
+    }
+    rows.why = why.join("; ");
     return rows;
   }
 
-  _queryDay(deviceSn, day, answerMs) {
+  /** One question, asked again after 5 and 15 s when the HomeBase doesn't answer or answers with an error code. */
+  async _askDay(deviceSn, start, end, answerMs) {
+    let last = null;
+    for (const wait of [0, 5e3, 15e3]) {
+      if (wait) await new Promise((ok) => { const t = setTimeout(ok, wait); if (t.unref) t.unref(); });
+      last = await this._queryDay(deviceSn, start, end, answerMs);
+      if (last.ok) return last;
+    }
+    return last;
+  }
+
+  _queryDay(deviceSn, start, end, answerMs) {
     const d = (this.devices.get(deviceSn) || {}).obj;
     const stationSn = d && d.getStationSerial ? d.getStationSerial() : null;
     const s = (this.stationsMap.get(stationSn) || {}).obj;
-    if (!s) return Promise.resolve([]);
+    if (!s) return Promise.resolve({ ok: false, rows: [], why: "no connection to the HomeBase" });
     return new Promise((resolve) => {
-      const t = setTimeout(() => { this._queries.delete(stationSn); resolve([]); }, answerMs);
-      this._queries.set(stationSn, (rows) => { clearTimeout(t); resolve(rows.filter((r) => r.device_sn === deviceSn)); });
-      try { s.databaseQueryByDate([deviceSn], day, day); }
-      catch (_e) { clearTimeout(t); this._queries.delete(stationSn); resolve([]); }
+      const t = setTimeout(() => { this._queries.delete(stationSn); resolve({ ok: false, rows: [], why: `no answer in ${Math.round(answerMs / 1000)} s` }); }, answerMs);
+      this._queries.set(stationSn, (rows, code) => {
+        clearTimeout(t);
+        const c = Number(code);
+        if (Number.isFinite(c) && c !== 0) resolve({ ok: false, rows: [], why: `the HomeBase answered code ${c}${c === -1100 ? " (database not ready)" : ""}` });
+        else resolve({ ok: true, rows: rows.filter((r) => r.device_sn === deviceSn) });
+      });
+      try { s.databaseQueryByDate([deviceSn], start, end); }
+      catch (e) { clearTimeout(t); this._queries.delete(stationSn); resolve({ ok: false, rows: [], why: `couldn't ask: ${e && e.message}` }); }
     });
   }
 

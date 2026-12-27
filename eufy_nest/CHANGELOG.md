@@ -6,6 +6,10 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.13.1 – 2026-12-27
+- Clips the Eufy app can play are found more often: when the HomeBase doesn't answer or says it's busy, EufyNest asks again, an empty day is asked once more from the day before, and a missing clip is looked for over 30 minutes instead of 4. The log says why a clip wasn't found
+- "Who is it?" also when there is no clip: the visit's own picture is searched for a face
+
 ## 0.13.0 – 2026-12-27
 - Teaching works at night: when the person detection finds nobody in a dark clip, the face is looked for in the clip's own frames. Buttons are only offered when there is a face to learn, and if none is found the notification and the page say "Kunne ikke finde et ansigt i klippet" instead of nothing happening
 - An easier name picker: the notification shows the most likely name, "Vælg…" and "Ukendt". "Vælg…" opens EufyNest's page at that visit with its face and every name as big buttons, plus "Ny person…". One tap teaches, and the page and the notification say "Lært: …". The "Flere…" paging is gone

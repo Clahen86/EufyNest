@@ -13,7 +13,7 @@ const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const RETRY_MS = [15e3, 30e3, 60e3, 120e3];  // the clip isn't on the HomeBase yet: asked again after these
+const RETRY_MS = [15e3, 30e3, 60e3, 120e3, 300e3, 600e3, 900e3];  // not found yet: asked again after these (over ~34 min - a HomeBase busy or dropping out answers later)
 const SETTLE_MS = 10e3;  // after the event ended, before the first ask
 const MAX_QUEUE = 20;    // a storm of events never piles up downloads: the oldest are dropped
 const ID = /^[A-Za-z0-9-]{4,64}$/;
