@@ -6,6 +6,12 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.21.0 – 2026-12-28
+- Add your dog or cat with a picture: under Animals write its name, pick the kind and add one or more photos. The animal is found, cropped and learnt, so it is known from its first visit. The photo itself is never kept
+- Better at seeing dogs far off or in the dark: an animal now counts from a lower score when it is in two frames, or when Eufy itself said "pet". One unsure frame alone still doesn't count
+- A visit never gets more names than people seen at once. One person seen by two cameras, or Eufy's name beside a face matched as someone else, no longer becomes two people
+- "Delete visit" removes the whole visit – clip, picture and names. What was learnt about faces is kept
+
 ## 0.20.0 – 2026-12-28
 - Eufy's own person names now land on the right face. Eufy only says who was there, not which face – with two people the name could end up on the wrong one, and then height, clothes and gait learnt the wrong person
 - Eufy's picture from the event is matched against the faces in the clips: the face it shows gets the name. The picture is only used in memory and never kept
