@@ -12,6 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { frameHits, best, THRESHOLDS } = require("./labels");
 const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;  // an animal read lower than its usual 0.65: two frames, or Eufy said "pet"
+const COLOURS = ["red", "blue", "yellow", "lime"];  // the frames round each person on a picture with several (markFrame)
 
 // A still picture (Eufy's event picture): ffmpeg's fps filter gives NO frame for it - so it's read as its one frame.
 /** The average of some RGB pixels -> a plain colour name (as Eufy/the lookups name them: white, black, grey …). */
@@ -359,6 +360,19 @@ class Detector {
   }
 
   /** The person's body (shoulders to knees) as a small picture -> its colour histogram (for "the same clothes today"). */
+  /** A copy of a frame with a coloured frame round each person (red, blue, yellow, green) - "Hvem er i den røde ramme?". */
+  markFrame(file, boxes, out) {
+    const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
+    const draw = boxes.slice(0, COLOURS.length).map(([y0, x0, y1, x1], i) =>
+      `drawbox=x=iw*${f(x0)}:y=ih*${f(y0)}:w=iw*${f(x1 - x0)}:h=ih*${f(y1 - y0)}:color=${COLOURS[i]}@1:t=8`).join(",");
+    return new Promise((ok) => {
+      const p = spawn(this.ffmpeg, ["-v", "error", "-y", "-i", file, "-vf", draw || "null", "-frames:v", "1", "-q:v", "3", out], { stdio: "ignore" });
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+      p.on("exit", (code) => ok(code === 0));
+      p.on("error", () => ok(false));
+    });
+  }
+
   personHist(file, box) {
     const { histogram } = require("./hints");
     const [y0, x0, y1, x1] = box;
@@ -388,4 +402,4 @@ class Detector {
   stop() { if (this.child) { try { this.child.kill(); } catch (_e) { /* gone */ } this.child = null; } }
 }
 
-module.exports = { Detector, cpuBusy, W, H, isImage, colourName };
+module.exports = { Detector, cpuBusy, W, H, isImage, colourName, COLOURS };

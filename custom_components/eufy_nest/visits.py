@@ -76,7 +76,7 @@ class FileView(HomeAssistantView):
         hass = request.app["hass"]
         m = re.match(r"^(.+)\.(mp4|jpg)$", ident)
         ok = bool(m) and (m.group(2) == "mp4") == (kind == "clip")
-        if ok and kind in ("clip", "visit"):
+        if ok and kind in ("clip", "visit", "group"):
             ok = bool(ID.match(m.group(1)))
         elif ok and kind == "face":  # (a face on a visit: <visit>_<n>)
             ok = bool(re.fullmatch(r"[A-Za-z0-9-]{4,64}_\d", m.group(1)))
@@ -322,9 +322,11 @@ class Notifier:
         if self.actions_for and (acts := self.actions_for(visit)):
             acts = (quick + acts) if quick else acts
             data["actions"] = acts  # an unknown or "maybe" face: teach it with one tap
-            from .teach import t as teach_text
+            from .teach import ask_text, group_next
 
-            msg += f"\n{teach_text(self.hass.config.language)['ask']}"  # (the buttons hold just the names: room for them)
+            msg += f"\n{ask_text(visit, self.hass.config.language)}"  # (the buttons hold just the names: room for them)
+            if group_next(visit) is not None:
+                data["image"] = signed(self.hass, visit_path("group", vid))  # a coloured frame round each person
         self._last[vid] = {"title": t["title"], "message": msg, "data": data}
         if len(self._last) > 50:
             self._last.pop(next(iter(self._last)))
@@ -342,6 +344,14 @@ class Notifier:
         last = self._last.get(vid) or {"title": TEXT["en"]["title"], "data": {"tag": f"eufy_nest_{vid}"}}
         data = {k: v for k, v in last["data"].items() if k != "actions"}
         data["alert_once"] = True
+        await self._notify({"title": last["title"], "message": message, "data": data})
+
+    async def ask(self, vid: str, message: str, actions: list[dict[str, str]]) -> None:
+        """The same notification (its tag and picture) with a new question and its buttons - the next person in a group."""
+        last = self._last.get(vid) or {"title": TEXT["en"]["title"], "message": "", "data": {"tag": f"eufy_nest_{vid}"}}
+        data = {**last["data"], "actions": actions, "alert_once": True}
+        last = {**last, "message": message, "data": data}
+        self._last[vid] = last
         await self._notify({"title": last["title"], "message": message, "data": data})
 
     async def reshow(self, vid: str, actions: list[dict[str, str]]) -> None:

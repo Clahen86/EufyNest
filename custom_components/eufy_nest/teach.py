@@ -25,17 +25,19 @@ from .client import AddonError
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
-TEACH, UNKNOWN = "EUFYNEST_TEACH", "EUFYNEST_UNKNOWN"
+TEACH, UNKNOWN, PERSON = "EUFYNEST_TEACH", "EUFYNEST_UNKNOWN", "EUFYNEST_PERSON"
 ENOUGH, ENOUGH_NIGHT = 5, 1
 MAX_ACTIONS = 3  # Android's limit
 
 TEXT = {
     "da": {"is": "{name}", "unknown": "Ukendt", "pick": "Vælg…", "no_face": "Kunne ikke finde et ansigt i klippet",
            "named": "Sat til {name} – ansigtet kunne ikke læres fra dette besøg", "ask": "Hvem er det?", "learnt": "Lært: {name} ✓",
-           "count": "lært {n} billeder ({night} om natten)", "more": "flere billeder hjælper - også om natten"},
+           "count": "lært {n} billeder ({night} om natten)", "more": "flere billeder hjælper - også om natten",
+           "who_in": "Hvem er i den {colour} ramme?", "colours": ["røde", "blå", "gule", "grønne"], "all_named": "Navngivet: {names} ✓"},
     "en": {"is": "{name}", "unknown": "Unknown", "pick": "Choose…", "no_face": "Couldn't find a face in the clip",
            "named": "Set to {name} – the face couldn't be learnt from this visit", "ask": "Who is it?", "learnt": "Learnt: {name} ✓",
-           "count": "learnt {n} pictures ({night} at night)", "more": "more pictures help - also at night"},
+           "count": "learnt {n} pictures ({night} at night)", "more": "more pictures help - also at night",
+           "who_in": "Who is in the {colour} frame?", "colours": ["red", "blue", "yellow", "green"], "all_named": "Named: {names} ✓"},
 }
 
 
@@ -64,6 +66,8 @@ def can_teach(caps: dict[str, Any], options: dict[str, Any]) -> bool:
 
 def needs_teaching(visit: dict[str, Any]) -> bool:
     """An unknown or "maybe" face - or someone was there (Eufy's person, or a ring) and nobody is named yet."""
+    if group_next(visit) is not None:
+        return True  # several persons, one without a name yet (the red one, the blue one …)
     people = visit.get("people") or []
     if people:
         return any(not p.get("name") or p.get("maybe") for p in people)
@@ -82,6 +86,21 @@ def panel_uri(hass: HomeAssistant, slug: str | None, vid: str) -> str | None:
     return f"{base}?eufynest_visit={vid}"
 
 
+def group_next(visit: dict[str, Any]) -> int | None:
+    """Several persons in one frame and no face found: the first one (red, blue …) without a name, else None."""
+    g = visit.get("group") or {}
+    if (g.get("n") or 0) < 2 or visit.get("face_names"):
+        return None
+    return next((i for i, n in enumerate(g.get("names") or []) if not n), None)
+
+
+def ask_text(visit: dict[str, Any], lang: str | None) -> str:
+    """The question under the notification: "Hvem er i den røde ramme?" for a group, else "Hvem er det?"."""
+    tx = t(lang)
+    i = group_next(visit)
+    return tx["ask"] if i is None else tx["who_in"].format(colour=tx["colours"][min(i, len(tx["colours"]) - 1)])
+
+
 def actions(visit: dict[str, Any], household: list[str], counts: dict[str, dict[str, int]], lang: str | None,
             uri: str | None = None) -> list[dict[str, str]]:
     """The notification's buttons: only for a visit with an unknown or maybe person AND a usable face. The most likely name,
@@ -89,6 +108,14 @@ def actions(visit: dict[str, Any], household: list[str], counts: dict[str, dict[
     # (no usable face: the buttons still name the visit - "Det er Mor" sets it, without teaching a face)
     tx = t(lang)
     vid = visit["id"]
+    if (i := group_next(visit)) is not None:
+        # who is in the red frame: the names not given yet, the most taught first - and "Vælg…" for the rest
+        taken = set(n for n in (visit.get("group") or {}).get("names") or [] if n)
+        left = sorted((n for n in household if n not in taken), key=lambda n: (-(counts.get(n) or {}).get("total", 0), n))
+        out = [{"action": f"{PERSON}|{vid}|{i}|{n}", "title": tx["is"].format(name=n)} for n in left[:MAX_ACTIONS - (1 if uri else 0)]]
+        if uri:
+            out.append({"action": "URI", "title": tx["pick"], "uri": uri})
+        return out[:MAX_ACTIONS] if left else []
     guesses = [p["name"] for p in visit.get("people") or [] if p.get("maybe") and p.get("name") in household]
     ranked = guesses + sorted((n for n in household if n not in guesses), key=lambda n: (-(counts.get(n) or {}).get("total", 0), n))
     if not ranked and not uri:
@@ -145,6 +172,28 @@ class Teacher:
             await self.teach(vid, name)
         elif action.startswith(f"{UNKNOWN}|"):
             await self.forget(action.split("|", 1)[1])
+        elif action.startswith(f"{PERSON}|"):
+            _, vid, idx, name = action.split("|", 3)
+            await self.name_person(vid, int(idx), name)
+
+    async def name_person(self, vid: str, index: int, name: str) -> bool:
+        """One person of several (the red one …) named: the next one is asked in the same notification, or all are said."""
+        client = self.entry.runtime_data.client
+        try:
+            res = await client.call("name_person", visit=vid, index=index, name=name)
+        except AddonError as err:
+            _LOGGER.warning("EufyNest: couldn't name the person: %s", err)
+            return False
+        names = list(res.get("names") or [])
+        notifier = self.entry.runtime_data.notifier
+        lang = self.hass.config.language
+        if res.get("next") is not None:
+            visit = {**(client.visits.get(vid) or {"id": vid}), "id": vid, "face_names": [], "group": {"n": len(names), "names": names}}
+            acts = actions(visit, self.household(), self.counts, lang, panel_uri(self.hass, client.slug, vid))
+            await notifier.ask(vid, ask_text(visit, lang), acts)
+        else:
+            await notifier.replace(vid, t(lang)["all_named"].format(names=", ".join(n for n in names if n)))
+        return True
 
     def recount(self, wrong: str | None, right: str | None) -> None:
         """A wrong name undone: one picture less for `wrong`, one more for `right`."""

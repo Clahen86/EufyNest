@@ -189,6 +189,42 @@ class Visits extends EventEmitter {
     this.emit("visit", this.view(v));
   }
 
+  /**
+   * Several persons in one frame, each in its own coloured frame (detect.markFrame): {file, marked, sn, boxes, hists}.
+   * The frame with the most persons wins; names already given to it stay. -> true when it was kept.
+   */
+  group(visitId, g) {
+    const v = this.raw(visitId);
+    if (!v || !g || !Array.isArray(g.boxes) || g.boxes.length < 2) return false;
+    if (v.group && v.group.boxes.length >= g.boxes.length) return false;
+    const names = (v.group && v.group.names) || [];
+    v.group = { file: g.file, marked: g.marked, sn: g.sn, boxes: g.boxes.map((b) => [...b]), hists: (g.hists || []).slice(0, g.boxes.length),
+                names: g.boxes.map((_b, i) => names[i] || null) };
+    if (this.file) this._saveSoon();
+    this.emit("visit", this.view(v));
+    return true;
+  }
+
+  /**
+   * A name for one person of the group (the red one, the blue one …): the visit gets the name (beside the others), the
+   * same name on another person moves here. -> the next person without a name (its number), or null when all have one.
+   */
+  nameInGroup(visitId, index, name) {
+    const v = this.raw(visitId);
+    const g = v && v.group;
+    name = String(name || "").trim().slice(0, 60);
+    if (!g || !name || !(index >= 0 && index < g.boxes.length)) return null;
+    const was = g.names[index];
+    g.names = g.names.map((n, i) => (i === index ? name : n === name ? null : n));
+    // the visit's names: the group's own, then the rest as they were (a name taken back off this person goes)
+    const mine = new Set(g.names.filter(Boolean));
+    const rest = (v.people || []).filter((p) => p && p.name && !mine.has(p.name) && p.name !== was && !(p.maybe && p.source === "hints"));
+    this.people(visitId, [...g.names.filter(Boolean).map((n) => ({ name: n, source: "manual", confidence: 1, maybe: false })), ...rest]);
+    if (this.file) this._saveSoon();
+    const next = g.names.findIndex((n) => !n);
+    return next >= 0 ? next : null;
+  }
+
   /** A plate read on one of the visit's clips: {plate, conf}. The same plate again: the surer read stays. (Memory only.) */
   plate(visitId, sn, read) {
     const v = this.recent.find((x) => x.id === visitId);
@@ -258,6 +294,8 @@ class Visits extends EventEmitter {
              people: v.people ? v.people.map((p) => ({ ...p })) : null,
              tracks: (v.tracks || []).map((t) => ({ sn: t.sn, areas: [...t.areas] })),
              crowd: v.crowd || 0,
+             // several persons in one frame, a coloured frame round each (red, blue, yellow, green): who is who
+             group: v.group ? { n: v.group.boxes.length, names: [...v.group.names], sn: v.group.sn } : null,
              cars: (v.cars || []).map((c) => ({ ...c })),
              teachable: !!v.teachable, deleted: !!v.deleted,
              // which face got which name (the faces in order: a name, or null) - for the chips' face pictures and the card

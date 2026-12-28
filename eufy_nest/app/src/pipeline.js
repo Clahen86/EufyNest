@@ -161,6 +161,24 @@ class Pipeline {
 
   _plates(v, ctx) { return (v.cars || []).map((c) => c.plate).filter((p) => p && (ctx.saved || []).includes(p)); }
 
+  /**
+   * Several persons in one frame: a copy with a coloured frame round each, and each one's clothes - so the owner can say
+   * who is who ("Hvem er i den røde ramme?") and each name learns its own person's height and clothes.
+   */
+  async _group(v, sn, crowdFile, crowd) {
+    if (!this.detector.markFrame || !this.visits.group) return;
+    const raw = this.visits.raw ? this.visits.raw(v.id) : null;
+    if (raw && raw.group && raw.group.boxes.length >= crowd.length) return;
+    const src = this.store.file(crowdFile, "jpg");
+    const marked = `${crowdFile}-marked`;
+    const out = this.store.file(marked, "jpg");
+    const boxes = crowd.slice(0, 4).map((p) => p.box);
+    if (!out || !await this.detector.markFrame(src, boxes, out)) return;
+    const hists = [];
+    for (const b of boxes) hists.push(this.detector.personHist ? await this.detector.personHist(src, b).catch(() => null) : null);
+    this.visits.group(v.id, { file: crowdFile, marked, sn, boxes, hists });
+  }
+
   /** A sure name for a visit (a face, a person's answer): its clues learnt under that name. */
   learnHints(visitId, name) {
     if (!this.hints || !name) return;
@@ -169,8 +187,22 @@ class Pipeline {
     const c = this._clue.get(visitId) || {};
     const ctx = this.context ? this.context() : {};
     const tr = (this._tracks.get(visitId) || []).filter((f) => f.print);
-    this.hints.learn(name, { sn: c.sn || (v.cameras || [])[0], at: v.start, box: c.box || null, hist: c.hist || null, plates: this._plates(v, ctx),
-                             gait: tr.length === 1 ? tr[0].print : null, visit: visitId });
+    // several persons and no telling which one is this name: only when and where (the biggest one's height and clothes
+    // could be another's - Silas named on a visit with his two sisters). Said per person: learnPerson.
+    const many = (v.crowd || 0) > 1;
+    this.hints.learn(name, { sn: c.sn || (v.cameras || [])[0], at: v.start, box: many ? null : c.box || null, hist: many ? null : c.hist || null,
+                             plates: this._plates(v, ctx), gait: !many && tr.length === 1 ? tr[0].print : null, visit: visitId });
+  }
+
+  /** One person of a group named (the red one …): what that visit taught the name is taken back, then its own person's. */
+  learnPerson(visitId, index, name) {
+    if (!this.hints || !name) return;
+    const v = this.visits.raw ? this.visits.raw(visitId) : null;
+    const g = v && v.group;
+    if (!g || !g.boxes[index]) return;
+    const ctx = this.context ? this.context() : {};
+    this.hints.unlearn(visitId, name);
+    this.hints.learn(name, { sn: g.sn, at: v.start, box: g.boxes[index], hist: g.hists[index] || null, plates: this._plates(v, ctx), visit: visitId });
   }
 
   /**
@@ -297,6 +329,7 @@ class Pipeline {
         const out = this.store.file(crowdFile, "jpg");
         if (out && await this.detector.saveFrame(file, crowd[0].frame, out)) hits.push(...crowd.map((h) => ({ ...h, file: crowdFile })));
         else crowdFile = null;
+        if (crowdFile && crowd.length >= 2) await this._group(v, clip.sn, crowdFile, crowd);
       }
       if (hits.length) {
         const people = await this.faces.clip(v.id, clip.sn, hits);

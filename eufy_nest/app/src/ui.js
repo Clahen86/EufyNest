@@ -145,6 +145,8 @@ class Ui {
     if (m && SN.test(m[1])) return this._file(req, res, this.c.bridge.snapshotFile(m[1]), "image/jpeg");
     m = /^\/api\/visit\/([^/]+)\.jpg$/.exec(p);
     if (m && ID.test(m[1])) return this._file(req, res, rt.store.file(m[1], "jpg"), "image/jpeg");
+    m = /^\/api\/group\/([^/]+)\.jpg$/.exec(p);
+    if (m && ID.test(m[1])) { const g = (rt.visits.raw(m[1]) || {}).group; return this._file(req, res, g ? rt.store.file(g.marked, "jpg") : null, "image/jpeg"); }
     m = /^\/api\/face\/([^/]+)\.jpg$/.exec(p);
     if (m && ID.test(m[1])) return this._file(req, res, this._faceFile(m[1], Number(url.searchParams.get("i") || 0)), "image/jpeg");
     m = /^\/api\/learnt\/([A-Za-z0-9]{4,40})\.jpg$/.exec(p);
@@ -346,6 +348,9 @@ class Ui {
       } else if (action === "always_live") {
         if (!SN.test(String(args.sn || ""))) throw new Error("bad camera");
         result = await api.uiAction("always_live", { sn: args.sn, on: !!args.on });
+      } else if (action === "name_person") {
+        // several persons on a visit: who is in the red frame, the blue one … (its height and clothes learnt under it)
+        result = await api._cmd({ cmd: "name_person", visit: args.visit, index: args.index, name: args.name });
       } else if (action === "delete_visit") {
         // the whole visit: its clips, picture and names - gone from the visits (the face prints taught from it stay)
         const raw = rt.visits.raw ? rt.visits.raw(String(args.visit || "")) : null;

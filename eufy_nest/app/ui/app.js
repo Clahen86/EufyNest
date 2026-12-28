@@ -3,6 +3,7 @@
 
 const T = {
   da: {
+    grp: { title: "Hvem er hvem?", colours: ["🟥 Rød", "🟦 Blå", "🟨 Gul", "🟩 Grøn"], pick: "Vælg…", saved: "Gemt: {n}" },
     tabs: { cams: "Kameraer", visits: "Besøg", people: "Personer", cars: "Biler", settings: "Indstillinger", status: "Status" },
     battery: "Batteri", solar: "Sol", mains: "Fast strøm", charging: "lader", offline: "Offline", lowOff: "Offline – lavt batteri",
     signal: ["Intet signal", "Svagt signal", "Godt signal", "Stærkt signal", "Fuldt signal"],
@@ -124,6 +125,7 @@ const T = {
     ago: { s: "lige nu", m: "{n} min. siden", h: "{n} t. siden", d: "{n} d. siden" },
   },
   en: {
+    grp: { title: "Who is who?", colours: ["🟥 Red", "🟦 Blue", "🟨 Yellow", "🟩 Green"], pick: "Choose…", saved: "Saved: {n}" },
     tabs: { cams: "Cameras", visits: "Visits", people: "People", cars: "Cars", settings: "Settings", status: "Status" },
     battery: "Battery", solar: "Solar", mains: "Mains", charging: "charging", offline: "Offline", lowOff: "Offline – low battery",
     signal: ["No signal", "Weak signal", "Good signal", "Strong signal", "Full signal"],
@@ -554,11 +556,17 @@ function openVisit(vid, clipIndex = null) {
   const pets = v.animals || [];
   const petsRow = pets.length ? `<div class="facerow">${pets.map((x, k) => `<button class="vface" data-vpet="${k}" data-vid="${esc(v.id)}" data-pname="${esc(x.name || "")}">
       <img alt="" src="api/animal/${esc(v.id)}.jpg?i=${k}"><span class="${x.name && !x.maybe ? "" : "unk"}">${x.name ? esc(x.name) : t.an.which}</span></button>`).join("")}</div>` : "";
+  // several persons in one frame, a coloured frame round each: a name per colour (its own height and clothes learnt)
+  const g = v.group;
+  const household = S.settings.household || [];
+  const groupRow = g && g.n >= 2 ? `<div class="vgroup"><b>${t.grp.title}</b><img class="vpic" alt="" src="api/group/${esc(v.id)}.jpg">
+    ${g.names.map((n, k) => `<div class="row"><span style="white-space:nowrap">${t.grp.colours[k]}</span><select data-grpname="${k}" data-vid="${esc(v.id)}">
+      <option value="">${t.grp.pick}</option>${[...new Set([...household, ...(n ? [n] : [])])].map((x) => `<option ${x === n ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div>`).join("")}</div>` : "";
   const acts = [isUnknown(v) && (v.teachable || S.settings.faces) ? `<button class="primary" data-who="${esc(v.id)}">${t.itsWho}</button>` : "",
     `<button data-addperson="${esc(v.id)}">${t.addPersonVisit}</button>`,
     ...sure.map((nm) => `<button data-notname="${esc(v.id)}" data-name="${esc(nm)}">${fmt(t.notX, { n: nm })}</button>`),
     clips.length || v.picture_ready ? `<button class="danger" data-delvisit="${esc(v.id)}">${t.delVisitSheet}</button>` : ""].join("");
-  $("#sheet").innerHTML = `<div class="panel vsheet">${media}${seg}${facesRow}${petsRow}
+  $("#sheet").innerHTML = `<div class="panel vsheet">${media}${seg}${facesRow}${petsRow}${groupRow}
     <div class="vmeta"><b>${dayLabel(v.start)} ${hhmm(v.start)}</b><div class="muted vpath">${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div>
       <div class="chips" style="margin-top:6px">${visitWho(v)}</div>${v.deleted ? `<div class="muted small">${t.clipDeleted}</div>` : ""}
       ${v.drove ? `<div class="drove">🔑 ${esc(droveText(v.drove))}</div>` : ""}
@@ -1489,6 +1497,11 @@ function chooseFace(faces) {
 
 document.addEventListener("change", async (ev) => {
   const el = ev.target, d = el.dataset;
+  if (d.grpname !== undefined && el.value) {
+    const r = await act("name_person", { visit: d.vid, index: Number(d.grpname), name: el.value });
+    if (r) toast(fmt(t.grp.saved, { n: el.value }));
+    return;
+  }
   if (d.photo && el.files && el.files.length) { const files = [...el.files]; el.value = ""; await uploadPhotos(d.photo, files); return; }
   if (d.petphoto !== undefined && el.files && el.files.length) {
     const files = [...el.files]; el.value = "";

@@ -9,11 +9,13 @@ const TS_NULL = (() => { const b = Buffer.alloc(188, 0xff); b[0] = 0x47; b[1] = 
  *   GET  /live/<sn>.ts           live video while it is read (MPEG-TS)
  *   GET  /clip/<id>.mp4          a fetched clip (Range supported, for phones)
  *   GET  /visit/<id>.jpg         a visit's best picture
+ *   GET  /group/<id>.jpg         a visit's persons, a coloured frame round each
  *   GET  /settings               the feature settings (and whether the integration has sent any yet)
  *   PUT  /settings               new settings from the integration - kept in /data and applied at once
  *   WS   /ws                     {id, cmd, ...} -> {id, ok, result|error}; events pushed as {event, ...}
  * Commands: state, login {code|captcha}, set_guard_mode {sn, mode}, set_always_live {sn, on}, live_start {sn}, live_stop {sn},
  *           set_faces {enabled, url, key, threshold, cameras, engines, builtin_threshold}, teach_face {visit, name},
+ *           name_person {visit, index, name},
  *           forget_face {name}, set_plates {enabled}, frigate, health
  */
 const http = require("node:http");
@@ -181,6 +183,13 @@ class Api {
     }
     m = /^\/visit\/([A-Za-z0-9-]{4,64})\.jpg$/.exec(url.pathname);
     if (m && this.store) { this._file(req, res, this.store.file(m[1], "jpg"), "image/jpeg"); return; }
+    // several persons, a coloured frame round each ("Hvem er i den røde ramme?")
+    m = /^\/group\/([A-Za-z0-9-]{4,64})\.jpg$/.exec(url.pathname);
+    if (m && this.store && this.visits) {
+      const g = (this.visits.raw(m[1]) || {}).group;
+      this._file(req, res, g ? this.store.file(g.marked, "jpg") : null, "image/jpeg");
+      return;
+    }
     m = /^\/live\/([^/]+)\.ts$/.exec(url.pathname);
     if (m && SN.test(m[1])) {
       await this._liveReader(m[1], req, res);
@@ -328,7 +337,9 @@ class Api {
           // no face to learn from this visit - but someone was there: the visit gets the name (nothing is taught)
           const name = String(msg.name || "").trim().slice(0, 60);
           if (!name) throw e;
-          this.visits.people(raw.id, [{ name, source: "manual", confidence: 1, maybe: false }]);
+          // several persons seen: the name is added beside the others (one person: it replaces, as a correction)
+          const others = (raw.crowd || 0) > 1 ? (raw.people || []).filter((p) => p && p.name && p.name !== name && !(p.maybe && p.source === "hints")) : [];
+          this.visits.people(raw.id, [...others, { name, source: "manual", confidence: 1, maybe: false }]);
           if (this.pipeline && this.pipeline.learnHints) this.pipeline.learnHints(raw.id, name);
           return { subject: name, builtin: false, compreface: false, named: true };
         }
@@ -337,6 +348,16 @@ class Api {
         if (this.visits.teachable) this.visits.teachable(raw.id, this.faces.teachable(raw.id));
         if (this.pipeline && this.pipeline.learnHints) this.pipeline.learnHints(raw.id, taught.subject);  // (confirming teaches the clues too)
         return taught;
+      }
+      case "name_person": {
+        // one person of several (the red one …): the visit gets the name, and that person's height and clothes are learnt
+        const raw = this.visits && this.visits.raw(String(msg.visit || ""));
+        if (!raw || !raw.group) throw new Error("no such visit");
+        const i = Number(msg.index), name = String(msg.name || "").trim().slice(0, 60);
+        if (!name || !(i >= 0 && i < raw.group.boxes.length)) throw new Error("bad person");
+        const next = this.visits.nameInGroup(raw.id, i, name);
+        if (this.pipeline && this.pipeline.learnPerson) this.pipeline.learnPerson(raw.id, i, name);
+        return { next, names: [...raw.group.names] };
       }
       case "set_property": {
         // a camera or HomeBase setting from Home Assistant (its switches, choices, numbers)
