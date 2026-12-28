@@ -11,6 +11,7 @@ const { fork, spawn, execFile } = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
 const { frameHits, best, THRESHOLDS } = require("./labels");
+const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;  // an animal read lower than its usual 0.65: two frames, or Eufy said "pet"
 
 // A still picture (Eufy's event picture): ffmpeg's fps filter gives NO frame for it - so it's read as its one frame.
 /** The average of some RGB pixels -> a plain colour name (as Eufy/the lookups name them: white, black, grey …). */
@@ -115,7 +116,7 @@ class Detector {
    * Detect on one clip. -> {labels: {person: {score, frame, area, box}}, frames, ms, skipped?: "busy"|"error", timeout?}
    * Nothing found on any frame: labels {} (the visit may be "ingen" - nothing).
    */
-  async detect(file) {
+  async detect(file, { pet = false } = {}) {
     if (this.busy()) {
       this.stats.skipped += 1;
       this.stats.last_skip = "busy";
@@ -131,7 +132,13 @@ class Detector {
       let r;
       try { r = await this._infer1(rgb); } catch (_e) { return { labels: {}, frames: hits.length, ms: Date.now() - t0, skipped: "error" }; }
       inferMs += r.ms || 0;
-      hits.push(frameHits(r.classes, r.scores, r.boxes, r.num, this.thresholds));
+      hits.push(frameHits(r.classes, r.scores, r.boxes, r.num, { ...this.thresholds, animal: pet ? ANIMAL_PET : ANIMAL_LOW }));
+    }
+    // A dog far off or in the dark scores low (it was missed at 0.65). Read lower, but trusted only when Eufy itself
+    // said "pet", or when it is in two frames - a crouching person read as a dog once at 0.61 stays out
+    const full = (this.thresholds || {}).animal ?? 0.65;
+    if (!pet && hits.filter((h) => h.some((x) => x.label === "animal")).length < 2) {
+      for (const h of hits) for (let i = h.length - 1; i >= 0; i--) if (h[i].label === "animal" && h[i].score < full) h.splice(i, 1);
     }
     const ms = Date.now() - t0;
     // the person's size frame by frame (the largest box, null without one): growing = coming towards the camera

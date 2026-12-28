@@ -130,3 +130,16 @@ test("the car sanity check: tiny or tall-and-narrow 'cars' are dropped, one unde
   const f = out([[1, 0.9, [0.2, 0.4, 0.8, 0.6]], [3, 0.8, [0.5, 0.42, 0.9, 0.62]]]);
   assert.deepEqual(frameHits(f.classes, f.scores, f.boxes, f.num).map((h) => h.label), ["person", "bicycle"]);
 });
+
+test("a dog far off: read at 0.5 in two frames, or at 0.45 when Eufy said pet - once at 0.55 alone it stays out", async () => {
+  const mk = (scores) => {
+    let i = 0;
+    return new Detector({ busy: () => false, frames: async () => scores.map(() => Buffer.alloc(3)),
+                          infer: async () => out(scores[i] == null ? [] : [[18, scores[i++]]]) });
+  };
+  assert.ok((await mk([0.55, 0.52]).detect("c.mp4")).labels.animal, "two frames");
+  assert.ok(!(await mk([0.55]).detect("c.mp4")).labels.animal, "one frame under 0.65: a crouching person, maybe");
+  assert.ok((await mk([0.7]).detect("c.mp4")).labels.animal, "one sure frame");
+  assert.ok((await mk([0.47]).detect("c.mp4", { pet: true })).labels.animal, "Eufy said pet");
+  assert.ok(!(await mk([0.47]).detect("c.mp4")).labels.animal);
+});

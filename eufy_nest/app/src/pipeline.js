@@ -270,7 +270,8 @@ class Pipeline {
 
   /** After a clip is kept: what is on it. The best frame per label is kept as a picture (and goes with the clips). */
   async _detect(clip, file) {
-    const res = await this.detector.detect(file);
+    const raw = clip.visit && this.visits.raw ? this.visits.raw(clip.visit) : null;
+    const res = await this.detector.detect(file, { pet: !!(raw && (raw.kinds || []).includes("pet")) });
     for (const [label, hit] of Object.entries(res.labels || {})) {
       const out = this.store && this.store.file(`${clip.id}-${label}`, "jpg");
       if (out && await this.detector.saveFrame(file, hit.frame, out)) hit.file = `${clip.id}-${label}`;
