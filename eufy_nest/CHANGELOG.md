@@ -6,6 +6,9 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.21.1 – 2026-12-28
+- EufyNest has its own logo: a nest holding a camera eye – in Home Assistant, the app store and the README
+
 ## 0.21.0 – 2026-12-28
 - Add your dog or cat with a picture: under Animals write its name, pick the kind and add one or more photos. The animal is found, cropped and learnt, so it is known from its first visit. The photo itself is never kept
 - Better at seeing dogs far off or in the dark: an animal now counts from a lower score when it is in two frames, or when Eufy itself said "pet". One unsure frame alone still doesn't count
