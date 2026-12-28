@@ -16,12 +16,12 @@ const LEVELS = {
   high: { reid: true, gait: true, allframes: true },
 };
 
-/** The level this machine can carry: cores and memory (an ARM board one step lower - its cores are slower). */
+/** The level this machine can carry: cores and memory (an ARM board one step lower - its cores are slower; an x64 core is fast enough for Normal from 2 cores). */
 function machineLevel({ cores = os.cpus().length, mem = os.totalmem(), arch = process.arch } = {}) {
   const gb = mem / 1024 ** 3;
   const arm = /arm/.test(arch);
   if (!arm && cores >= 4 && gb >= 7) return "high";
-  if (cores >= 4 && gb >= (arm ? 7 : 3.5)) return "normal";
+  if (arm ? cores >= 4 && gb >= 7 : cores >= 2 && gb >= 3.5) return "normal";
   return "low";
 }
 

@@ -11,7 +11,9 @@ test("the machine picks the level: a Pi 4 light, an N100 normal, an i5 high", ()
   assert.equal(machineLevel({ cores: 4, mem: 8 * GB, arch: "arm64" }), "normal");  // (a Pi 5 8 GB)
   assert.equal(machineLevel({ cores: 4, mem: 8 * GB, arch: "x64" }), "high");
   assert.equal(machineLevel({ cores: 4, mem: 4 * GB, arch: "x64" }), "normal");
-  assert.equal(machineLevel({ cores: 2, mem: 8 * GB, arch: "x64" }), "low");
+  assert.equal(machineLevel({ cores: 2, mem: 8 * GB, arch: "x64" }), "normal");
+  assert.equal(machineLevel({ cores: 2, mem: 2 * GB, arch: "x64" }), "low");
+  assert.equal(machineLevel({ cores: 1, mem: 8 * GB, arch: "x64" }), "low");
 });
 
 test("auto, a level, and custom", () => {

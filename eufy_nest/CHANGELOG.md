@@ -6,6 +6,9 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.23.1 – 2026-12-28
+- Recommended level on x64: Normal from 2 cores and 4 GB (it was Light below 4 cores). ARM boards are unchanged
+
 ## 0.23.0 – 2026-12-28
 - Recognition in three levels – Light, Normal and High – picked by itself for your machine and marked recommended. Advanced turns each part on or off
 - Body and clothes (re-ID): a new model knows the same person from behind and across cameras – much better than colours alone. On Normal and High
