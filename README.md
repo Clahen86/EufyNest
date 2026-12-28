@@ -1,5 +1,7 @@
 # EufyNest
 
+![EufyNest](eufy_nest/logo.png)
+
 <a href="https://ko-fi.com/clahen86"><img src="https://storage.ko-fi.com/cdn/kofi3.png?v=6" height="64" alt="Buy me a coffee at ko-fi.com"></a>
 
 **Eufy cameras, doorbells and HomeBase in Home Assistant – local, light on the batteries, and one notification per visit.**
