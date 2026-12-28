@@ -32,7 +32,9 @@ const T = {
     photoWhich: "Hvilket ansigt?", photoNoneOf: "Ingen af dem", photoBig: "Billedet er for stort (højst 10 MB)", photoBad: "Filen kunne ikke læses som et billede",
     an: { title: "Dyr", which: "Hvilket dyr?", notX: "Ikke {n}?", namePh: "Navn, fx Felix", kinds: { cat: "Kat", dog: "Hund", other: "Andet" },
           unknown: "Ukendt dyr", saved: "Gemt: {n}", unset: "Sat til ukendt", pics: "{n} billeder", learnt: "Lærte billeder",
-          none: "Ingen dyr endnu. Tryk på et dyr på et besøg for at give det et navn." },
+          none: "Ingen dyr endnu. Tilføj dit dyr med et billede herunder – eller tryk på et dyr på et besøg.",
+          addPh: "Dyrets navn", add: "Tilføj billede", needName: "Skriv dyrets navn først", busy: "Lærer billede {i} af {n} …",
+          done: "{k} af {n} lært", noneIn: "Intet tydeligt dyr i billedet – prøv et nærmere billede", wait: "Genkendelsen er optaget – prøv igen om lidt" },
     drove: { sure: "{n} kørte {c} {t}", maybe: "Sandsynligvis {n}, der kørte {c} {t}", title: "Hvem kørte" },
     why: { gait: "gang", height: "højde", clothes: "tøj", habit: "vane", car: "bil" },
     wholeVisit: "Hele besøget",
@@ -151,7 +153,9 @@ const T = {
     photoWhich: "Which face?", photoNoneOf: "None of them", photoBig: "The picture is too big (at most 10 MB)", photoBad: "The file couldn't be read as a picture",
     an: { title: "Animals", which: "Which animal?", notX: "Not {n}?", namePh: "Name, e.g. Felix", kinds: { cat: "Cat", dog: "Dog", other: "Other" },
           unknown: "Unknown animal", saved: "Saved: {n}", unset: "Set to unknown", pics: "{n} pictures", learnt: "Learnt pictures",
-          none: "No animals yet. Tap an animal on a visit to give it a name." },
+          none: "No animals yet. Tap an animal on a visit to give it a name.",
+          addPh: "The animal's name", add: "Add picture", needName: "Write the animal's name first", busy: "Learning picture {i} of {n} …",
+          done: "{k} of {n} learnt", noneIn: "No clear animal in the picture – try a closer one", wait: "The detection is busy – try again shortly" },
     drove: { sure: "{n} drove {c} at {t}", maybe: "Probably {n} drove {c} at {t}", title: "Who drove" },
     why: { gait: "gait", height: "height", clothes: "clothes", habit: "habit", car: "car" },
     wholeVisit: "Whole visit",
@@ -587,7 +591,7 @@ function openPet(name) {
   if (!a) return;
   $("#sheet").innerHTML = `<div class="panel"><h3 style="margin-bottom:2px">${esc(a.name)}</h3><div class="muted">${t.an.kinds[a.kind] || ""} · ${fmt(t.an.pics, { n: a.pictures })}</div>
     <h2>${t.an.learnt}</h2><div class="gallery">${a.thumbs.map((id) => `<span class="thumb"><img alt="" loading="lazy" src="api/animalpic/${esc(id)}.jpg"><button class="x" data-delpetpic="${esc(id)}" data-pname="${esc(a.name)}" aria-label="${t.remove}">×</button></span>`).join("")}</div>
-    <div class="actions"><button data-petrename="${esc(a.name)}">${t.rename}</button><button class="danger" data-petforget="${esc(a.name)}">${t.remove}</button><button data-close>${t.close}</button></div></div>`;
+    <div class="actions"><label class="btn upload">${t.an.add}<input type="file" accept="image/*" multiple data-petphoto="${esc(a.name)}" data-petkind="${esc(a.kind || "")}" hidden></label><button data-petrename="${esc(a.name)}">${t.rename}</button><button class="danger" data-petforget="${esc(a.name)}">${t.remove}</button><button data-close>${t.close}</button></div></div>`;
   $("#sheet").hidden = false;
 }
 
@@ -627,7 +631,10 @@ function pagePeople() {
     <h2>${t.an.title}</h2>${(S.animals || []).length ? `<div class="pgrid">${S.animals.map((a) => `<div class="pcard" data-key="pet-${esc(a.name)}" data-pet="${esc(a.name)}" role="button" tabindex="0">
       ${a.thumbs[0] ? `<img class="avatar" alt="" src="api/animalpic/${esc(a.thumbs[0])}.jpg">` : `<span class="avatar">🐾</span>`}
       <b class="pname">${esc(a.name)}</b><span class="muted tiny">${t.an.kinds[a.kind] || ""} · ${fmt(t.an.pics, { n: a.pictures })}</span></div>`).join("")}</div>`
-      : `<p class="muted small" style="margin:0 4px">${t.an.none}</p>`}`;
+      : `<p class="muted small" style="margin:0 4px">${t.an.none}</p>`}
+    <div class="card"><div class="row"><input id="newpet" type="text" placeholder="${t.an.addPh}" autocomplete="off" maxlength="40">
+      <select id="newpetkind">${["dog", "cat", "other"].map((k) => `<option value="${k}">${t.an.kinds[k]}</option>`).join("")}</select>
+      <label class="btn upload" style="white-space:nowrap">${t.an.add}<input type="file" accept="image/*" multiple data-petphoto="" hidden></label></div></div>`;
 }
 
 /**
@@ -1439,6 +1446,27 @@ async function uploadPhotos(name, files) {
   await load();
 }
 
+/** Animals → Add picture: each photo's animal found, cropped and learnt under the name (the photo itself isn't kept). */
+async function uploadPetPhotos(name, kind, files) {
+  let taught = 0, i = 0;
+  for (const f of files) {
+    i += 1;
+    toast(fmt(t.an.busy, { i, n: files.length }).replace(/&amp;/g, "&"));
+    let r;
+    try {
+      const resp = await fetch(`api/animals/${encodeURIComponent(name)}/photo?kind=${encodeURIComponent(kind || "")}`, { method: "POST", body: f, headers: { "content-type": f.type || "application/octet-stream" } });
+      r = await resp.json().catch(() => ({}));
+      if (!resp.ok) { toast(r.code === "too_big" ? t.photoBig : r.code === "not_picture" ? t.photoBad : errText(r)); continue; }
+    } catch (e) { toast(errText(e)); continue; }
+    if (r.status === "taught") taught += 1;
+    else if (r.status === "busy") toast(t.an.wait);
+    else toast(t.an.noneIn);
+  }
+  toast(fmt(t.an.done, { k: taught, n: files.length }).replace(/&amp;/g, "&"));
+  await load();
+  if (taught && $("#sheet") && !$("#sheet").hidden) openPet(name);
+}
+
 /** Several faces in one photo: their pictures to tap - resolves with the index, or null for none of them. */
 function chooseFace(faces) {
   return new Promise((resolve) => {
@@ -1462,6 +1490,13 @@ function chooseFace(faces) {
 document.addEventListener("change", async (ev) => {
   const el = ev.target, d = el.dataset;
   if (d.photo && el.files && el.files.length) { const files = [...el.files]; el.value = ""; await uploadPhotos(d.photo, files); return; }
+  if (d.petphoto !== undefined && el.files && el.files.length) {
+    const files = [...el.files]; el.value = "";
+    const name = d.petphoto || ($("#newpet") ? $("#newpet").value.trim() : "");
+    if (!name) { toast(t.an.needName); return; }
+    await uploadPetPhotos(name, d.petkind || ($("#newpetkind") ? $("#newpetkind").value : "other"), files);
+    return;
+  }
   if (d.prop) {
     const v = el.type === "checkbox" ? el.checked : Number(el.value);
     await setProp(d.psn, d.prop, v);

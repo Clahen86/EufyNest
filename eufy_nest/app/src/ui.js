@@ -137,6 +137,8 @@ class Ui {
     if (p === "/api/action" && req.method === "POST") return this._action(await json(req), res);
     let up = /^\/api\/people\/([^/]{1,60})\/photo$/.exec(p);
     if (up && req.method === "POST") return this._photo(decodeURIComponent(up[1]), req, res);
+    up = /^\/api\/animals\/([^/]{1,60})\/photo$/.exec(p);
+    if (up && req.method === "POST") return this._animalPhoto(decodeURIComponent(up[1]), url.searchParams.get("kind"), req, res);
     up = /^\/api\/people\/([^/]{1,60})\/photo\/choose$/.exec(p);
     if (up && req.method === "POST") return this._photoChoose(decodeURIComponent(up[1]), await json(req), res);
     let m = /^\/api\/snapshot\/([^/]+)\.jpg$/.exec(p);
@@ -210,6 +212,39 @@ class Ui {
     const t = setTimeout(() => { const pnd = this.pending.get(tag); if (pnd) { this.pending.delete(tag); for (const f of pnd.faces) { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } } } }, 120e3);
     if (t.unref) t.unref();
     send(res, 200, { status: "choose", token: tag, faces: clear.map((f) => `data:image/jpeg;base64,${fs.readFileSync(f.crop).toString("base64")}`) });
+  }
+
+  /**
+   * Animals → Add with a picture: one uploaded photo (up to 10 MB). The animal in it is found (the detection, read as
+   * when Eufy said "pet"), cropped and printed, and taught under the name. The photo is never kept: a temporary file
+   * only for the moment it is read. -> {status: "taught"|"none"|"busy"}
+   */
+  async _animalPhoto(name, kind, req, res) {
+    const { rt } = this.c;
+    name = String(name || "").trim().slice(0, 40);
+    if (!name) { send(res, 400, { error: "no name", code: "no_name" }); return; }
+    if (!rt.detector || !rt.detector.animalPrint || !rt.animals) { send(res, 400, { error: "animals need the detection", code: "no_engine" }); return; }
+    const chunks = [];
+    let size = 0;
+    for await (const c of req) { size += c.length; if (size > PHOTO_MAX) { send(res, 413, { error: "too big", code: "too_big" }); return; } chunks.push(c); }
+    const dir = path.join(rt.dataDir || os.tmpdir(), "upload");
+    fs.mkdirSync(dir, { recursive: true });
+    const tag = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const file = path.join(dir, `${tag}.jpg`), crop = path.join(dir, `${tag}-animal.jpg`);
+    try {
+      fs.writeFileSync(file, Buffer.concat(chunks), { mode: 0o600 });
+      const found = await rt.detector.detect(file, { pet: true });
+      if (found.skipped === "busy") { send(res, 200, { status: "busy" }); return; }
+      if (found.skipped === "error") { send(res, 400, { error: "not a picture", code: "not_picture" }); return; }
+      const hit = (found.labels || {}).animal;
+      if (!hit || !hit.box) { send(res, 200, { status: "none" }); return; }
+      const r = await rt.detector.animalPrint(file, hit.box, crop);
+      if (!r || !r.print) { send(res, 200, { status: "none" }); return; }
+      rt.animals.teachPhoto(name, kind || hit.species, r.print, crop);
+      send(res, 200, { status: "taught", state: this.state() });
+    } finally {
+      for (const f of [file, crop]) { try { fs.unlinkSync(f); } catch (_e) { /* gone */ } }  // (the photo is never kept)
+    }
   }
 
   async _photoChoose(name, body, res) {

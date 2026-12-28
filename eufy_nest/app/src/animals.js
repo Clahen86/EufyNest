@@ -104,6 +104,26 @@ class Animals {
     return true;
   }
 
+  /**
+   * Animals → Add with a picture: an uploaded photo's animal (its print and crop, found by the caller) taught under the
+   * name - so the household's dog is known from its first visit. The photo itself is never kept, only the small crop.
+   */
+  teachPhoto(name, kind, print, cropFile) {
+    name = String(name || "").trim().slice(0, 40);
+    if (!name || !print) return false;
+    kind = KINDS.includes(kind) ? kind : (this.bank[name] && this.bank[name].kind) || "other";
+    const entry = this.bank[name] || (this.bank[name] = { kind, prints: [] });
+    entry.kind = kind;
+    const id = crypto.randomBytes(6).toString("hex");
+    entry.prints.push({ id, visit: null, at: Date.now(), print });
+    while (entry.prints.length > MAX_PRINTS) this._dropPrint(entry, entry.prints[0].id);
+    if (this.dir && cropFile) {
+      try { fs.mkdirSync(this.dir, { recursive: true }); fs.copyFileSync(cropFile, path.join(this.dir, `${id}.jpg`)); } catch (_e) { /* the print is kept anyway */ }
+    }
+    this._save();
+    return true;
+  }
+
   /** "Ikke Felix?": what this visit taught Felix is taken back; the right name taught instead (or left unknown). */
   correct(visitId, i, from, to, kind) {
     const a = (this.visits.get(visitId) || [])[i || 0];

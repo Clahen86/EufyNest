@@ -526,3 +526,19 @@ test("0.19.0: 'Hvilket dyr?' on the page names the visit's animal; the Dyr secti
   assert.equal(pic.status, 200);
   await s.ui.close();
 });
+
+test("animal photos: the animal in it is learnt under the name; the photo itself is never kept", async () => {
+  const s = await serve({ rich: true });
+  const taught = [];
+  s.rt.animals.teachPhoto = (name, kind, print, crop) => { taught.push([name, kind, print.length, fs.existsSync(crop)]); return true; };
+  s.rt.detector.detect = async (file, o) => (fs.existsSync(file) && o.pet ? { labels: { animal: { box: [0.1, 0.1, 0.9, 0.9], species: "dog" } } } : { labels: {} });
+  s.rt.detector.animalPrint = async (file, box, crop) => { fs.writeFileSync(crop, "crop"); return { print: [0.1, 0.2] }; };
+  const r = await fetch(`${s.base}/api/animals/Rex/photo?kind=dog`, { method: "POST", body: Buffer.from("JPEGDATA"), headers: { "content-type": "image/jpeg" } });
+  assert.equal((await r.json()).status, "taught");
+  assert.deepEqual(taught, [["Rex", "dog", 2, true]]);
+  assert.deepEqual(fs.readdirSync(path.join(s.dir, "upload")), [], "photo and crop gone");
+  s.rt.detector.detect = async () => ({ labels: {} });
+  const n = await fetch(`${s.base}/api/animals/Rex/photo`, { method: "POST", body: Buffer.from("X"), headers: { "content-type": "image/jpeg" } });
+  assert.equal((await n.json()).status, "none", "no animal: said so");
+  await s.ui.close();
+});

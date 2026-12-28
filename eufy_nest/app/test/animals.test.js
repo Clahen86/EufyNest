@@ -61,3 +61,15 @@ test("animals: the same animal on two cameras of a visit is one; 'Ikke Felix?' t
   assert.ok(a.rename("Bamse", "Bo-hund") && a.of("v1")[0].name === "Bo-hund");
   assert.ok(a.forget("Bo-hund") && a.of("v1")[0].name === null && !a.list().length);
 });
+
+test("an animal taught from a photo is known on its first visit", () => {
+  const fs2 = require("node:fs"), os2 = require("node:os"), path2 = require("node:path");
+  const dir = fs2.mkdtempSync(path2.join(os2.tmpdir(), "anph-"));
+  const crop = path2.join(dir, "c.jpg"); fs2.writeFileSync(crop, "x");
+  const { Animals } = require("../src/animals");
+  const a = new Animals({ dataDir: dir });
+  assert.equal(a.teachPhoto("Rex", "dog", [1, 0, 0], crop), true);
+  assert.equal(a.match([1, 0, 0], "dog").name, "Rex");
+  assert.equal(a.list()[0].pictures, 1);
+  assert.equal(fs2.readdirSync(path2.join(dir, "animals")).length, 1, "its small crop kept for the gallery");
+});
