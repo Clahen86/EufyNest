@@ -6,6 +6,10 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.22.0 – 2026-12-28
+- Several people and no face: the picture gets a coloured frame round each person, and the notification asks "Who is in the red frame?", then the blue one, and so on. The visit page has "Who is who?" with a name per colour
+- Each name learns its own person's height and clothes. A name on the whole visit with several people learns only when and where – it could have learnt a sister's height and clothes
+
 ## 0.21.1 – 2026-12-28
 - EufyNest has its own logo: a nest holding a camera eye – in Home Assistant, the app store and the README
 
