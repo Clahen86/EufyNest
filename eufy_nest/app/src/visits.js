@@ -119,6 +119,8 @@ class Visits extends EventEmitter {
     v.detect_ms += result.ms || 0;
     if (result.labels && result.labels.person && result.labels.person.file) v.personHits.push({ ...result.labels.person, sn });
     if (Array.isArray(result.track) && result.track.some((a) => a)) v.tracks.push({ sn, areas: result.track });
+    // the most people in one frame, on any camera: two cameras seeing the same person are one person, not two
+    if (Array.isArray(result.persons)) v.crowd = Math.max(v.crowd || 0, result.persons.length);
     for (const [label, hit] of Object.entries(result.labels || {})) {
       const was = v.best[label];
       if (!was || hit.area > was.area) v.best[label] = { ...hit, sn };
@@ -162,10 +164,18 @@ class Visits extends EventEmitter {
     this.emit("visit", this.view(v));
   }
 
-  people(visitId, people) {
+  people(visitId, people, { added = false } = {}) {
     const v = this.recent.find((x) => x.id === visitId);
     if (!v || !people) return;
     v.people = dedupePeople(people);
+    // never more people than were seen at once (the most in one frame, any camera): Eufy's "Lucas" beside a face
+    // matched as "Dennis" made one person two. The surest stay (a person's own answer, then sure, then a guess); a
+    // name the owner adds by hand is always kept.
+    if (!added && v.crowd > 0 && v.people.length > v.crowd) {
+      const rank = (p) => (!p || !p.name ? 0 : (p.source === "manual" ? 3 : p.maybe ? 1 : 2) * 10 + (p.confidence || 0));
+      const keep = new Set(v.people.map((p, i) => [rank(p), -i]).sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, v.crowd).map(([, i]) => -i));
+      v.people = v.people.filter((_p, i) => keep.has(i));
+    }
     this.emit("visit", this.view(v));
   }
 
@@ -237,6 +247,7 @@ class Visits extends EventEmitter {
              detect_ms: v.detect_ms || 0,
              people: v.people ? v.people.map((p) => ({ ...p })) : null,
              tracks: (v.tracks || []).map((t) => ({ sn: t.sn, areas: [...t.areas] })),
+             crowd: v.crowd || 0,
              cars: (v.cars || []).map((c) => ({ ...c })),
              teachable: !!v.teachable, deleted: !!v.deleted,
              // which face got which name (the faces in order: a name, or null) - for the chips' face pictures and the card

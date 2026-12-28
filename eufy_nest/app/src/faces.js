@@ -202,14 +202,17 @@ class Faces {
    * The visit's people after naming: each named face once, then whoever else was already sure (Eufy, a match), then one
    * "unknown" per face still without a name.
    */
-  namedPeople(visit, before = []) {
+  namedPeople(visit, before = [], crowd = 0) {
     const faces = this.facesOf(visit);
     const named = [...new Set(faces.filter((f) => f.name).map((f) => f.name))];
     const out = named.map((name) => ({ name, source: "manual", confidence: 1, maybe: false }));
-    for (const p of before || []) if (p && p.name && !p.maybe && !named.includes(p.name)) out.push(p);
+    // never more names than people seen at once (crowd: the most in one frame): one person with a face named "Dennis"
+    // kept the name the visit had before too - "Dennis og Lucas" for Lucas alone
+    const cap = crowd > 0 ? Math.max(crowd, named.length) : Infinity;
+    for (const p of before || []) if (out.length < cap && p && p.name && !p.maybe && !named.includes(p.name)) out.push(p);
     const unnamed = faces.filter((f) => !f.name).length;
     const sureOthers = out.length - named.length;
-    for (let i = 0; i < Math.max(0, unnamed - sureOthers); i++) out.push({ name: null });
+    for (let i = 0; i < Math.min(Math.max(0, unnamed - sureOthers), cap - out.length); i++) out.push({ name: null });
     return out;
   }
 

@@ -332,7 +332,7 @@ class Api {
           return { subject: name, builtin: false, compreface: false, named: true };
         }
         // the visit's names: each named face once - the others can still be named (several people at the door)
-        if (this.faces.namedPeople) this.visits.people(raw.id, this.faces.namedPeople(raw.id, raw.people));
+        if (this.faces.namedPeople) this.visits.people(raw.id, this.faces.namedPeople(raw.id, raw.people, raw.crowd));
         if (this.visits.teachable) this.visits.teachable(raw.id, this.faces.teachable(raw.id));
         if (this.pipeline && this.pipeline.learnHints) this.pipeline.learnHints(raw.id, taught.subject);  // (confirming teaches the clues too)
         return taught;

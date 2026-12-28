@@ -381,7 +381,7 @@ class Ui {
         const raw = rt.visits.raw ? rt.visits.raw(String(args.visit || "")) : null;
         const name = String(args.name || "").trim().slice(0, 60);
         if (!raw || !name) throw Object.assign(new Error("no visit or name"), { code: "no_visit" });
-        rt.visits.people(raw.id, [...(raw.people || []), { name, source: "manual", confidence: 1, maybe: false }]);
+        rt.visits.people(raw.id, [...(raw.people || []), { name, source: "manual", confidence: 1, maybe: false }], { added: true });
         if (rt.pipeline && rt.pipeline.learnHints) rt.pipeline.learnHints(raw.id, name);
         result = { added: true };
       } else if (action === "correct") {
@@ -398,7 +398,7 @@ class Ui {
           out = { removed: rt.faces.bank ? rt.faces.bank.removeFrom(raw.id, String(args.from || "")) : 0, taught: null, named: true };
         }
         let people = (raw.people || []).map((p) => (p.name === args.from ? (to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }) : p));
-        if (rt.faces.namedPeople && rt.faces.facesOf && rt.faces.facesOf(raw.id).length) people = rt.faces.namedPeople(raw.id, people.filter((p) => p.name !== args.from));
+        if (rt.faces.namedPeople && rt.faces.facesOf && rt.faces.facesOf(raw.id).length) people = rt.faces.namedPeople(raw.id, people.filter((p) => p.name !== args.from), raw.crowd);
         rt.visits.people(raw.id, people.length ? people : [to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }]);
         if (rt.visits.teachable && rt.faces.teachable) rt.visits.teachable(raw.id, rt.faces.teachable(raw.id));
         result = { removed: out.removed, taught: !!out.taught };
