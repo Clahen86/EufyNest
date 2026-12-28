@@ -6,6 +6,11 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.23.2 – 2026-12-28
+- Settings: one short line says which switches stay on and why, instead of the same "Used by" line under each of them (and no more mention of the old gait switch)
+- "Advanced" under Recognition stays open – it closed by itself every 6 seconds
+- The page no longer blinks: the 6-second refresh only touches what actually changed
+
 ## 0.23.1 – 2026-12-28
 - Recommended level on x64: Normal from 2 cores and 4 GB (it was Light below 4 cores). ARM boards are unchanged
 

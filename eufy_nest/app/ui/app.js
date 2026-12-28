@@ -77,7 +77,7 @@ const T = {
       plates: ["Læs nummerplader", "Spørger én gang, om en ny bil skal gemmes – kun gemte biler huskes."],
       presence: ["Hvem er hjemme", "Ud fra hvilken vej folk går forbi kameraerne."],
       gait: ["Genkend på gang og krop (bruger lidt mere regnekraft)", "Når ansigtet ikke kan ses: sandsynligvis hvem, ud fra gang, højde og bygning. Aldrig et sikkert navn."],
-      neededBy: "Bruges af: {x}", turnsOn: "Slår også {x} til",
+      neededBy: "Bruges af: {x}", lockedBy: "{a} kan ikke slås fra, fordi {x} bruger dem.", turnsOn: "Slår også {x} til",
       cams: "Kameraer", alwaysLive: "Altid live", alwaysLiveTxt: "Kun for kameraer på fast strøm – et batteri ville tømmes.",
       role: "Ser", roles: { door: "Døren", outside_in: "Udenfor (kommer hjem mod kameraet)", outside_out: "Udenfor (går ud mod kameraet)", none: "Bruges ikke" },
       keep: "Gem klip i", hours: "{n} timer", maxMb: "Højst", adv: "Avanceret", frigate: "Frigate", compreface: "CompreFace",
@@ -206,7 +206,7 @@ const T = {
       plates: ["Read number plates", "Asks once whether to save a new car – only saved cars are kept."],
       presence: ["Who is home", "From which way people pass the cameras."],
       gait: ["Recognise by gait and build (uses a bit more computing power)", "When the face can't be seen: probably who, from how they walk, their height and build. Never a sure name."],
-      neededBy: "Used by: {x}", turnsOn: "Also turns on {x}",
+      neededBy: "Used by: {x}", lockedBy: "{a} stay on because {x} use them.", turnsOn: "Also turns on {x}",
       cams: "Cameras", alwaysLive: "Always live", alwaysLiveTxt: "Only for mains cameras – a battery would be emptied.",
       role: "Watches", roles: { door: "The door", outside_in: "Outside (coming home towards it)", outside_out: "Outside (going out towards it)", none: "Not used" },
       keep: "Keep clips for", hours: "{n} hours", maxMb: "At most", adv: "Advanced", frigate: "Frigate", compreface: "CompreFace",
@@ -295,12 +295,12 @@ function haLook() {
   lang = /^da|^nb|^no/.test(l) ? "da" : "en";
   if (new URLSearchParams(location.search).get("lang")) lang = new URLSearchParams(location.search).get("lang") === "da" ? "da" : "en";
   t = T[lang];
-  document.documentElement.lang = lang;
+  if (document.documentElement.lang !== lang) document.documentElement.lang = lang;
   let dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
   if (hass && hass.themes && typeof hass.themes.darkMode === "boolean") dark = hass.themes.darkMode;
   const q = new URLSearchParams(location.search).get("theme");
   if (q) dark = q === "dark";
-  document.documentElement.classList.toggle("dark", dark);
+  if (document.documentElement.classList.contains("dark") !== dark) document.documentElement.classList.toggle("dark", dark);
 }
 
 async function api(path, opts = {}) {
@@ -756,6 +756,8 @@ function openCar(plate) {
 }
 
 /** Recognition: Let · Normal · Høj (the machine's own marked "anbefalet"), and "Avanceret" with each part on or off. */
+let advOpen = false;  // ("Avanceret" stays open across the refresh every 6 s)
+document.addEventListener("toggle", (ev) => { if (ev.target.id === "lvladv") advOpen = ev.target.open; }, true);
 function levelRow() {
   const r = S.recognition, L = t.s.lvl;
   if (!r || !S.settings.detect) return "";
@@ -769,20 +771,34 @@ function levelRow() {
     <span class="muted small">${L.txt[r.level]}</span></div>
     <div class="seg" style="margin-top:8px">${["low", "normal", "high"].map(btn).join("")}</div>
     ${heavy ? `<div class="why">${L.heavy}</div>` : ""}
-    <details style="margin-top:8px"><summary class="muted">${L.adv}</summary>${["reid", "gait", "allframes"].map(part).join("")}${cost}</details></div>`;
+    <details id="lvladv" style="margin-top:8px" ${advOpen ? "open" : ""}><summary class="muted">${L.adv}</summary>${["reid", "gait", "allframes"].map(part).join("")}${cost}</details></div>`;
 }
 
+// what each switch needs; "level" = the recognition level's parts (body and clothes need detection, gait and more frames need faces)
+function needs() {
+  const p = (S.recognition && S.settings.detect && S.recognition.parts) || {};
+  return { faces: ["detect", "clips"], plates: ["detect", "clips"], presence: ["faces", "detect", "clips"], detect: ["clips"],
+           level: p.gait || p.allframes ? ["faces", "detect", "clips"] : p.reid ? ["detect", "clips"] : [] };
+}
+function usersOf(key) { const s = S.settings, N = needs(); return Object.keys(N).filter((k) => (k === "level" || s[k]) && N[k].includes(key)); }
+const nameOf = (k) => (k === "level" ? t.s.lvl.title : t.names[k]);
+
 function toggle(key, label, txt) {
-  const s = S.settings;
-  const NEEDS = { faces: ["detect", "clips"], plates: ["detect", "clips"], presence: ["faces", "detect", "clips"], gait: ["faces", "detect", "clips"], detect: ["clips"] };
-  const users = Object.entries(NEEDS).filter(([k, need]) => s[k] && need.includes(key)).map(([k]) => k);
-  // only the ones on top ("Genkend ansigter", not also the detection that faces bring along)
-  const by = users.filter((u) => !users.some((o) => o !== u && NEEDS[o].includes(u))).map((k) => t.names[k]);
-  const adds = !s[key] && NEEDS[key] ? NEEDS[key].filter((n) => !s[n]).map((n) => t.names[n]) : [];
+  const s = S.settings, N = needs();
+  const locked = s[key] && usersOf(key).length > 0;
+  const adds = !s[key] && N[key] ? N[key].filter((n) => !s[n]).map(nameOf) : [];
   return `<label class="switch"><div class="txt"><b>${label}</b><span class="muted small">${txt}</span>
-    ${s[key] && by.length ? `<div class="why">${fmt(t.s.neededBy, { x: by.join(", ") })}</div>` : ""}
     ${adds.length ? `<div class="muted small" style="margin-top:4px">${fmt(t.s.turnsOn, { x: adds.join(", ") })}</div>` : ""}</div>
-    <span class="tg"><input type="checkbox" data-set="${key}" ${s[key] ? "checked" : ""} ${s[key] && by.length ? "disabled" : ""}><span></span></span></label>`;
+    <span class="tg"><input type="checkbox" data-set="${key}" ${s[key] ? "checked" : ""} ${locked ? "disabled" : ""}><span></span></span></label>`;
+}
+
+/** One line for the whole card: which switches are locked on, and by what (instead of the same line under each). */
+function lockedLine() {
+  const s = S.settings;
+  const locked = ["clips", "detect", "faces"].filter((k) => s[k] && usersOf(k).length);
+  if (!locked.length) return "";
+  const by = [...new Set(locked.flatMap(usersOf))].filter((u) => !locked.includes(u));
+  return `<div class="small" style="color:var(--warn);margin:2px 0 6px">${fmt(t.s.lockedBy, { a: joinNames(locked.map(nameOf)), x: joinNames(by.map(nameOf)) })}</div>`;
 }
 
 // Eufy's own built-in quick responses are recorded in English: shown in the page's language (the doorbell still plays them in English)
@@ -830,7 +846,7 @@ function pageSettings() {
       <label class="switch"><div class="txt"><b>${t.s.unknownPet}</b><span class="muted small">${t.s.unknownPetTxt}</span></div><span class="tg"><input type="checkbox" data-set="animals_notify_unknown" ${s.animals_notify_unknown ? "checked" : ""}><span></span></span></label>
       ${quickRows()}
     </div>
-    <h2>${t.s.recog}</h2><div class="card">
+    <h2>${t.s.recog}</h2><div class="card">${lockedLine()}
       ${toggle("clips", ...t.s.clips)}${toggle("detect", ...t.s.detect)}${toggle("faces", ...t.s.faces)}${toggle("plates", ...t.s.plates)}${plateKeyRow()}${toggle("presence", ...t.s.presence)}${levelRow()}
       <div class="switch mid"><div class="txt"><b>${t.s.keep}</b></div><select data-num="clip_hours" style="width:auto">${[6, 12, 24, 48, 72].map((h) => `<option value="${h}" ${s.clip_hours === h ? "selected" : ""}>${fmt(t.s.hours, { n: h })}</option>`).join("")}</select></div>
       <div class="switch mid"><div class="txt"><b>${t.s.maxMb}</b></div><select data-num="clip_max_mb" style="width:auto">${[250, 500, 1000, 2000].map((m) => `<option value="${m}" ${s.clip_max_mb === m ? "selected" : ""}>${m >= 1000 ? `${m / 1000} GB` : `${m} MB`}</option>`).join("")}</select></div>
@@ -938,9 +954,10 @@ function patch(el, html) {
 let renderedTab = null;
 function render() {
   if (!S) return;
-  $("#title").textContent = t.tabs[tab];
-  const conn = $("#conn");
-  conn.className = `dot ${S.login.connected ? ((S.missing || []).length ? "warn" : "ok") : "bad"}`;
+  const title = $("#title");
+  if (title.textContent !== t.tabs[tab]) title.textContent = t.tabs[tab];
+  const conn = $("#conn"), dot = `dot ${S.login.connected ? ((S.missing || []).length ? "warn" : "ok") : "bad"}`;
+  if (conn.className !== dot) conn.className = dot;
   patch($("#tabs"), Object.keys(PAGES).map((k) => `<button class="${k === tab ? "active" : ""}" data-tab="${k}" aria-label="${t.tabs[k]}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>${t.tabs[k]}</button>`).join(""));
   const keepVideo = [...document.querySelectorAll("video")].some((v) => !v.paused);
