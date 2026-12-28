@@ -6,6 +6,13 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.23.0 – 2026-12-28
+- Recognition in three levels – Light, Normal and High – picked by itself for your machine and marked recommended. Advanced turns each part on or off
+- Body and clothes (re-ID): a new model knows the same person from behind and across cameras – much better than colours alone. On Normal and High
+- High also searches more frames of a clip for the face and keeps the clearest one
+- Gait is now part of the level (or Advanced). If you had it on, it stays on
+- Who is who: the coloured frames also learn each person's body and clothes
+
 ## 0.22.0 – 2026-12-28
 - Several people and no face: the picture gets a coloured frame round each person, and the notification asks "Who is in the red frame?", then the blue one, and so on. The visit page has "Who is who?" with a name per colour
 - Each name learns its own person's height and clothes. A name on the whole visit with several people learns only when and where – it could have learnt a sister's height and clothes

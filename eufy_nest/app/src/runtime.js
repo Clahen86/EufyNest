@@ -55,7 +55,12 @@ class Runtime {
     this.pipeline.animals = this.animals;
     // a face learnt from Eufy's name (safe cases only): the integration's teaching counts follow
     this.pipeline.onAutoTeach = (name) => { if (this.onAutoTeach) this.onAutoTeach(name); };
-    this.pipeline.gaitOn = () => !!(this.detectOn && this.s.gait);
+    // the recognition level (recognition.js): Let / Normal / Høj, or each part by hand - looked up each time (no restart)
+    const recog = require("./recognition");
+    this.recognition = () => recog.effective(this.s);
+    this.pipeline.gaitOn = () => !!(this.detectOn && this.recognition().parts.gait);
+    this.pipeline.reidOn = () => !!(this.detectOn && this.recognition().parts.reid);
+    Object.defineProperty(this.detector, "faceFrames", { configurable: true, get: () => recog.faceFrames(this.recognition().parts) });
     this.visits.animalsOf = (id) => this.animals.of(id);
     this.pipeline.detectOn = () => this.detectOn;
     this.visits.faceNames = (id) => (this.faces.facesOf ? this.faces.facesOf(id).map((f) => f.name || null) : []);

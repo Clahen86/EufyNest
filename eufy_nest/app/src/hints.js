@@ -7,13 +7,14 @@
  *  - habits: which camera, time of day and weekday each person usually comes
  *  - car: a saved car that just arrived, and who usually comes with it
  *  - gait and body (its own setting): how they walk and their build (gait.js) - learnt under sure names only
+ *  - look (re-ID, recognition Normal/Høj): a print of the whole person, body and clothes - strong the same day, some help after
  *  - presence: someone already home is less likely to be the one arriving
  * Each sure visit's clues are logged by visit, so a correction ("Ikke Bo?") takes all of them back.
  * Everything is computed on what was fetched anyway (the clip's best person frame) - no extra camera wakes. Kept in /data.
  */
 const fs = require("node:fs");
 
-const MAX_HEIGHTS = 20, MAX_CLOTHES = 6, NEAR_AREA = 0.04, MAX_GAIT = 20;
+const MAX_HEIGHTS = 20, MAX_CLOTHES = 6, NEAR_AREA = 0.04, MAX_GAIT = 20, MAX_LOOK = 30;
 
 function median(a) { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; }
 function day(ms) { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
@@ -27,6 +28,9 @@ function histogram(rgb) {
   return h.map((x) => x / Math.max(1, n));
 }
 
+/** How alike two re-ID prints are (both unit length): -1..1. */
+function cosine(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * (b[i] || 0); return s; }
+
 /** How alike two histograms are: 0..1 (their overlap). */
 function overlap(a, b) { let s = 0; for (let i = 0; i < 64; i++) s += Math.min(a[i] || 0, b[i] || 0); return s; }
 
@@ -34,9 +38,10 @@ class Hints {
   constructor({ file = null, now = Date.now } = {}) {
     this.file = file;
     this.now = now;
-    this.d = { height: {}, clothes: { day: null, by: {} }, habits: {}, cars: {}, gait: {}, byVisit: {} };
+    this.d = { height: {}, clothes: { day: null, by: {} }, habits: {}, cars: {}, gait: {}, look: {}, byVisit: {} };
     if (file) { try { this.d = { ...this.d, ...JSON.parse(fs.readFileSync(file, "utf8")) }; } catch (_e) { /* first start */ } }
     this.d.gait = this.d.gait || {};
+    this.d.look = this.d.look || {};
     this.d.byVisit = this.d.byVisit || {};
   }
 
@@ -55,7 +60,7 @@ class Hints {
    * A visit whose name is sure (a face, Eufy's name, or a person's own answer): its clues learnt for that name. With
    * `visit`, what was learnt is logged under it (once per visit and name) - unlearn() takes it back.
    */
-  learn(name, { sn, at, box = null, hist = null, plates = [], gait = null, visit = null } = {}) {
+  learn(name, { sn, at, box = null, hist = null, plates = [], gait = null, look = null, visit = null } = {}) {
     if (!name) return;
     const log = visit ? (this.d.byVisit[visit] = this.d.byVisit[visit] || {}) : null;
     if (log && log[name] && !gait) return;  // (this visit's clues are in already)
@@ -73,6 +78,12 @@ class Hints {
       for (const p of plates || []) { const c = (this.d.cars[p] = this.d.cars[p] || {}); c[name] = (c[name] || 0) + 1; }
       if ((plates || []).length) mine.plates = [...plates];
       mine.done = true;
+    }
+    if (look && !mine.look) {
+      const l = (this.d.look[name] = this.d.look[name] || []);
+      l.push({ p: look, day: day(at || this.now()), visit });
+      while (l.length > MAX_LOOK) l.shift();
+      mine.look = true;
     }
     if (gait && !mine.gait) {
       const g = (this.d.gait[name] = this.d.gait[name] || []);
@@ -100,6 +111,7 @@ class Hints {
     if (mine.habit) { const hb = this.d.habits[name] || {}; if (hb[mine.habit] > 1) hb[mine.habit] -= 1; else delete hb[mine.habit]; }
     for (const p of mine.plates || []) { const c = this.d.cars[p] || {}; if (c[name] > 1) c[name] -= 1; else delete c[name]; }
     if (mine.gait) this.d.gait[name] = (this.d.gait[name] || []).filter((g) => g.visit !== visit);
+    if (mine.look) this.d.look[name] = (this.d.look[name] || []).filter((l) => l.visit !== visit);
     delete this.d.byVisit[visit][name];
     this._save();
     return true;
@@ -128,7 +140,8 @@ class Hints {
    * One scored vote per name over every clue: height, clothes today, habits, the car that just arrived, gait and body,
    * and who is already home. -> [{name, score, why}] best first. `why` lists the clues that spoke for the name.
    */
-  scores(names, { sn, at, box = null, hist = null, plates = [], gait = null, home = [] } = {}) {
+  scores(names, { sn, at, box = null, hist = null, plates = [], gait = null, look = null, home = [] } = {}) {
+    const thisDay = day(at || this.now());
     return names.map((name) => {
       let s = 0;
       const why = [];
@@ -160,10 +173,17 @@ class Hints {
           if (g > 0.8) { s += 1.5; why.push("gait"); } else if (g > 0.65) s += 0.7; else if (g < 0.35 && n >= 3) s -= 0.6;
         }
       }
+      if (look && (this.d.look[name] || []).length) {
+        // the whole person, body and clothes: the same day it's nearly as good as a face; after that, build and style
+        const same = Math.max(-1, ...(this.d.look[name]).filter((l) => l.day === thisDay).map((l) => cosine(l.p, look)));
+        const any = Math.max(-1, ...(this.d.look[name]).map((l) => cosine(l.p, look)));
+        if (same > 0.8) { s += 2; why.push("look"); } else if (same > 0.7) { s += 1; why.push("look"); }
+        else if (any > 0.8) { s += 0.8; why.push("look"); } else if (any > -1 && any < 0.4) s -= 0.4;
+      }
       if ((home || []).includes(name)) s -= 0.5;  // already home: less likely the one arriving
       return { name, score: Math.round(s * 100) / 100, why };
     }).sort((a, b) => b.score - a.score);
   }
 }
 
-module.exports = { Hints, histogram, overlap, median };
+module.exports = { Hints, histogram, overlap, median, cosine };

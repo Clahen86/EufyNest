@@ -1,0 +1,41 @@
+"use strict";
+/**
+ * Recognition in three levels - Let, Normal, Høj - so a Raspberry Pi and a strong mini PC each get what they can carry.
+ * A level only sets four parts; "Avanceret" can turn each on or off ("custom": the level then reads Tilpasset).
+ *  - reid:      body and clothes as a whole-person print (ViT-Tiny Re-ID) - else colours alone
+ *  - gait:      how someone walks (MoveNet) - the heaviest
+ *  - allframes: more frames of a clip searched for a face, the clearest one kept
+ * "auto" (the default) picks the level the machine can carry - the first time and after a move to other hardware.
+ */
+const os = require("node:os");
+
+const PARTS = ["reid", "gait", "allframes"];
+const LEVELS = {
+  low: { reid: false, gait: false, allframes: false },
+  normal: { reid: true, gait: false, allframes: false },
+  high: { reid: true, gait: true, allframes: true },
+};
+
+/** The level this machine can carry: cores and memory (an ARM board one step lower - its cores are slower). */
+function machineLevel({ cores = os.cpus().length, mem = os.totalmem(), arch = process.arch } = {}) {
+  const gb = mem / 1024 ** 3;
+  const arm = /arm/.test(arch);
+  if (!arm && cores >= 4 && gb >= 7) return "high";
+  if (cores >= 4 && gb >= (arm ? 7 : 3.5)) return "normal";
+  return "low";
+}
+
+/** The level in use ("auto" resolved) and its parts. -> {level, chosen, recommended, parts: {reid, gait, allframes}} */
+function effective(s, machine = machineLevel()) {
+  const chosen = s.recognition || "auto";
+  if (chosen === "custom") {
+    return { level: "custom", chosen, recommended: machine, parts: Object.fromEntries(PARTS.map((k) => [k, !!s[k]])) };
+  }
+  const level = chosen === "auto" ? machine : (LEVELS[chosen] ? chosen : machine);
+  return { level, chosen, recommended: machine, parts: { ...LEVELS[level] } };
+}
+
+/** Where a clip is searched for a face: a frame a second (6), or three a second (up to 30) with "alle billeder". */
+function faceFrames(parts) { return parts.allframes ? { fps: 3, frames: 30 } : { fps: 1, frames: 6 }; }
+
+module.exports = { LEVELS, PARTS, machineLevel, effective, faceFrames };

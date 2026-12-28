@@ -199,6 +199,7 @@ class Visits extends EventEmitter {
     if (v.group && v.group.boxes.length >= g.boxes.length) return false;
     const names = (v.group && v.group.names) || [];
     v.group = { file: g.file, marked: g.marked, sn: g.sn, boxes: g.boxes.map((b) => [...b]), hists: (g.hists || []).slice(0, g.boxes.length),
+                looks: (g.looks || []).slice(0, g.boxes.length),
                 names: g.boxes.map((_b, i) => names[i] || null) };
     if (this.file) this._saveSoon();
     this.emit("visit", this.view(v));

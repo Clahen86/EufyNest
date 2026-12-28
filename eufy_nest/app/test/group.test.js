@@ -50,11 +50,12 @@ test("a name on the whole visit with several persons learns no height or clothes
 
 test("a name on one person of the group: that visit's clues taken back, then its own person's", () => {
   const [v, id] = visit();
-  v.group(id, { file: "f", marked: "m", sn: "A", boxes: BOXES, hists: [[1], [2], [3]] });
+  v.group(id, { file: "f", marked: "m", sn: "A", boxes: BOXES, hists: [[1], [2], [3]], looks: [[0.1], [0.2], [0.3]] });
   const [p, learnt, unlearnt] = pipe(v);
   p.learnPerson(id, 1, "Cecilie");
   assert.deepEqual(unlearnt, [[id, "Cecilie"]]);
   assert.deepEqual(learnt[0].box, BOXES[1]);
   assert.deepEqual(learnt[0].hist, [2]);
+  assert.deepEqual(learnt[0].look, [0.2]);  // (its own body and clothes print)
   v.stop();
 });

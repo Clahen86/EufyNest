@@ -40,6 +40,11 @@ ADD --checksum=sha256:c179f8f7f592449c4c1bca4cd124a7538021428c5ffb89afde9503935b
 ADD --checksum=sha256:1ad4f8d6c2f776a9967db3993c9ca740bc350104f9d37c151dc183fc29a464ad \
     https://huggingface.co/Xenova/movenet-singlepose-lightning/resolve/ed0f314bb7356fd1dbf1e4f52c2d40791bf6534f/onnx/model.onnx \
     /app/model/movenet_lightning.onnx
+# Body and clothes (re-ID): ViT-Tiny Person Re-ID (Apache-2.0, trained on commercially usable data only) - a 512-number
+# print of a whole person, to tell the household apart from behind
+ADD --checksum=sha256:d962c772a09802ea5b56f421211bc95f883ec6f8ae06ff00402f8f1214ce710a \
+    https://huggingface.co/obendidi/reid-vit-tiny-ONNX/resolve/a8b6bfced2ddd201134ef5b5ce43e74eac997dec/onnx/model.onnx \
+    /app/model/reid_vit_tiny.onnx
 COPY app/package.json ./
 RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY app/src ./src

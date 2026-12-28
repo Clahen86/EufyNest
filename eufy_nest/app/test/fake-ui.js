@@ -133,6 +133,8 @@ function make(opts = {}) {
               clipsDeleted: (id) => { for (const v of visits) if (!id || v.id === id) { v.clips = []; v.picture_ready = false; v.teachable = false; v.deleted = true; } } },
     capabilities: () => ({ clips: true, detect: true, face_builtin: true, face_crops: true, plates: true, rtsp: settings.get().frigate }),
     watchdog: { all: () => ({ T8030AAAA0000: { state: "ok" } }) },
+    recognition: () => require("../src/recognition").effective(settings.get(), "normal"),
+    pipeline: { gaitStats: opts.rich ? { avg_ms: 2100 } : null },
     faces: {
       bank: {
         names: () => ({ Anna: 6, Bo: 2 }), rename() {},
@@ -156,7 +158,7 @@ function make(opts = {}) {
       teach: () => true, correct: () => true,
     } : null,
     // (tests set nextFaces: what the built-in engine finds in an uploaded photo)
-    detector: { facesInImage: async (file, cropPath) => {
+    detector: { reidMs: opts.rich ? 640 : null, facesInImage: async (file, cropPath) => {
       seenUploads.push(fs.existsSync(file));
       if (rt.nextFaces === null) return null;
       return (rt.nextFaces || []).map((size, i) => { const c = cropPath(i); fs.writeFileSync(c, "crop"); return { print: [0.1], size, crop: c }; });

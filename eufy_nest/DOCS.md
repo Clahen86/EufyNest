@@ -99,6 +99,8 @@ into Frigate's config.yml. `eufy_nest.frigate_config` gives the same YAML in Hom
 
 - Detection: **SSD MobileNet v1** (ONNX Model Zoo, MIT; original TensorFlow, Apache-2.0), run with **onnxruntime-web** (MIT).
 - Faces: **YuNet** (MIT) and **SFace** (Apache-2.0), from OpenCV Zoo.
+- Body and clothes: **ViT-Tiny Person Re-ID** (obendidi/reid-vit-tiny-ONNX, Apache-2.0, trained only on commercially usable data).
+- Gait: **MoveNet SinglePose Lightning** (Google, Apache-2.0). Animals: **DINOv2-small** (Meta, Apache-2.0).
 - Number plates: **PP-OCRv5 mobile det** (PaddleOCR/RapidOCR, Apache-2.0) and **fast-plate-ocr cct-s-v2-global** (MIT).
 - Live on the page: **hls.js** (Apache-2.0), only for a camera without WebRTC.
 - RTSP for Frigate: **MediaMTX** (MIT).

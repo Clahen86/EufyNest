@@ -51,6 +51,10 @@ const SPEC = {
   presence: [false, isBool],
   // gait and body: who it probably was, from how they walk and their build (more CPU - off by default)
   gait: [false, isBool],
+  // recognition level (recognition.js): auto picks what the machine can carry; custom = the three parts set by hand
+  recognition: ["auto", isOneOf("auto", "low", "normal", "high", "custom")],
+  reid: [false, isBool],
+  allframes: [false, isBool],
   camera_roles: [{}, (v) => v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every(isOneOf("none", "door", "outside_in", "outside_out"))],
   // plates
   plates: [false, isBool],
@@ -72,12 +76,16 @@ const NEEDS = {
   plates: ["detect", "clips"],
   presence: ["faces", "detect", "clips"],
   gait: ["faces", "detect", "clips"],
+  reid: ["detect", "clips"],
+  allframes: ["faces", "detect", "clips"],
   detect: ["clips"],
 };
 
 function fromOptions(o) {
   const out = {};
   for (const [k, [def, ok]] of Object.entries(SPEC)) out[k] = o && o[k] !== undefined && ok(o[k]) ? o[k] : structuredClone(def);
+  // before the levels (0.23): gait turned on by hand stays on - as a custom level, with body and clothes beside it
+  if (o && o.recognition === undefined && o.gait === true) Object.assign(out, { recognition: "custom", reid: true, allframes: false });
   return out;
 }
 
@@ -108,7 +116,10 @@ class Settings {
   }
 
   get() {
-    const s = withNeeds({ ...this.options, ...(this.saved || {}) });
+    const merged = { ...this.options, ...(this.saved || {}) };
+    // kept before the levels (0.23) with gait on by hand: it stays on - a custom level, body and clothes beside it
+    if (this.saved && this.saved.recognition === undefined && this.saved.gait === true) Object.assign(merged, { recognition: "custom", reid: true, allframes: false });
+    const s = withNeeds(merged);
     delete s._integration;
     delete s._by;
     delete s._at;

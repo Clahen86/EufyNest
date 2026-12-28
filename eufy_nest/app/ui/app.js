@@ -37,7 +37,7 @@ const T = {
           addPh: "Dyrets navn", add: "Tilføj billede", needName: "Skriv dyrets navn først", busy: "Lærer billede {i} af {n} …",
           done: "{k} af {n} lært", noneIn: "Intet tydeligt dyr i billedet – prøv et nærmere billede", wait: "Genkendelsen er optaget – prøv igen om lidt" },
     drove: { sure: "{n} kørte {c} {t}", maybe: "Sandsynligvis {n}, der kørte {c} {t}", title: "Hvem kørte" },
-    why: { gait: "gang", height: "højde", clothes: "tøj", habit: "vane", car: "bil" },
+    why: { gait: "gang", height: "højde", clothes: "tøj", habit: "vane", car: "bil", look: "udseende" },
     wholeVisit: "Hele besøget",
     tl: { title: "Dagen", home: "Hjem", out: "Ud", seen: "Set", none: "Intet set den dag." },
     eufyOpen: "Eufy: {n} – hvilket ansigt?",
@@ -64,6 +64,13 @@ const T = {
       skipKnown: "Ingen besked, når det kun er nogen, der bor her",
       unknownPet: "Besked om ukendte dyr", unknownPetTxt: "Et dyr, I ikke har givet navn, giver besked",
       quick: "Hurtige svar", quickTxt: "Når det ringer, får beskeden op til 3 knapper – tryk, og dørklokken siger svaret. Eufys egne svar er indtalt på engelsk; vil du have dem på dansk, så indtal dine egne under Hurtige svar i Eufy-appen – de kommer så med her.", quickMax: "Højst 3 hurtige svar", quickOff: "Ingen (slået fra)",
+      lvl: { title: "Genkendelse", low: "Let", normal: "Normal", high: "Høj", custom: "Tilpasset", rec: "anbefalet",
+        txt: { low: "Til en lille maskine (Raspberry Pi 4, HA Green): ansigter og farver.", normal: "Til en almindelig mini-pc: også krop og tøj – kender folk bagfra.",
+          high: "Til en stærk maskine: også gangart og flere billeder pr. klip – bedst genkendelse.", custom: "Du har selv valgt delene under Avanceret." },
+        heavy: "Kan gøre din maskine langsom – den springer det tunge over, når den har travlt.", adv: "Avanceret",
+        parts: { reid: ["Krop og tøj", "Kender den samme person bagfra – især samme dag."], gait: ["Gangart", "Kender folk på, hvordan de går – også i andet tøj. Tungest."],
+          allframes: ["Flere billeder pr. klip", "Leder efter ansigtet i flere billeder og tager det skarpeste."] },
+        cost: "Målt her: krop og tøj {r} ms, gangart {g} ms pr. klip." },
       recog: "Hvad skal appen gøre", clips: ["Hent klip efter bevægelse", "Optagelsen hentes fra HomeBase'en – kameraet vækkes ikke."],
       detect: ["Genkend personer, biler og dyr", "Færre falske beskeder: blade og skygger sorteres fra."],
       faces: ["Genkend ansigter", "\"Mor ved Fordør\" i stedet for \"Person\". Kun ansigter, du selv lærer den."],
@@ -159,7 +166,7 @@ const T = {
           addPh: "The animal's name", add: "Add picture", needName: "Write the animal's name first", busy: "Learning picture {i} of {n} …",
           done: "{k} of {n} learnt", noneIn: "No clear animal in the picture – try a closer one", wait: "The detection is busy – try again shortly" },
     drove: { sure: "{n} drove {c} at {t}", maybe: "Probably {n} drove {c} at {t}", title: "Who drove" },
-    why: { gait: "gait", height: "height", clothes: "clothes", habit: "habit", car: "car" },
+    why: { gait: "gait", height: "height", clothes: "clothes", habit: "habit", car: "car", look: "look" },
     wholeVisit: "Whole visit",
     tl: { title: "The day", home: "Home", out: "Out", seen: "Seen", none: "Nothing seen that day." },
     eufyOpen: "Eufy: {n} – which face?",
@@ -186,6 +193,13 @@ const T = {
       skipKnown: "No notification when it's only someone who lives here",
       unknownPet: "Notify about unknown animals", unknownPetTxt: "An animal you haven't named sends a notification",
       quick: "Quick responses", quickTxt: "When someone rings, the notification gets up to 3 buttons – tap one and the doorbell says it. Eufy's own replies are recorded in English; record your own under Quick replies in the Eufy app and they show up here.", quickMax: "At most 3 quick responses", quickOff: "None (off)",
+      lvl: { title: "Recognition", low: "Light", normal: "Normal", high: "High", custom: "Custom", rec: "recommended",
+        txt: { low: "For a small machine (Raspberry Pi 4, HA Green): faces and colours.", normal: "For an ordinary mini PC: body and clothes too – knows people from behind.",
+          high: "For a strong machine: gait and more frames per clip too – the best recognition.", custom: "You picked the parts yourself under Advanced." },
+        heavy: "May make your machine slow – it skips the heavy parts when it's busy.", adv: "Advanced",
+        parts: { reid: ["Body and clothes", "Knows the same person from behind – especially the same day."], gait: ["Gait", "Knows people by how they walk – also in other clothes. The heaviest."],
+          allframes: ["More frames per clip", "Searches more frames for the face and keeps the clearest."] },
+        cost: "Measured here: body and clothes {r} ms, gait {g} ms per clip." },
       recog: "What the app does", clips: ["Fetch clips after motion", "The recording is fetched from the HomeBase – the camera isn't woken."],
       detect: ["Recognise people, cars and animals", "Fewer false notifications: leaves and shadows are left out."],
       faces: ["Recognise faces", "\"Mum at the front door\" instead of \"Person\". Only faces you teach it."],
@@ -741,6 +755,23 @@ function openCar(plate) {
   $("#sheet").hidden = false;
 }
 
+/** Recognition: Let · Normal · Høj (the machine's own marked "anbefalet"), and "Avanceret" with each part on or off. */
+function levelRow() {
+  const r = S.recognition, L = t.s.lvl;
+  if (!r || !S.settings.detect) return "";
+  const rank = { low: 0, normal: 1, high: 2 };
+  const btn = (k) => `<button class="${r.level === k ? "on" : ""}" data-level="${k}">${L[k]}${r.recommended === k ? ` <span class="muted small">(${L.rec})</span>` : ""}</button>`;
+  const heavy = r.level !== "custom" && rank[r.level] > rank[r.recommended];
+  const part = (k) => `<label class="switch"><div class="txt"><b>${L.parts[k][0]}</b><span class="muted small">${L.parts[k][1]}</span></div>
+    <span class="tg"><input type="checkbox" data-part="${k}" ${r.parts[k] ? "checked" : ""}><span></span></span></label>`;
+  const cost = r.reid_ms || r.gait_ms ? `<div class="muted small">${fmt(L.cost, { r: r.reid_ms || "–", g: r.gait_ms || "–" })}</div>` : "";
+  return `<div class="switch mid" style="display:block"><div class="txt"><b>${L.title}${r.level === "custom" ? ` · ${L.custom}` : ""}</b>
+    <span class="muted small">${L.txt[r.level]}</span></div>
+    <div class="seg" style="margin-top:8px">${["low", "normal", "high"].map(btn).join("")}</div>
+    ${heavy ? `<div class="why">${L.heavy}</div>` : ""}
+    <details style="margin-top:8px"><summary class="muted">${L.adv}</summary>${["reid", "gait", "allframes"].map(part).join("")}${cost}</details></div>`;
+}
+
 function toggle(key, label, txt) {
   const s = S.settings;
   const NEEDS = { faces: ["detect", "clips"], plates: ["detect", "clips"], presence: ["faces", "detect", "clips"], gait: ["faces", "detect", "clips"], detect: ["clips"] };
@@ -800,7 +831,7 @@ function pageSettings() {
       ${quickRows()}
     </div>
     <h2>${t.s.recog}</h2><div class="card">
-      ${toggle("clips", ...t.s.clips)}${toggle("detect", ...t.s.detect)}${toggle("faces", ...t.s.faces)}${toggle("plates", ...t.s.plates)}${plateKeyRow()}${toggle("presence", ...t.s.presence)}${toggle("gait", ...t.s.gait)}
+      ${toggle("clips", ...t.s.clips)}${toggle("detect", ...t.s.detect)}${toggle("faces", ...t.s.faces)}${toggle("plates", ...t.s.plates)}${plateKeyRow()}${toggle("presence", ...t.s.presence)}${levelRow()}
       <div class="switch mid"><div class="txt"><b>${t.s.keep}</b></div><select data-num="clip_hours" style="width:auto">${[6, 12, 24, 48, 72].map((h) => `<option value="${h}" ${s.clip_hours === h ? "selected" : ""}>${fmt(t.s.hours, { n: h })}</option>`).join("")}</select></div>
       <div class="switch mid"><div class="txt"><b>${t.s.maxMb}</b></div><select data-num="clip_max_mb" style="width:auto">${[250, 500, 1000, 2000].map((m) => `<option value="${m}" ${s.clip_max_mb === m ? "selected" : ""}>${m >= 1000 ? `${m / 1000} GB` : `${m} MB`}</option>`).join("")}</select></div>
     </div>
@@ -1398,6 +1429,7 @@ document.addEventListener("click", async (ev) => {
     await setSettings({ quick_responses: { ...all, [d.qrsn]: on } });
     return;
   }
+  if (d.level) { await setSettings({ recognition: d.level }); return; }
   if (d.kind) {
     const on = new Set(S.settings.notify_on || []);
     on.has(d.kind) ? on.delete(d.kind) : on.add(d.kind);
@@ -1516,6 +1548,7 @@ document.addEventListener("change", async (ev) => {
     return;
   }
   if (d.set) { await setSettings({ [d.set]: el.checked }); return; }
+  if (d.part) { await setSettings({ ...S.recognition.parts, [d.part]: el.checked, recognition: "custom" }); return; }
   if (d.num) { await setSettings({ [d.num]: Number(el.value) }); return; }
   if (d.str) { await setSettings({ [d.str]: el.value }); return; }
   if (d.phone) {

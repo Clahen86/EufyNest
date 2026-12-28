@@ -35,7 +35,8 @@ class Pipeline {
     this._persons = new Map();    // visit -> the most persons seen at once on any of its clips
     this._placed = new Map();     // visit -> how Eufy's name was placed (logged once per change)
     this._tracks = new Map();     // visit -> [{sn, at, print, box, hist, name}]: its persons' gait tracks (memory only)
-    this.gaitOn = null;           // () -> gait and body on (its own setting)
+    this.gaitOn = null;           // () -> gait and body on (recognition level, recognition.js)
+    this.reidOn = null;           // () -> body and clothes (re-ID) on (recognition level)
     this.detectOn = () => !!this.detector;  // (the runtime says when detection is on)
     bridge.on("snapshot", (sn) => { this.visits.picture(sn); this._keepPicture(); });
     visits.on("visit", (v) => { if (v.open) this._keepPicture(v); });
@@ -50,7 +51,11 @@ class Pipeline {
     const file = person.file && this.store ? this.store.file(person.file, "jpg") : null;
     if (file && this.detector.personHist) hist = await this.detector.personHist(file, person.box).catch(() => null);
     const was = this._clue.get(v.id);
-    if (!was || (person.area || 0) >= (was.area || 0)) this._clue.set(v.id, { sn, box: person.box, hist: hist || (was && was.hist), area: person.area || 0 });
+    let look = null;
+    if (file && this.reidOn && this.reidOn() && this.detector.reidPrints && (!was || (person.area || 0) >= (was.area || 0))) {
+      look = ((await this.detector.reidPrints(file, [person.box]).catch(() => null)) || [])[0] || null;
+    }
+    if (!was || (person.area || 0) >= (was.area || 0)) this._clue.set(v.id, { sn, box: person.box, hist: hist || (was && was.hist), look: look || (was && was.look), area: person.area || 0 });
     if (this._clue.size > 100) this._clue.delete(this._clue.keys().next().value);
     const sure = (v.people || []).filter((p) => p.name && !p.maybe && p.source !== "hints");
     if (sure.length === 1) { this.learnHints(v.id, sure[0].name); return; }
@@ -59,7 +64,7 @@ class Pipeline {
     const names = ctx.household || [];
     if (!names.length) return;
     const c = this._clue.get(v.id);
-    const s = this.hints.suggest(names, { sn: c.sn, at: v.start, box: c.box, hist: c.hist, plates: this._plates(v, ctx), home: ctx.home || [] });
+    const s = this.hints.suggest(names, { sn: c.sn, at: v.start, box: c.box, hist: c.hist, look: c.look, plates: this._plates(v, ctx), home: ctx.home || [] });
     debug(`clues on visit ${v.id}: ${s ? `${s.name} (${s.why.join(", ") || "habit"}, ${s.score})` : "not clear enough"}`);
     if (s) this.visits.people(v.id, [{ name: s.name, maybe: true, source: "hints", confidence: 0, why: s.why }]);
   }
@@ -176,7 +181,8 @@ class Pipeline {
     if (!out || !await this.detector.markFrame(src, boxes, out)) return;
     const hists = [];
     for (const b of boxes) hists.push(this.detector.personHist ? await this.detector.personHist(src, b).catch(() => null) : null);
-    this.visits.group(v.id, { file: crowdFile, marked, sn, boxes, hists });
+    const looks = this.reidOn && this.reidOn() && this.detector.reidPrints ? await this.detector.reidPrints(src, boxes).catch(() => null) : null;
+    this.visits.group(v.id, { file: crowdFile, marked, sn, boxes, hists, looks });
   }
 
   /** A sure name for a visit (a face, a person's answer): its clues learnt under that name. */
@@ -191,6 +197,7 @@ class Pipeline {
     // could be another's - Silas named on a visit with his two sisters). Said per person: learnPerson.
     const many = (v.crowd || 0) > 1;
     this.hints.learn(name, { sn: c.sn || (v.cameras || [])[0], at: v.start, box: many ? null : c.box || null, hist: many ? null : c.hist || null,
+                             look: many ? null : c.look || null,
                              plates: this._plates(v, ctx), gait: !many && tr.length === 1 ? tr[0].print : null, visit: visitId });
   }
 
@@ -202,7 +209,8 @@ class Pipeline {
     if (!g || !g.boxes[index]) return;
     const ctx = this.context ? this.context() : {};
     this.hints.unlearn(visitId, name);
-    this.hints.learn(name, { sn: g.sn, at: v.start, box: g.boxes[index], hist: g.hists[index] || null, plates: this._plates(v, ctx), visit: visitId });
+    this.hints.learn(name, { sn: g.sn, at: v.start, box: g.boxes[index], hist: g.hists[index] || null, look: (g.looks || [])[index] || null,
+                             plates: this._plates(v, ctx), visit: visitId });
   }
 
   /**

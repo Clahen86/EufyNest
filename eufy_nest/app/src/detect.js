@@ -9,6 +9,7 @@
  */
 const { fork, spawn, execFile } = require("node:child_process");
 const os = require("node:os");
+const fs = require("node:fs");
 const path = require("node:path");
 const { frameHits, best, THRESHOLDS } = require("./labels");
 const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;  // an animal read lower than its usual 0.65: two frames, or Eufy said "pet"
@@ -51,8 +52,10 @@ class Detector {
                 thresholds = THRESHOLDS, busy = cpuBusy, infer = null, frames = null,
                 yunet = "/app/model/face_detection_yunet_2023mar.onnx", sface = "/app/model/face_recognition_sface_2021dec.onnx",
                 plateDet = "/app/model/ch_PP-OCRv5_mobile_det.onnx", plateOcr = "/app/model/cct_s_v2_global.onnx",
-                animalModel = "/app/model/dinov2_small_q.onnx", poseModel = "/app/model/movenet_lightning.onnx" } = {}) {
-    Object.assign(this, { model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy, yunet, sface, plateDet, plateOcr, animalModel, poseModel });
+                animalModel = "/app/model/dinov2_small_q.onnx", poseModel = "/app/model/movenet_lightning.onnx",
+                reidModel = "/app/model/reid_vit_tiny.onnx" } = {}) {
+    Object.assign(this, { model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy, yunet, sface, plateDet, plateOcr, animalModel, poseModel, reidModel });
+    this.faceFrames = { fps: 1, frames: 6 };  // where a clip is searched for a face ("alle billeder": more, recognition.js)
     this._infer = infer;
     this._frames = frames;  // (tests: async (file) -> [Buffer rgb])
     this.child = null;
@@ -189,13 +192,13 @@ class Detector {
    * `out` (for CompreFace and the page). Asked for on purpose (teaching) or once after a visit: not skipped when busy.
    * -> {print, size, score, sec} | null
    */
-  async faceFromClip(clipFile, out, { frames = 6 } = {}) {
+  async faceFromClip(clipFile, out, { frames = this.faceFrames.frames, fps = this.faceFrames.fps } = {}) {
     const S = 640, one = S * S * 3;
     const raw = await new Promise((ok) => {
       // (a still picture: its one frame - the fps filter gave none, so a face in the event picture was never searched)
       const still = isImage(clipFile);
       const p = execFile(this.ffmpeg, ["-v", "error", "-i", clipFile,
-        "-vf", `${still ? "" : "fps=1,"}scale=${S}:${S}:force_original_aspect_ratio=decrease,pad=${S}:${S}`,
+        "-vf", `${still ? "" : `fps=${fps},`}scale=${S}:${S}:force_original_aspect_ratio=decrease,pad=${S}:${S}`,
         "-frames:v", String(still ? 1 : frames), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: one * frames + 1024 },
       (err, buf) => ok(err || !buf || buf.length < one ? null : buf));
       try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
@@ -360,6 +363,32 @@ class Detector {
   }
 
   /** The person's body (shoulders to knees) as a small picture -> its colour histogram (for "the same clothes today"). */
+  /**
+   * Body and clothes: each person's whole box on a frame -> a 512-number print (ViT-Tiny Re-ID), alike for the same person
+   * in the same clothes, also from behind. -> [print|null] per box, or null (busy, no model). At most 8 at a time.
+   */
+  async reidPrints(frameFile, boxes) {
+    if (this.busy() || !boxes || !boxes.length || !fs.existsSync(this.reidModel)) return null;
+    const W = 128, H = 256, f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
+    const crops = [];
+    for (const [y0, x0, y1, x1] of boxes.slice(0, 8)) {
+      const rgb = await new Promise((ok) => {
+        const p = execFile(this.ffmpeg, ["-v", "error", "-i", frameFile, "-frames:v", "1", "-vf",
+          `crop=iw*${f(x1 - x0)}:ih*${f(y1 - y0)}:iw*${f(x0)}:ih*${f(y0)},scale=${W}:${H}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+        { encoding: "buffer", maxBuffer: W * H * 3 + 64 }, (err, out) => ok(err || !out || out.length < W * H * 3 ? null : out));
+        try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+      });
+      if (!rgb) return null;
+      crops.push(rgb);
+    }
+    if (this._reidInfer) return this._reidInfer(crops);
+    await this._start();
+    const r = await this._ask({ cmd: "reid", rgb: Buffer.concat(crops).toString("base64"), n: crops.length, model: this.reidModel, threads: this.threads }, 60e3);
+    if (!r.ok) return null;
+    this.reidMs = r.ms;
+    return r.prints;
+  }
+
   /** A copy of a frame with a coloured frame round each person (red, blue, yellow, green) - "Hvem er i den røde ramme?". */
   markFrame(file, boxes, out) {
     const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
