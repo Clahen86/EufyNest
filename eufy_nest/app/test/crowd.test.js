@@ -39,3 +39,15 @@ test("no detection yet: nothing is cut", () => {
   assert.deepEqual(v.view(v.raw(id)).names, ["Bo", "Cy"]);
   v.stop();
 });
+
+test("a deleted visit is gone altogether", () => {
+  const [v, id] = visit();
+  let gone = null;
+  v.on("gone", (x) => { gone = x; });
+  v.people(id, [{ name: "Bo", source: "eufy", confidence: 1, maybe: false }]);
+  assert.equal(v.remove(id), true);
+  assert.equal(v.raw(id), null);
+  assert.equal(gone, id);
+  assert.equal(v.remove(id), false);
+  v.stop();
+});

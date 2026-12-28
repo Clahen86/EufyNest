@@ -312,11 +312,11 @@ class Ui {
         if (!SN.test(String(args.sn || ""))) throw new Error("bad camera");
         result = await api.uiAction("always_live", { sn: args.sn, on: !!args.on });
       } else if (action === "delete_visit") {
-        // its clips and picture - the face prints taught from it stay
+        // the whole visit: its clips, picture and names - gone from the visits (the face prints taught from it stay)
         const raw = rt.visits.raw ? rt.visits.raw(String(args.visit || "")) : null;
         if (!raw) throw Object.assign(new Error("no such visit"), { code: "no_visit" });
         result = { freed: rt.store.removeVisit(raw.id, (raw.clips || []).map((c) => c.id)) };
-        rt.visits.clipsDeleted(raw.id);
+        if (rt.visits.remove) rt.visits.remove(raw.id); else rt.visits.clipsDeleted(raw.id);
       } else if (action === "delete_all_clips") {
         result = { freed: rt.store.removeAll() };
         rt.visits.clipsDeleted();

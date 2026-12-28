@@ -147,6 +147,16 @@ class Visits extends EventEmitter {
     }
   }
 
+  /** A visit deleted by the owner (its clip deleted): gone from the visits altogether - names, picture, the day. */
+  remove(visitId) {
+    const i = this.recent.findIndex((x) => x.id === visitId);
+    if (i < 0) return false;
+    this.recent.splice(i, 1);
+    this.emit("gone", visitId);
+    if (this.file) this._saveSoon();
+    return true;
+  }
+
   /** A visit's car corrected on the page (the plate read wrong): the right plate, and its saved name when it is one. */
   setCarPlate(visitId, index, plate, name = null) {
     const v = this.recent.find((x) => x.id === visitId);

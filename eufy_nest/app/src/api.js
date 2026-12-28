@@ -80,6 +80,7 @@ class Api {
     bridge.on("connected", (c) => push("connected", { connected: c }));
     if (watchdog) watchdog.on("status", (sn, st) => push("health", { sn, health: st }));
     if (visits) visits.on("visit", (v) => push("visit", { visit: v }));
+    if (visits) visits.on("gone", (id) => push("visit_gone", { id }));
     if (queue) queue.on("clip", (c) => push("clip", { clip: c,
       clip_methods: Object.fromEntries(this.bridge.stations().map((sn) => [sn, this.methods ? this.methods.of(sn) : "none"])) }));
   }

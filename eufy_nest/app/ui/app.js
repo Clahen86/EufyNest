@@ -44,8 +44,8 @@ const T = {
     delPrintAsk: "Slette dette billede? Det, der blev lært fra det, glemmes.",
     noFaceHere: "Der er intet tydeligt ansigt fra dette besøg – navnet sættes på besøget, men ansigtet læres ikke.",
     namedOnly: "Sat til {n} – ansigtet kunne ikke læres fra dette besøg",
-    visitGone: "Besøget findes ikke længere.", delVisit: "Slet klip", clipDeleted: "Klippet er slettet.",
-    delVisitAsk: "Slette klippet og billedet fra dette besøg? Det, der er lært om ansigter, bevares.",
+    visitGone: "Besøget findes ikke længere.", delVisit: "Slet besøget", clipDeleted: "Klippet er slettet.",
+    delVisitAsk: "Slette hele besøget – klip, billede og navne? Det, der er lært om ansigter, bevares.",
     delAll: "Slet alle klip", delAllAsk: "Slette alle klip og billeder ({x})? Det, der er lært om ansigter, bevares.", freed: "{x} frigjort", noClip: "Klippet er ikke hentet",
     today: "I dag", yesterday: "I går",
     household: "Husstanden", addName: "Tilføj et navn", add: "Tilføj", rename: "Omdøb", remove: "Slet", save: "Gem", cancel: "Annullér",
@@ -163,8 +163,8 @@ const T = {
     delPrintAsk: "Delete this picture? What was learnt from it is forgotten.",
     noFaceHere: "There's no clear face from this visit – the name is put on the visit, but the face isn't learnt.",
     namedOnly: "Set to {n} – the face couldn't be learnt from this visit",
-    visitGone: "That visit is no longer there.", delVisit: "Delete clip", clipDeleted: "The clip has been deleted.",
-    delVisitAsk: "Delete this visit's clip and picture? What was learnt about faces is kept.",
+    visitGone: "That visit is no longer there.", delVisit: "Delete visit", clipDeleted: "The clip has been deleted.",
+    delVisitAsk: "Delete the whole visit – clip, picture and names? What was learnt about faces is kept.",
     delAll: "Delete all clips", delAllAsk: "Delete all clips and pictures ({x})? What was learnt about faces is kept.", freed: "{x} freed", noClip: "The clip wasn't fetched",
     today: "Today", yesterday: "Yesterday",
     household: "Household", addName: "Add a name", add: "Add", rename: "Rename", remove: "Delete", save: "Save", cancel: "Cancel",
@@ -1298,6 +1298,7 @@ document.addEventListener("click", async (ev) => {
   if (d.delvisit) {
     if (!confirm(t.delVisitAsk)) return;
     const r = await act("delete_visit", { visit: d.delvisit });
+    if (r) closeSheet();  // the visit is gone - its sheet with it
     if (r) toast(fmt(t.freed, { x: gb((r.result || {}).freed || 0) }).replace(/&amp;/g, "&"));
     return;
   }
