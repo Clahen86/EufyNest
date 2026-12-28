@@ -542,7 +542,7 @@
           "household": "The household's names (for the 'It's …' buttons)",
           "household_persons": "Or Home Assistant's people",
           "face_engines": "Face engines",
-          "builtin_threshold": "Built-in: similarity threshold (SFace: 0.363)",
+          "builtin_threshold": "Built-in: similarity threshold (SFace: 0.40)",
           "plates": "Number plates (off by default)",
           "motorapi_key": "MotorAPI.dk key (car lookup, Denmark)",
           "vegvesen_key": "Statens vegvesen key (car lookup, Norway)",

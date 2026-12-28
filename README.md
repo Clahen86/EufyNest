@@ -102,9 +102,9 @@ Tap an animal on a visit, give it a name and say cat or dog. Next time the visit
 
 A face is the surest clue and always wins. When there is no clear face, EufyNest weighs the other clues together:
 height, clothes seen earlier the same day, habits (which camera, what time), the car that just arrived, and who is already
-home. With **body and clothes** (re-ID) it also knows the same person from behind, and with **gait** how someone walks.
+home. With **body and clothes** (re-ID) it also knows the same person from behind.
 
-- It never makes a sure name from these clues alone – only **probably Bo**, with the reasons ("gait, height").
+- It never makes a sure name from these clues alone – only **probably Bo**, with the reasons ("clothes, height").
 - Several people never get the same name.
 - **Not Bo?** takes back everything that visit taught.
 - **Eufy's names land on the right face.** Eufy only says who was there, not which face. EufyNest matches Eufy's picture to
@@ -120,7 +120,6 @@ One setting decides how hard EufyNest works. It picks the level your machine can
 | For | Raspberry Pi 4, HA Green | an ordinary mini PC | a strong machine (Intel i5/Ryzen 5 and up) |
 | Faces | yes | yes | yes, more frames searched – the clearest kept |
 | Body and clothes (re-ID) | colours only | yes | yes |
-| Gait | – | – | yes |
 | Extra time per visit | about 0 | about 0.6 s | a few seconds |
 
 Under **Advanced** you can turn each part on or off. The level then reads *Custom*. Nothing you taught is lost when you
@@ -216,7 +215,7 @@ Add a card: *Edit dashboard → Add card* → *EufyNest*, *EufyNest – one came
 - **Number plates**: only the cars you save are kept. **An unknown plate is never kept** – not on disk, in a log or in Home
   Assistant's database. The car's VIN is never kept or shown.
 - **Animals**: only the animals you name are kept (a print and a small picture each).
-- **Gait, body and clothes**: only numbers about how a named person walks and looks – no pictures.
+- **Body and clothes**: only numbers about how a named person looks – no pictures.
 - **GDPR**: recognising the faces and cars of people who don't live with you is processing personal data. Point face
   recognition at your own door and garden only. Each camera has its own *Face recognition* switch: turn it off for cameras
   that see the pavement, the road or the neighbours.
@@ -224,11 +223,10 @@ Add a card: *Edit dashboard → Add card* → *EufyNest*, *EufyNest – one came
 ## Performance
 
 - Work happens **only after an event**, never all the time. A battery camera is never woken for it.
-- Detection runs at the lowest priority, on at most 8 small frames per clip (480×270, one a second). It is skipped when the
-  machine is busy.
-- On the test machine: about 130 ms a frame for detection, 120 ms a face, and 300 ms a frame for plates.
+- Detection runs at the lowest priority on the first seconds of a clip: 4 frames a second for 3 seconds, then one a second
+  (at most 7 seconds, 416 px). It is skipped when the machine is busy.
+- On the test machine: about 90 ms a frame for detection, 60 ms a face, and 250 ms a frame for plates.
 - **Body and clothes** (Normal and High): about 0.6 s per clip on an Intel i5, whatever the number of people.
-- **Gait** (High): about 0.8 s per person per clip.
 - The page shows what it measured on your machine under Settings → Recognition → Advanced. Heavy parts are skipped and
   logged when the machine is busy.
 - **Animals**: about 0.4 s per animal.

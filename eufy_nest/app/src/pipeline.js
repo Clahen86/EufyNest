@@ -7,6 +7,8 @@ const { debug } = require("./log");
  */
 const fs = require("node:fs");
 const { aggregate, snapToSaved } = require("./plates");
+const { REID_MODEL } = require("./hints");
+const { countAcross } = require("./across");
 
 const MAX_EVENT_MS = 60e3;
 const FRESH_SLACK_MS = 2e3;  // a snapshot this much before the visit's start still counts as its own (clocks, Eufy's timing)  // an event whose end Eufy never tells is taken as ended after this
@@ -33,9 +35,8 @@ class Pipeline {
     this.hints = null;            // Hints: "Sandsynligvis <navn>" when the face can't be used (the runtime sets it)
     this._clue = new Map();       // visit -> {sn, box, hist}: the person's clues on this visit (memory only)
     this._persons = new Map();    // visit -> the most persons seen at once on any of its clips
+    this._seen = new Map();       // visit -> [{sn, n, looks}]: the persons of each clip's fullest frame (across.js)
     this._placed = new Map();     // visit -> how Eufy's name was placed (logged once per change)
-    this._tracks = new Map();     // visit -> [{sn, at, print, box, hist, name}]: its persons' gait tracks (memory only)
-    this.gaitOn = null;           // () -> gait and body on (recognition level, recognition.js)
     this.reidOn = null;           // () -> body and clothes (re-ID) on (recognition level)
     this.detectOn = () => !!this.detector;  // (the runtime says when detection is on)
     bridge.on("snapshot", (sn) => { this.visits.picture(sn); this._keepPicture(); });
@@ -70,73 +71,12 @@ class Pipeline {
   }
 
   /**
-   * Gait and body on one fetched clip: every person tracked, ~20 poses each, a gait print per track. Learnt under a sure
-   * name only (one person and one sure name on the visit). Persons without a sure name: one assignment over all the clues
-   * ("sandsynligvis", with why) - never a name twice, never a sure name. A person matching (clothes, gait) someone named on
-   * another camera of the visit within 30 s is that person - no second guess. Busy or slow: skipped and said in the log.
-   */
-  async _gait(v, clip, file, res) {
-    const g = require("./gait");
-    const t0 = Date.now();
-    if (this.queue && this.queue.jobs && this.queue.jobs.length > 2) { console.log(`gait skipped on clip of visit ${v.id}: queue busy`); return; }
-    const tracks = g.trackPersons(res.personFrames).sort((a, b) => b.boxes.length - a.boxes.length).slice(0, 4);
-    const r = await this.detector.poses(file, tracks);
-    if (r.skipped) {
-      console.log(`gait skipped on clip of visit ${v.id}: ${r.skipped}${r.perFrame ? ` (${r.perFrame} ms a frame)` : ""}`);
-      if (!r.tracks || !r.tracks.length || r.skipped !== "slow") return;
-    }
-    const clue = this._clue.get(v.id) || {};
-    const found = (r.tracks || []).map((x, k) => {
-      const big = tracks[k].boxes.reduce((a, b) => ((b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) > (a.box[2] - a.box[0]) * (a.box[3] - a.box[1]) ? b : a));
-      // the best person's clothes belong to the track it is in
-      const hist = clue.box && tracks[k].boxes.some((b) => g.iou(b.box, clue.box) > 0.5) ? clue.hist : null;
-      return { sn: clip.sn, at: (clip.start || v.start) + tracks[k].boxes[0].frame * 1000, print: g.gaitPrint(x.poses), box: big.box, hist, name: null };
-    });
-    const ms = Date.now() - t0;
-    const poses = (r.tracks || []).reduce((a, x) => a + x.poses.length, 0);
-    console.log(`gait on clip of visit ${v.id}: ${found.length} track${found.length === 1 ? "" : "s"}, ${poses} poses, +${ms} ms`);
-    this.gaitStats = { last_ms: ms, avg_ms: Math.round(this.gaitStats && this.gaitStats.avg_ms ? this.gaitStats.avg_ms * 0.8 + ms * 0.2 : ms), clips: ((this.gaitStats || {}).clips || 0) + 1 };
-    const seen = (this._tracks.get(v.id) || []);
-    const sure = [...new Set((v.people || []).filter((p) => p.name && !p.maybe && p.source !== "hints").map((p) => p.name))];
-    if (found.length === 1 && sure.length === 1 && found[0].print) {
-      found[0].name = sure[0];
-      this.hints.learn(sure[0], { gait: found[0].print, visit: v.id });
-    }
-    // the same person on another camera within 30 s (clothes or gait alike): that person - no second guess
-    const { overlap } = require("./hints");
-    for (const f of found) {
-      if (f.name) continue;
-      const same = seen.find((o) => o.name && o.sn !== f.sn && Math.abs(o.at - f.at) < 30e3
-        && ((o.hist && f.hist && overlap(o.hist, f.hist) > 0.7) || ((g.similarity(o.print, f.print) || 0) > 0.75)));
-      if (same) f.name = same.name;
-    }
-    this._tracks.set(v.id, [...seen, ...found].slice(-12));
-    if (this._tracks.size > 50) this._tracks.delete(this._tracks.keys().next().value);
-    // the persons nobody has named: one vote over all clues, one assignment over all of them
-    const named = new Set([...sure, ...found.filter((f) => f.name).map((f) => f.name)]);
-    const open = found.filter((f) => !f.name);
-    const unnamedCount = Math.max(0, found.length - sure.length);
-    if (!open.length || !unnamedCount) return;
-    const ctx = this.context ? this.context() : {};
-    const names = (ctx.household || []).filter((n) => !named.has(n));
-    if (!names.length) return;
-    const scores = open.slice(0, unnamedCount).map((f) => this.hints.scores(names, { sn: f.sn, at: f.at, box: f.box, hist: f.hist, plates: this._plates(v, ctx), gait: f.print, home: ctx.home || [] }));
-    const picks = g.assign(scores);
-    const guesses = picks.filter(Boolean).map((p) => ({ name: p.name, maybe: true, source: "hints", confidence: 0, why: p.why }));
-    if (!guesses.length) return;
-    // an unknown person (a face nobody knows, or no face) becomes the guess for them; the rest are added
-    const left = [...guesses];
-    const out = (v.people || []).filter((p) => !(p.source === "hints" && p.maybe)).map((p) => (!p.name && left.length ? left.shift() : p));
-    this.visits.people(v.id, [...out, ...left]);
-  }
-
-  /**
    * Who drove the car: a saved car that leaves during the clip (seen, then gone - or shrinking away) gets the person seen
    * in the same visit (a sure name; else the "sandsynligvis" one), or on the same camera just before (10 minutes).
    * -> the visit's `drove` {plate, names, maybe, at} ("Bo kørte Familiebilen 08.12").
    */
   _drove(v, clip, res) {
-    const { carMotion } = require("./gait");
+    const { carMotion } = require("./tracks");
     if (carMotion(res.carFrames) !== "left") return;
     const ctx = this.context ? this.context() : {};
     const plate = (v.cars || []).map((c) => c.plate).find((p) => p && (ctx.saved || []).includes(p));
@@ -158,10 +98,9 @@ class Pipeline {
     console.log(`clip of visit ${v.id}: a saved car left (${who.maybe ? "probably " : ""}${who.names.length} driver${who.names.length === 1 ? "" : "s"})`);
   }
 
-  /** "Ikke Bo?": every clue (height, clothes, habit, car, gait) that visit taught Bo is taken back. */
+  /** "Ikke Bo?": every clue (height, clothes, habit, car, body) that visit taught Bo is taken back. */
   unlearnHints(visitId, name) {
     if (this.hints && name) this.hints.unlearn(visitId, name);
-    for (const f of this._tracks.get(visitId) || []) if (f.name === name) f.name = null;
   }
 
   _plates(v, ctx) { return (v.cars || []).map((c) => c.plate).filter((p) => p && (ctx.saved || []).includes(p)); }
@@ -170,7 +109,7 @@ class Pipeline {
    * Several persons in one frame: a copy with a coloured frame round each, and each one's clothes - so the owner can say
    * who is who ("Hvem er i den røde ramme?") and each name learns its own person's height and clothes.
    */
-  async _group(v, sn, crowdFile, crowd) {
+  async _group(v, sn, crowdFile, crowd, given) {
     if (!this.detector.markFrame || !this.visits.group) return;
     const raw = this.visits.raw ? this.visits.raw(v.id) : null;
     if (raw && raw.group && raw.group.boxes.length >= crowd.length) return;
@@ -181,8 +120,46 @@ class Pipeline {
     if (!out || !await this.detector.markFrame(src, boxes, out)) return;
     const hists = [];
     for (const b of boxes) hists.push(this.detector.personHist ? await this.detector.personHist(src, b).catch(() => null) : null);
-    const looks = this.reidOn && this.reidOn() && this.detector.reidPrints ? await this.detector.reidPrints(src, boxes).catch(() => null) : null;
-    this.visits.group(v.id, { file: crowdFile, marked, sn, boxes, hists, looks });
+    const looks = given !== undefined ? given : this.reidOn && this.reidOn() && this.detector.reidPrints ? await this.detector.reidPrints(src, boxes).catch(() => null) : null;
+    this.visits.group(v.id, { file: crowdFile, marked, sn, boxes, hists, looks, looksModel: looks ? REID_MODEL : null });
+  }
+
+  /**
+   * Coloured frames for a visit that saw several people at once but has none (it came before them, or its frame went):
+   * its kept clips looked at once more for the frame with the most persons - nothing else about the visit changes.
+   * Once per visit (v.groupTried). -> true when it got its frames.
+   */
+  async groupLater(v) {
+    if (!v || v.group || v.groupTried || (v.crowd || 0) < 2 || !this.store || !this.detector || !this.detectOn()) return false;
+    v.groupTried = true;
+    for (const c of v.clips || []) {
+      const file = this.store.file(c.id);
+      if (!file || !fs.existsSync(file)) continue;
+      let res;
+      try { res = await this.detector.detect(file); } catch (_e) { continue; }
+      if (res && res.skipped === "busy") { v.groupTried = false; return false; }  // (asked again at the next start)
+      const crowd = (res && res.persons) || [];
+      if (crowd.length < 2) continue;
+      const crowdFile = `${c.id}-persons`;
+      const out = this.store.file(crowdFile, "jpg");
+      if (!out || !await this.detector.saveFrame(file, crowd[0].frame, out)) continue;
+      await this._group(v, c.sn, crowdFile, crowd);
+      if (v.group) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The visit's people across its cameras (across.js): the same person on two cameras once, two different ones twice.
+   * The persons' prints stay in memory only.
+   */
+  _across(v, sn, n, looks) {
+    if (!n) return;
+    const seen = this._seen.get(v.id) || [];
+    seen.push({ sn, n, looks: Array.isArray(looks) && looks.length ? looks : null });
+    this._seen.set(v.id, seen);
+    if (this._seen.size > 100) this._seen.delete(this._seen.keys().next().value);
+    if (this.visits.crowdAcross) this.visits.crowdAcross(v.id, countAcross(seen));
   }
 
   /** A sure name for a visit (a face, a person's answer): its clues learnt under that name. */
@@ -192,13 +169,12 @@ class Pipeline {
     if (!v) return;
     const c = this._clue.get(visitId) || {};
     const ctx = this.context ? this.context() : {};
-    const tr = (this._tracks.get(visitId) || []).filter((f) => f.print);
     // several persons and no telling which one is this name: only when and where (the biggest one's height and clothes
-    // could be another's - Silas named on a visit with his two sisters). Said per person: learnPerson.
+    // could be another's - a boy named on a visit with his two sisters). Said per person: learnPerson.
     const many = (v.crowd || 0) > 1;
     this.hints.learn(name, { sn: c.sn || (v.cameras || [])[0], at: v.start, box: many ? null : c.box || null, hist: many ? null : c.hist || null,
                              look: many ? null : c.look || null,
-                             plates: this._plates(v, ctx), gait: !many && tr.length === 1 ? tr[0].print : null, visit: visitId });
+                             plates: this._plates(v, ctx), visit: visitId });
   }
 
   /** One person of a group named (the red one …): what that visit taught the name is taken back, then its own person's. */
@@ -209,7 +185,7 @@ class Pipeline {
     if (!g || !g.boxes[index]) return;
     const ctx = this.context ? this.context() : {};
     this.hints.unlearn(visitId, name);
-    this.hints.learn(name, { sn: g.sn, at: v.start, box: g.boxes[index], hist: g.hists[index] || null, look: (g.looks || [])[index] || null,
+    this.hints.learn(name, { sn: g.sn, at: v.start, box: g.boxes[index], hist: g.hists[index] || null, look: g.looksModel === REID_MODEL ? (g.looks || [])[index] || null : null,
                              plates: this._plates(v, ctx), visit: visitId });
   }
 
@@ -337,7 +313,11 @@ class Pipeline {
         const out = this.store.file(crowdFile, "jpg");
         if (out && await this.detector.saveFrame(file, crowd[0].frame, out)) hits.push(...crowd.map((h) => ({ ...h, file: crowdFile })));
         else crowdFile = null;
-        if (crowdFile && crowd.length >= 2) await this._group(v, clip.sn, crowdFile, crowd);
+        // body and clothes of everyone in that frame, once: for the coloured frames and for counting across cameras
+        const looks = crowdFile && this.reidOn && this.reidOn() && this.detector.reidPrints
+          ? await this.detector.reidPrints(this.store.file(crowdFile, "jpg"), crowd.slice(0, 4).map((p) => p.box)).catch(() => null) : null;
+        if (crowdFile && crowd.length >= 2) await this._group(v, clip.sn, crowdFile, crowd, looks);
+        this._across(v, clip.sn, crowd.length, looks);
       }
       if (hits.length) {
         const people = await this.faces.clip(v.id, clip.sn, hits);
@@ -351,7 +331,7 @@ class Pipeline {
       // (no names in the log)
       const fs_ = this.faces.facesOf ? this.faces.facesOf(v.id) : [];
       console.log(`clip of visit ${v.id}: ${Math.max(crowd.length, hits.length ? 1 : 0)} persons, ${fs_.length} faces (${fs_.filter((f) => f.name).length} known)`);
-      this._persons.set(v.id, Math.max(this._persons.get(v.id) || 0, crowd.length, hits.length ? 1 : 0));
+      this._persons.set(v.id, Math.max(this._persons.get(v.id) || 0, crowd.length, hits.length ? 1 : 0, v.crowd || 0));
       if (this._persons.size > 100) this._persons.delete(this._persons.keys().next().value);
       this._place(v.id);
     }
@@ -367,7 +347,6 @@ class Pipeline {
       this.visits.teachable(v.id, this.faces.teachable(v.id));
     }
     if (v && res.labels && res.labels.person) await this._clues(v, clip.sn, res.labels.person);
-    if (v && this.gaitOn && this.gaitOn() && this.hints && this.detector.poses && (res.personFrames || []).some((f) => f.length)) await this._gait(v, clip, file, res);
     if (v && (res.carFrames || []).some(Boolean)) this._drove(v, clip, res);
     if (v && v.picture_frame) this._copy(this.store.file(v.picture_frame, "jpg"), this.store.file(v.id, "jpg"));
     this.bridge.emit("detected", { sn: clip.sn, visit: clip.visit, labels: Object.keys(res.labels || {}), ms: res.ms, skipped: res.skipped || null,

@@ -25,8 +25,8 @@ ADDON_SETTINGS = {
 SYNCED = {
     **ADDON_SETTINGS,
     "notify": [], "notify_on": ["person", "ring", "package"], "notify_skip_known": False, "quick_responses": {},
-    "animals_notify_unknown": False, "gait": False, "recognition": "auto", "reid": False, "allframes": False,
-    "faces": False, "face_engines": "builtin", "builtin_threshold": 0.363, "compreface_url": "", "compreface_key": "", "face_threshold": 0.85,
+    "animals_notify_unknown": False, "recognition": "auto", "reid": False, "allframes": False,
+    "faces": False, "face_engines": "builtin", "builtin_threshold": 0.4, "compreface_url": "", "compreface_key": "", "face_threshold": 0.85,
     "household": [], "household_persons": [], "presence": False, "camera_roles": {},
     "plates": False, "motorapi_key": "", "vegvesen_key": "", "dvla_key": "", "frigate_findings": False,
     "log_level": "info",

@@ -100,8 +100,7 @@ class Ui {
       settings: { ...s, compreface_key: hide("compreface_key"), motorapi_key: hide("motorapi_key"), vegvesen_key: hide("vegvesen_key"), dvla_key: hide("dvla_key") },
       capabilities: caps, cameras: cams,
       // the recognition level in use, the one this machine can carry, and what it costs here (measured)
-      recognition: rt.recognition ? { ...rt.recognition(), reid_ms: rt.detector.reidMs || null,
-        gait_ms: rt.pipeline.gaitStats ? rt.pipeline.gaitStats.avg_ms : null } : null,
+      recognition: rt.recognition ? { ...rt.recognition(), reid_ms: rt.detector.reidMs || null } : null,
       visits: rt.visits.list().map((v) => ({ ...v, faces: rt.faces.facesOf ? rt.faces.facesOf(v.id).length : 0,
         face_names: rt.faces.facesOf ? rt.faces.facesOf(v.id).map((f) => f.name) : [] })),
       login: { connected: !!st.connected, auth: st.auth ? { type: st.auth.type, image: st.auth.image } : null },

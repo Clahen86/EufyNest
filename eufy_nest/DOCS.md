@@ -56,8 +56,10 @@ pavement, the road or the neighbours.
 ## Faces
 
 - **Eufy's own names**, when Eufy puts one on a person event.
-- **Built-in**: YuNet finds the face, SFace turns it into a print and compares it with the people you taught. SFace's own
-  guide is 0.363 for the same person; just under it counts as "maybe". Faces under 60 pixels are skipped. At night, when the
+- **Built-in**: YuNet finds the face, SFace turns it into a print and compares it with the people you taught. 0.40 or more
+  is the same person; just under it counts as "maybe". (Before 0.24 SFace got its picture on the wrong scale and faces
+  looked too alike; the faces you taught are made again from their small pictures by themselves after the update – one
+  without a usable picture is let go, so teach that person once more.) Faces under 60 pixels are skipped. At night, when the
   person detection finds nobody in a dark clip, the face is looked for in the clip's own frames.
 - **CompreFace** (optional): connect it under *Settings → Advanced*. It needs 2–4 GB of memory; the built-in engine is
   usually enough.
@@ -97,11 +99,11 @@ into Frigate's config.yml. `eufy_nest.frigate_config` gives the same YAML in Hom
 
 ## Licences
 
-- Detection: **SSD MobileNet v1** (ONNX Model Zoo, MIT; original TensorFlow, Apache-2.0), run with **onnxruntime-web** (MIT).
+- Detection: **NanoDet-Plus-m 416** (RangiLyu, Apache-2.0), run with **onnxruntime-web** (MIT).
 - Faces: **YuNet** (MIT) and **SFace** (Apache-2.0), from OpenCV Zoo.
-- Body and clothes: **ViT-Tiny Person Re-ID** (obendidi/reid-vit-tiny-ONNX, Apache-2.0, trained only on commercially usable data).
-- Gait: **MoveNet SinglePose Lightning** (Google, Apache-2.0). Animals: **DINOv2-small** (Meta, Apache-2.0).
-- Number plates: **PP-OCRv5 mobile det** (PaddleOCR/RapidOCR, Apache-2.0) and **fast-plate-ocr cct-s-v2-global** (MIT).
+- Body and clothes: **OSNet-AIN x1.0** (Kaiyang Zhou's torchreid, MIT; ONNX by mprib/osnet-ain-x1-0-msmt17-onnx).
+- Animals: **DINOv2-small** (Meta, Apache-2.0).
+- Number plates: **YOLOv9-t 384 plate detector** (open-image-models, MIT) and **fast-plate-ocr cct-s-v2-global** (MIT).
 - Live on the page: **hls.js** (Apache-2.0), only for a camera without WebRTC.
 - RTSP for Frigate: **MediaMTX** (MIT).
 - Every model and binary is pinned and checked by its SHA-256 when the image is built. No AGPL models are used.

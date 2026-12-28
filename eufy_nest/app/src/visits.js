@@ -28,6 +28,18 @@ function dedupePeople(people) {
   return out;
 }
 
+/**
+ * "Ukendt person" beside names: Eufy's own unknown and the names given since are mostly the same person. Once anybody on
+ * the visit has a name, unknowns stay only for the people seen beyond the named ones (the most in one frame, any camera).
+ */
+function trimUnknown(people, crowd) {
+  if (!Array.isArray(people)) return people;
+  const named = people.filter((p) => p && p.name).length;
+  if (!named) return people;
+  let room = Math.max(0, (crowd || 0) - named);
+  return people.filter((p) => (p && p.name) || room-- > 0);
+}
+
 class Visits extends EventEmitter {
   constructor({ gapMs = 90e3, keep = 30, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, info = () => ({}), file = null } = {}) {
     super();
@@ -119,7 +131,8 @@ class Visits extends EventEmitter {
     v.detect_ms += result.ms || 0;
     if (result.labels && result.labels.person && result.labels.person.file) v.personHits.push({ ...result.labels.person, sn });
     if (Array.isArray(result.track) && result.track.some((a) => a)) v.tracks.push({ sn, areas: result.track });
-    // the most people in one frame, on any camera: two cameras seeing the same person are one person, not two
+    // the most people in one frame, on any camera: two cameras seeing the same person are one person, not two (different
+    // people on different cameras: crowdAcross, from their body and clothes)
     if (Array.isArray(result.persons)) v.crowd = Math.max(v.crowd || 0, result.persons.length);
     for (const [label, hit] of Object.entries(result.labels || {})) {
       const was = v.best[label];
@@ -130,6 +143,14 @@ class Visits extends EventEmitter {
     if (top) v.picture_at = this.now();
     this.emit("visit", this.view(v));
     return v;
+  }
+
+  /** The people of the visit counted across its cameras (pipeline._across): never fewer than seen at once on one. */
+  crowdAcross(visitId, n) {
+    const v = this.raw(visitId);
+    if (!v || !(n > (v.crowd || 0))) return;
+    v.crowd = n;
+    this.emit("visit", this.view(v));
   }
 
   /** Who it was (faces on): [{name|null, source, confidence, maybe}]. */
@@ -177,7 +198,7 @@ class Visits extends EventEmitter {
   people(visitId, people, { added = false } = {}) {
     const v = this.recent.find((x) => x.id === visitId);
     if (!v || !people) return;
-    v.people = dedupePeople(people);
+    v.people = trimUnknown(dedupePeople(people), v.crowd);
     // never more people than were seen at once (the most in one frame, any camera): Eufy's "Lucas" beside a face
     // matched as "Dennis" made one person two. The surest stay (a person's own answer, then sure, then a guess); a
     // name the owner adds by hand is always kept.
@@ -199,7 +220,7 @@ class Visits extends EventEmitter {
     if (v.group && v.group.boxes.length >= g.boxes.length) return false;
     const names = (v.group && v.group.names) || [];
     v.group = { file: g.file, marked: g.marked, sn: g.sn, boxes: g.boxes.map((b) => [...b]), hists: (g.hists || []).slice(0, g.boxes.length),
-                looks: (g.looks || []).slice(0, g.boxes.length),
+                looks: (g.looks || []).slice(0, g.boxes.length), looksModel: (g.looks || []).length ? g.looksModel || null : null,
                 names: g.boxes.map((_b, i) => names[i] || null) };
     if (this.file) this._saveSoon();
     this.emit("visit", this.view(v));
@@ -292,7 +313,7 @@ class Visits extends EventEmitter {
              none: (v.detected || 0) > 0 && !labelsOf(v.best || {}, v.kinds).length && !v.rang,
              best: Object.fromEntries(Object.entries(v.best || {}).map(([l, h]) => [l, { sn: h.sn, score: Math.round(h.score * 100) / 100 }])),
              detect_ms: v.detect_ms || 0,
-             people: v.people ? v.people.map((p) => ({ ...p })) : null,
+             people: v.people ? trimUnknown(v.people, v.crowd).map((p) => ({ ...p })) : null,  // (older visits kept both)
              tracks: (v.tracks || []).map((t) => ({ sn: t.sn, areas: [...t.areas] })),
              crowd: v.crowd || 0,
              // several persons in one frame, a coloured frame round each (red, blue, yellow, green): who is who
@@ -315,4 +336,4 @@ class Visits extends EventEmitter {
   stop() { if (this.timer) this.clearTimer(this.timer); if (this._saveT) clearTimeout(this._saveT); }
 }
 
-module.exports = { Visits, dedupePeople };
+module.exports = { Visits, dedupePeople, trimUnknown };

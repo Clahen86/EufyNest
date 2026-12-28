@@ -1,19 +1,18 @@
 "use strict";
 /**
  * Recognition in three levels - Let, Normal, Høj - so a Raspberry Pi and a strong mini PC each get what they can carry.
- * A level only sets four parts; "Avanceret" can turn each on or off ("custom": the level then reads Tilpasset).
- *  - reid:      body and clothes as a whole-person print (ViT-Tiny Re-ID) - else colours alone
- *  - gait:      how someone walks (MoveNet) - the heaviest
+ * A level only sets its parts; "Avanceret" can turn each on or off ("custom": the level then reads Tilpasset).
+ *  - reid:      body and clothes as a whole-person print (OSNet-AIN re-ID) - else colours alone
  *  - allframes: more frames of a clip searched for a face, the clearest one kept
  * "auto" (the default) picks the level the machine can carry - the first time and after a move to other hardware.
  */
 const os = require("node:os");
 
-const PARTS = ["reid", "gait", "allframes"];
+const PARTS = ["reid", "allframes"];  // (gait went in 0.24: it hardly told anyone apart at a door)
 const LEVELS = {
-  low: { reid: false, gait: false, allframes: false },
-  normal: { reid: true, gait: false, allframes: false },
-  high: { reid: true, gait: true, allframes: true },
+  low: { reid: false, allframes: false },
+  normal: { reid: true, allframes: false },
+  high: { reid: true, allframes: true },
 };
 
 /** The level this machine can carry: cores and memory (an ARM board one step lower - its cores are slower; an x64 core is fast enough for Normal from 2 cores). */
@@ -25,7 +24,7 @@ function machineLevel({ cores = os.cpus().length, mem = os.totalmem(), arch = pr
   return "low";
 }
 
-/** The level in use ("auto" resolved) and its parts. -> {level, chosen, recommended, parts: {reid, gait, allframes}} */
+/** The level in use ("auto" resolved) and its parts. -> {level, chosen, recommended, parts: {reid, allframes}} */
 function effective(s, machine = machineLevel()) {
   const chosen = s.recognition || "auto";
   if (chosen === "custom") {

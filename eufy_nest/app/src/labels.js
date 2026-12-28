@@ -2,19 +2,18 @@
 /**
  * From the model's boxes to what a person wants to know: person, car or animal - each with its best frame.
  *
- * The model (SSD MobileNet v1, COCO) gives a class id, a score and a box per thing it sees. Only these classes count; the
- * rest of COCO (chairs, plants, ...) is left out. Each label has its own threshold: animals are guessed more often in the
- * dark (a person crouching read as a dog at 0.61 on a real clip), so they need more.
+ * The model (NanoDet-Plus, COCO's 80 classes, 0-79) gives a class id, a score and a box per thing it sees. Only these
+ * classes count; the rest of COCO (chairs, plants, ...) is left out. Each label has its own threshold: animals are guessed
+ * more often in the dark (a person crouching read as a dog at 0.61 on a real clip), so they need more.
  */
 const CLASSES = {
-  1: "person",
-  // (this model's COCO ids start at 1: 2 is a bicycle, 4 a motorcycle - before 0.15.0 both were read as a car)
-  2: "bicycle", 4: "motorcycle",
-  3: "car", 6: "car", 8: "car",                                   // car, bus, truck
-  16: "animal", 17: "animal", 18: "animal", 19: "animal", 20: "animal", 21: "animal",  // bird, cat, dog, horse, sheep, cow
+  0: "person",
+  1: "bicycle", 3: "motorcycle",
+  2: "car", 5: "car", 7: "car",                                   // car, bus, truck
+  14: "animal", 15: "animal", 16: "animal", 17: "animal", 18: "animal", 19: "animal",  // bird, cat, dog, horse, sheep, cow
 };
 // which animal (COCO): a cat or a dog suggests the kind when an animal is named
-const SPECIES = { 16: "bird", 17: "cat", 18: "dog", 19: "horse", 20: "sheep", 21: "cow" };
+const SPECIES = { 14: "bird", 15: "cat", 16: "dog", 17: "horse", 18: "sheep", 19: "cow" };
 const THRESHOLDS = { person: 0.5, car: 0.55, bicycle: 0.55, motorcycle: 0.55, animal: 0.65 };
 const ORDER = ["person", "car", "bicycle", "motorcycle", "animal"];  // which label's frame becomes the visit's picture first
 
@@ -34,7 +33,10 @@ function carCheck(car, persons) {
     const [py0, px0, py1, px1] = p.box;
     const ix = Math.max(0, Math.min(x1, px1) - Math.max(x0, px0));
     const overlapX = ix / Math.max(1e-6, x1 - x0);  // how much of the "car" is under the person, side to side
-    return overlapX > 0.6 && py1 > y0 && py0 < y1 && (x1 - x0) < (px1 - px0) * 1.8;
+    // (and it is under them: its top below the head, its bottom by the feet - a person walking in front of a car far
+    // behind reaches far lower than it, and the car higher than the head)
+    const under = y0 > py0 && Math.abs(py1 - y1) < (py1 - py0) * 0.3;
+    return overlapX > 0.6 && py1 > y0 && py0 < y1 && under && (x1 - x0) < (px1 - px0) * 1.8;
   });
   if (ridden) return "bicycle";
   if (narrow) return null;

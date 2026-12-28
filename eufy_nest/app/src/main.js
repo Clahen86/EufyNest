@@ -156,6 +156,11 @@ async function main() {
     rt.watchdog.start();
     // today's visits without a clip: asked again once the HomeBase connection has settled (after an update)
     setTimeout(() => { try { rt.recheckAfterStart(); } catch (e) { console.log(`re-check after start failed: ${e.message}`); } }, 90e3).unref?.();
+    // learnt faces from before 0.24 made again (soon after the start, then hourly while any wait)
+    const remake = () => rt.remakeFaces().catch((e) => console.log(`learnt faces not made again yet: ${e.message}`));
+    setTimeout(remake, 30e3).unref?.();
+    setInterval(() => { if (rt.faces.bank && rt.faces.bank.waiting && rt.faces.bank.waiting()) remake(); }, 3600e3).unref?.();
+    setTimeout(() => { rt.groupsAfterStart().catch((e) => console.log(`coloured frames after start failed: ${e.message}`)); }, 150e3).unref?.();
   }
   const bye = async () => { rt.stop(); bridge.close(); await api.close(); await ui.close(); process.exit(0); };
   process.on("SIGTERM", bye);

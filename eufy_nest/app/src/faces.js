@@ -13,7 +13,7 @@
  * (Eufy's counts as 0.9). A match just under the threshold (within 0.1) is "maybe <name>". No name: unknown person.
  */
 const { spawn } = require("node:child_process");
-const { matchPrint, cosine, SAME } = require("./faceprint");
+const { matchPrint, cosine, SAME, OLD_SAME } = require("./faceprint");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -99,6 +99,12 @@ function pickCrops(hits, max = MAX_CROPS) {
   return (hits || []).filter((h) => h && h.box && h.file).sort((a, b) => b.area - a.area).slice(0, max);
 }
 
+/** The built-in threshold from the settings: 0.363 was everyone's default before 0.24 (another input scale) -> today's. */
+function builtinThreshold(x) {
+  const n = Number(x);
+  return n > 0 && Math.abs(n - OLD_SAME) > 1e-6 ? n : SAME;
+}
+
 class Faces {
   /**
    * @param {object} opts  store (ClipStore), ffmpeg, fetchFn (tests), cropFn (tests: (frameFile, box, out) -> bool)
@@ -128,7 +134,7 @@ class Faces {
     this.cfg = { enabled: !!c.enabled, url: c.url ? String(c.url).replace(/\/+$/, "") : null, key: c.key || null,
                  threshold: Number(c.threshold) > 0 ? Number(c.threshold) : 0.85, cameras: { ...(c.cameras || {}) },
                  engines: ["builtin", "compreface", "both"].includes(c.engines) ? c.engines : (c.url && c.key ? "both" : "builtin"),
-                 builtin_threshold: Number(c.builtin_threshold) > 0 ? Number(c.builtin_threshold) : SAME };
+                 builtin_threshold: builtinThreshold(c.builtin_threshold) };
     if (keep && this.cfgFile) {
       try { fs.writeFileSync(`${this.cfgFile}.tmp`, JSON.stringify(this.cfg), { mode: 0o600 }); fs.renameSync(`${this.cfgFile}.tmp`, this.cfgFile); } catch (_e) { /* memory */ }
     }
@@ -554,4 +560,4 @@ class Faces {
   }
 }
 
-module.exports = { Faces, combine, cropResult, cfMatch, eufyName, pickCrops, EUFY_CONFIDENCE, MAX_CROPS, MAX_FACES, MIN_FACE };
+module.exports = { Faces, builtinThreshold, combine, cropResult, cfMatch, eufyName, pickCrops, EUFY_CONFIDENCE, MAX_CROPS, MAX_FACES, MIN_FACE };

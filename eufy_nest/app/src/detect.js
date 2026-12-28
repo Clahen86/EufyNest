@@ -3,8 +3,9 @@
  * EufyNest's own detection: person, car, animal - on a fetched clip, after the event. Never on live video, never wakes a
  * camera.
  *
- * Per clip: at most `maxFrames` frames (1 a second), scaled down (480x270), read by ffmpeg at the lowest priority; the
- * model runs in its own process at nice 19 with one thread. Skipped when the CPU is already busy, stopped after
+ * Per clip: 4 frames a second for its first 3 seconds (people are often only in the picture at the start, or at its edge),
+ * then 1 a second - at most `maxFrames`, scaled down (416x234), read by ffmpeg at the lowest priority; the model runs
+ * in its own process at nice 19 with one thread. Skipped when the CPU is already busy, stopped after
  * `limitMs`. Its own time is kept, so it can be shown in Home Assistant.
  */
 const { fork, spawn, execFile } = require("node:child_process");
@@ -12,7 +13,8 @@ const os = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
 const { frameHits, best, THRESHOLDS } = require("./labels");
-const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;  // an animal read lower than its usual 0.65: two frames, or Eufy said "pet"
+const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;
+const LOW_ANIMAL_MAX_AREA = 0.35;  // an animal under its usual threshold this big is a person close up, not a dog  // an animal read lower than its usual 0.65: two frames, or Eufy said "pet"
 const COLOURS = ["red", "blue", "yellow", "lime"];  // the frames round each person on a picture with several (markFrame)
 
 // A still picture (Eufy's event picture): ffmpeg's fps filter gives NO frame for it - so it's read as its one frame.
@@ -36,7 +38,14 @@ function colourName(rgb) {
 
 const isImage = (f) => /\.(jpe?g|png|webp)$/i.test(String(f || ""));
 
-const W = 480, H = 270;
+const W = 416, H = 234;  // (NanoDet's 416, 16:9 like the cameras)
+const DENSE_FPS = 4;     // frames a second at the start of a clip, for `dense` seconds (then 1 a second)
+
+/** The second in the clip of frame i, read `dense` seconds at 4 a second and then 1 a second. */
+function frameTime(i, dense) {
+  const n = dense * DENSE_FPS;
+  return i < n ? i / DENSE_FPS : dense + (i - n);
+}
 
 /** The CPU is busy: the 1-minute load over this share of its cores. */
 function cpuBusy(share = 0.8) {
@@ -44,17 +53,19 @@ function cpuBusy(share = 0.8) {
   return os.loadavg()[0] / cores > share;
 }
 
+const ANIMAL_SIZE = 168;  // the animal crop's side for DINOv2 (a multiple of its 14 px patches)
+
 class Detector {
   /**
    * @param {object} opts  model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy() -> bool, infer (tests: async (rgb, w, h) -> {classes, scores, boxes, num, ms})
    */
-  constructor({ model = "/app/model/ssd_mobilenet_v1_12.onnx", ffmpeg = "ffmpeg", threads = 1, maxFrames = 8, limitMs = 20e3,
+  constructor({ model = "/app/model/nanodet-plus-m_416.onnx", ffmpeg = "ffmpeg", threads = 1, maxFrames = 17, dense = 3, limitMs = 20e3,
                 thresholds = THRESHOLDS, busy = cpuBusy, infer = null, frames = null,
                 yunet = "/app/model/face_detection_yunet_2023mar.onnx", sface = "/app/model/face_recognition_sface_2021dec.onnx",
-                plateDet = "/app/model/ch_PP-OCRv5_mobile_det.onnx", plateOcr = "/app/model/cct_s_v2_global.onnx",
-                animalModel = "/app/model/dinov2_small_q.onnx", poseModel = "/app/model/movenet_lightning.onnx",
-                reidModel = "/app/model/reid_vit_tiny.onnx" } = {}) {
-    Object.assign(this, { model, ffmpeg, threads, maxFrames, limitMs, thresholds, busy, yunet, sface, plateDet, plateOcr, animalModel, poseModel, reidModel });
+                plateDet = "/app/model/yolo_v9_t_384_plates.onnx", plateOcr = "/app/model/cct_s_v2_global.onnx",
+                animalModel = "/app/model/dinov2_small_q.onnx",
+                reidModel = "/app/model/osnet_ain_x1_0.onnx" } = {}) {
+    Object.assign(this, { model, ffmpeg, threads, maxFrames, dense, limitMs, thresholds, busy, yunet, sface, plateDet, plateOcr, animalModel, reidModel });
     this.faceFrames = { fps: 1, frames: 6 };  // where a clip is searched for a face ("alle billeder": more, recognition.js)
     this._infer = infer;
     this._frames = frames;  // (tests: async (file) -> [Buffer rgb])
@@ -91,11 +102,17 @@ class Detector {
     return r;
   }
 
-  /** The clip's frames, small: 1 a second, at most maxFrames, decoded by ffmpeg at the lowest priority. */
+  /**
+   * The clip's frames, small: 4 a second for its first `dense` seconds, then 1 a second (frameTime), at most maxFrames,
+   * decoded by ffmpeg at the lowest priority.
+   */
   frames(file) {
     if (this._frames) return this._frames(file);
+    const n = this.dense * DENSE_FPS;
+    const vf = isImage(file) ? `scale=${W}:${H}`
+      : n ? `fps=${DENSE_FPS},select=lt(n\\,${n})+not(mod(n-${n}\\,${DENSE_FPS})),scale=${W}:${H}` : `fps=1,scale=${W}:${H}`;
     return new Promise((ok, fail) => {
-      const p = execFile(this.ffmpeg, ["-v", "error", "-i", file, "-vf", isImage(file) ? `scale=${W}:${H}` : `fps=1,scale=${W}:${H}`,
+      const p = execFile(this.ffmpeg, ["-v", "error", "-i", file, "-vf", vf, "-fps_mode", "passthrough",
         "-frames:v", String(isImage(file) ? 1 : this.maxFrames),
         "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: W * H * 3 * (this.maxFrames + 1) }, (err, out) => {
         if (err) { fail(err); return; }
@@ -141,12 +158,23 @@ class Detector {
     // A dog far off or in the dark scores low (it was missed at 0.65). Read lower, but trusted only when Eufy itself
     // said "pet", or when it is in two frames - a crouching person read as a dog once at 0.61 stays out
     const full = (this.thresholds || {}).animal ?? 0.65;
+    // read lower only as a cat or a dog, and never as a box over most of the picture: NanoDet reads a person right at the
+    // door as a "bird" filling the frame at 0.5-0.55, frame after frame (a real doorbell clip)
+    for (const h of hits) for (let i = h.length - 1; i >= 0; i--) {
+      const x = h[i];
+      if (x.label === "animal" && x.score < full && (!["cat", "dog"].includes(x.species) || x.area > LOW_ANIMAL_MAX_AREA)) h.splice(i, 1);
+    }
     if (!pet && hits.filter((h) => h.some((x) => x.label === "animal")).length < 2) {
       for (const h of hits) for (let i = h.length - 1; i >= 0; i--) if (h[i].label === "animal" && h[i].score < full) h.splice(i, 1);
     }
     const ms = Date.now() - t0;
+    // each frame's second in the clip; the extra frames of the first seconds count for the labels and the crowd, while the
+    // tracks below stay 1 a second (coming/going, the car that left read them so)
+    const dense = isImage(file) ? 0 : this.dense;
+    const at = hits.map((_h, i) => frameTime(i, dense));
+    const whole = hits.filter((_h, i) => Number.isInteger(at[i]));
     // the person's size frame by frame (the largest box, null without one): growing = coming towards the camera
-    const track = hits.map((h) => { const a = h.filter((x) => x.label === "person").map((x) => x.area); return a.length ? Math.round(Math.max(...a) * 10000) / 10000 : null; });
+    const track = whole.map((h) => { const a = h.filter((x) => x.label === "person").map((x) => x.area); return a.length ? Math.round(Math.max(...a) * 10000) / 10000 : null; });
     const s = this.stats;
     s.clips += 1;
     s.frames += hits.length;
@@ -160,20 +188,22 @@ class Detector {
       const area = ps.reduce((a, x) => a + x.area, 0);
       if (ps.length > crowd.length || (ps.length === crowd.length && ps.length && area > crowd.reduce((a, x) => a + x.area, 0))) { crowd = ps; crowdFrame = frame; }
     });
-    const persons = crowd.sort((a, b) => b.area - a.area).map((x) => ({ ...x, frame: crowdFrame }));
-    // every person box per frame (1 a second): gait and body link them into one track per person
-    const personFrames = hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box));
+    const persons = crowd.sort((a, b) => b.area - a.area).map((x) => ({ ...x, frame: at[crowdFrame] }));
+    // every person box per frame (1 a second): linked into one track per person (tracks.js)
+    const personFrames = whole.map((h) => h.filter((x) => x.label === "person").map((x) => x.box));
     // the largest car per frame (null: none) - did a car leave or arrive during the clip ("who drove the car")
-    const carFrames = hits.map((h) => { const c = h.filter((x) => x.label === "car").sort((a, b) => b.area - a.area)[0]; return c ? c.box : null; });
-    return { labels: best(hits), frames: hits.length, ms, timeout, track, persons, personFrames, carFrames };
+    const carFrames = whole.map((h) => { const c = h.filter((x) => x.label === "car").sort((a, b) => b.area - a.area)[0]; return c ? c.box : null; });
+    const labels = best(hits);
+    for (const l of Object.values(labels)) l.frame = at[l.frame];  // (the second, for its picture)
+    return { labels, frames: hits.length, ms, timeout, track, persons, personFrames, carFrames };
   }
 
   /**
    * Built-in faces: a person crop (a JPEG) -> {print (128 numbers), score, size, ms} of its largest face, or null when no
    * face is found. Same low priority, same skip-when-busy and time limit as the detection.
    */
-  async faceprint(cropFile) {
-    if (this.busy()) return null;
+  async faceprint(cropFile, { strict = false } = {}) {
+    if (!strict && this.busy()) return null;
     const rgb = await new Promise((ok) => {
       const p = execFile(this.ffmpeg, ["-v", "error", "-i", cropFile, "-vf", "scale=640:640:force_original_aspect_ratio=decrease,pad=640:640",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: 640 * 640 * 3 + 1024 }, (err, out) => ok(err || out.length !== 640 * 640 * 3 ? null : out));
@@ -181,7 +211,11 @@ class Detector {
     });
     if (!rgb) return null;
     await this._start();
-    const r = await this._ask({ cmd: "faceprint", rgb: rgb.toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads }, this.limitMs);
+    // (strict: a learnt face's small picture - it was a clear face once: YuNet's 0.6 like the clip's frames)
+    const r = await this._ask({ cmd: "faceprint", rgb: rgb.toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads,
+                                ...(strict ? { minScore: 0.6 } : {}) }, this.limitMs);
+    // strict (prints made again): the engine failing is an error, not "no face" - so nothing learnt is let go by mistake
+    if (strict && !r.ok) throw new Error(r.error || "face engine failed");
     if (!r.ok || !r.faces) return null;
     return { print: r.print, score: r.score, size: r.size, ms: r.ms };
   }
@@ -239,6 +273,10 @@ class Detector {
     const t0 = Date.now();
     const [y0, x0, y1, x1] = box;
     const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
+    const pl = require("./plates");
+    // a plate box (pixels of the DET_W x DET_H crop of the car) -> 0..1 of the whole frame [x0, y0, x1, y1]
+    const frameBox = (b) => [x0 + (b[0] / pl.DET_W) * (x1 - x0), y0 + (b[1] / pl.DET_H) * (y1 - y0),
+                             x0 + ((b[0] + b[2]) / pl.DET_W) * (x1 - x0), y0 + ((b[1] + b[3]) / pl.DET_H) * (y1 - y0)];
     const reads = [];
     // (a still picture: its one frame - there is nothing half a second later)
     // (more frames than before: each read votes letter by letter - a still picture has only its one frame)
@@ -253,7 +291,8 @@ class Detector {
       if (!rgb) continue;
       await this._start();
       const r = await this._ask({ cmd: "plates", rgb: rgb.toString("base64"), det: this.plateDet, ocr: this.plateOcr, threads: this.threads }, this.limitMs);
-      if (r.ok) reads.push(...r.reads.map((x) => ({ text: x.text, conf: x.conf })));
+      // (Eufy's watermark and time stamp: a box in the frame's top corners, or a read like "SECURITY" - never a plate)
+      if (r.ok) reads.push(...r.reads.filter((x) => !pl.watermark(x.text) && !(x.box && pl.inStampCorner(frameBox(x.box)))).map((x) => ({ text: x.text, conf: x.conf })));
     }
     return reads;
   }
@@ -308,63 +347,21 @@ class Detector {
     const made = await run(["-v", "error", "-y", "-i", frameFile, "-frames:v", "1", "-vf",
       `crop=iw*${f(cw)}:ih*${f(ch)}:iw*${f(cx0)}:ih*${f(cy0)},scale=240:240:force_original_aspect_ratio=decrease`, "-q:v", "3", cropOut]);
     if (!made) return null;
-    const S = 224;
+    // 168 px (12 x 12 patches): half the time of 224 and as good on the household's dog; a print made at 224 before 0.24
+    // still compares (the same crop at both sizes: 0.93 alike on average)
+    const S = ANIMAL_SIZE;
     const rgb = await run(["-v", "error", "-i", cropOut, "-vf", `scale=${S}:${S}:force_original_aspect_ratio=decrease,pad=${S}:${S}:(ow-iw)/2:(oh-ih)/2`,
       "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: S * S * 3 + 64 });
     if (!rgb || rgb.length < S * S * 3) return null;
     if (this._animalInfer) return this._animalInfer(rgb);
     await this._start();
-    const r = await this._ask({ cmd: "animalprint", rgb: rgb.toString("base64"), model: this.animalModel, threads: this.threads }, 60e3);
+    const r = await this._ask({ cmd: "animalprint", rgb: rgb.toString("base64"), size: S, model: this.animalModel, threads: this.threads }, 60e3);
     return r.ok ? { print: r.print, ms: r.ms } : null;
-  }
-
-  /**
-   * Gait and body: each track's samples (gait.js) -> [{poses: [{t, pts}], ms, perFrame}] per track, or {skipped} when the
-   * machine is busy or too slow (a pose over `budgetMs` a frame: the rest is left out). One clip at a time, lowest priority.
-   */
-  async poses(file, tracks, { budgetMs = 250 } = {}) {
-    const g = require("./gait");
-    if (this.busy()) return { skipped: "busy" };
-    const plans = tracks.map((t) => g.sampleTimes(t));
-    const all = plans.flat();
-    if (!all.length) return { tracks: [] };
-    const t0 = Math.min(...all), t1 = Math.max(...all);
-    const frames = this._gaitFrames ? await this._gaitFrames(file, t0, t1) : await new Promise((ok) => {
-      const n = Math.round((t1 - t0) * g.FPS) + 2, size = g.FW * g.FH * 3;
-      const p = execFile(this.ffmpeg, ["-v", "error", "-ss", String(t0), "-i", file, "-t", String(t1 - t0 + 0.3), "-vf", `fps=${g.FPS},scale=${g.FW}:${g.FH}`,
-        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: size * (n + 2) }, (err, out) => {
-        if (err || !out) { ok(null); return; }
-        ok(Array.from({ length: Math.floor(out.length / size) }, (_v, i) => out.subarray(i * size, (i + 1) * size)));
-      });
-      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
-    });
-    if (!frames || !frames.length) return { skipped: "no frames" };
-    const out = [];
-    for (let k = 0; k < tracks.length; k++) {
-      const crops = [], backs = [];
-      for (const t of plans[k]) {
-        const rgb = frames[Math.min(frames.length - 1, Math.round((t - t0) * g.FPS))];
-        const c = g.cropFor(rgb, g.boxAt(tracks[k], t));
-        crops.push(c.rgb); backs.push({ t, back: c.back });
-      }
-      let r;
-      if (this._poseInfer) r = await this._poseInfer(crops);
-      else {
-        await this._start();
-        r = await this._ask({ cmd: "pose", rgb: Buffer.concat(crops).toString("base64"), n: crops.length, model: this.poseModel, threads: this.threads }, 120e3);
-      }
-      if (!r || !r.ok) return { skipped: "error", tracks: out };
-      const perFrame = Math.round((r.ms || 0) / Math.max(1, crops.length));
-      out.push({ poses: r.poses.map((pts, i) => ({ t: backs[i].t, pts: pts.map(([y, x, sc]) => { const [py, px] = backs[i].back(y, x); return [py, px, sc]; }) })), ms: r.ms || 0, perFrame });
-      if (perFrame > budgetMs) return { skipped: "slow", perFrame, tracks: out };
-      if (this.busy()) return { skipped: "busy", tracks: out };
-    }
-    return { tracks: out };
   }
 
   /** The person's body (shoulders to knees) as a small picture -> its colour histogram (for "the same clothes today"). */
   /**
-   * Body and clothes: each person's whole box on a frame -> a 512-number print (ViT-Tiny Re-ID), alike for the same person
+   * Body and clothes: each person's whole box on a frame -> a 512-number print (OSNet-AIN re-ID), alike for the same person
    * in the same clothes, also from behind. -> [print|null] per box, or null (busy, no model). At most 8 at a time.
    */
   async reidPrints(frameFile, boxes) {
@@ -431,4 +428,4 @@ class Detector {
   stop() { if (this.child) { try { this.child.kill(); } catch (_e) { /* gone */ } this.child = null; } }
 }
 
-module.exports = { Detector, cpuBusy, W, H, isImage, colourName, COLOURS };
+module.exports = { Detector, cpuBusy, W, H, frameTime, isImage, colourName, COLOURS };

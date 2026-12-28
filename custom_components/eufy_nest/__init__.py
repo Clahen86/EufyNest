@@ -616,7 +616,7 @@ async def send_faces(entry: EufyNestConfigEntry) -> None:
     try:
         await client.call("set_faces", enabled=bool(o.get("faces")), url=o.get("compreface_url") or None, key=o.get("compreface_key") or None,
                           threshold=float(o.get("face_threshold") or 0.85), cameras=dict(client.face_cameras),
-                          engines=o.get("face_engines") or None, builtin_threshold=float(o.get("builtin_threshold") or 0.363))
+                          engines=o.get("face_engines") or None, builtin_threshold=float(o.get("builtin_threshold") or 0.4))
     except AddonError:
         pass  # told again when the add-on is back
 

@@ -41,7 +41,7 @@ const SPEC = {
   // faces
   faces: [false, isBool],
   face_engines: ["builtin", isOneOf("builtin", "compreface", "both")],
-  builtin_threshold: [0.363, isNum(0.2, 0.9)],
+  builtin_threshold: [0.4, isNum(0.2, 0.9)],
   compreface_url: ["", isStr(200)],
   compreface_key: ["", isStr(200)],
   face_threshold: [0.85, isNum(0.5, 0.99)],
@@ -49,9 +49,7 @@ const SPEC = {
   household_persons: [[], isList(isStr(80), 20)],
   // home / away
   presence: [false, isBool],
-  // gait and body: who it probably was, from how they walk and their build (more CPU - off by default)
-  gait: [false, isBool],
-  // recognition level (recognition.js): auto picks what the machine can carry; custom = the three parts set by hand
+  // recognition level (recognition.js): auto picks what the machine can carry; custom = the parts set by hand
   recognition: ["auto", isOneOf("auto", "low", "normal", "high", "custom")],
   reid: [false, isBool],
   allframes: [false, isBool],
@@ -75,7 +73,6 @@ const NEEDS = {
   faces: ["detect", "clips"],
   plates: ["detect", "clips"],
   presence: ["faces", "detect", "clips"],
-  gait: ["faces", "detect", "clips"],
   reid: ["detect", "clips"],
   allframes: ["faces", "detect", "clips"],
   detect: ["clips"],
@@ -84,8 +81,6 @@ const NEEDS = {
 function fromOptions(o) {
   const out = {};
   for (const [k, [def, ok]] of Object.entries(SPEC)) out[k] = o && o[k] !== undefined && ok(o[k]) ? o[k] : structuredClone(def);
-  // before the levels (0.23): gait turned on by hand stays on - as a custom level, with body and clothes beside it
-  if (o && o.recognition === undefined && o.gait === true) Object.assign(out, { recognition: "custom", reid: true, allframes: false });
   return out;
 }
 
@@ -117,9 +112,8 @@ class Settings {
 
   get() {
     const merged = { ...this.options, ...(this.saved || {}) };
-    // kept before the levels (0.23) with gait on by hand: it stays on - a custom level, body and clothes beside it
-    if (this.saved && this.saved.recognition === undefined && this.saved.gait === true) Object.assign(merged, { recognition: "custom", reid: true, allframes: false });
     const s = withNeeds(merged);
+    delete s.gait;  // (taken out in 0.24)
     delete s._integration;
     delete s._by;
     delete s._at;

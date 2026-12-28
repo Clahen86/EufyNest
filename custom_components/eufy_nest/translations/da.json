@@ -542,7 +542,7 @@
           "household": "Husstandens navne (til 'Det er …'-knapperne)",
           "household_persons": "Eller Home Assistants personer",
           "face_engines": "Ansigtsmotorer",
-          "builtin_threshold": "Indbygget: grænse for lighed (SFace: 0,363)",
+          "builtin_threshold": "Indbygget: grænse for lighed (SFace: 0,40)",
           "plates": "Nummerplader (slået fra som standard)",
           "motorapi_key": "MotorAPI.dk-nøgle (bilopslag, Danmark)",
           "vegvesen_key": "Statens vegvesen-nøgle (bilopslag, Norge)",

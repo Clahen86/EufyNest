@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const { EventEmitter } = require("node:events");
-const { normalise, aggregate, textBoxes, plateLike, decodePlate, ALPHABET } = require("../src/plates");
+const { normalise, aggregate, yoloInput, yoloBoxes, watermark, inStampCorner, decodePlate, ALPHABET, YOLO } = require("../src/plates");
 const { Visits } = require("../src/visits");
 const { Pipeline } = require("../src/pipeline");
 
@@ -27,13 +27,25 @@ test("the reader's output: the most likely character per slot, padding dropped",
   assert.deepEqual(decodePlate(p), { text: "AB12345", conf: 0.9 });
 });
 
-test("text boxes from the detector's map, and only plate-shaped ones count", () => {
-  const w = 64, h = 32, prob = new Float32Array(w * h);
-  for (let y = 12; y < 18; y++) for (let x = 10; x < 40; x++) prob[y * w + x] = 0.9;  // a wide text line
-  for (let y = 2; y < 9; y++) for (let x = 50; x < 54; x++) prob[y * w + x] = 0.9;    // a tall blob
-  const boxes = textBoxes(prob, w, h);
-  assert.equal(boxes.length, 2);
-  assert.deepEqual(boxes.filter(plateLike).length, 1, "the wide one is a plate shape, the tall one isn't");
+test("the plate detector: the car crop letterboxed into 384, its boxes back in the crop's pixels", () => {
+  const w = 640, h = 384, rgb = new Uint8Array(w * h * 3).fill(255);
+  const { input, k } = yoloInput(rgb, w, h);
+  assert.equal(k, 0.6);
+  assert.ok(Math.abs(input[0] - 1) < 1e-6, "the picture, 0..1");
+  assert.ok(Math.abs(input[YOLO * (YOLO - 1)] - 114 / 255) < 1e-6, "grey below it (384 x 230 used)");
+  // end-to-end rows [batch, x0, y0, x1, y1, class, score]: a plate, one too unsure, one too small
+  const rows = [[0, 60, 120, 120, 135, 0, 0.8], [0, 10, 10, 60, 25, 0, 0.2], [0, 200, 200, 203, 201, 0, 0.9]];
+  const boxes = yoloBoxes(Float32Array.from(rows.flat()), 3, 7, k, w, h);
+  assert.deepEqual(boxes, [[100, 200, 100, 25]]);
+});
+
+test("Eufy's watermark and time stamp are never a plate", () => {
+  for (const t of ["SECURITY", "eufy", "ECURITY", "SECURIT", "SECUR1T", "SECJR1T", "SECUR1TY"]) assert.ok(watermark(t), t);
+  for (const t of ["AB12345", "CN35001", "SEC123", "XY99999"]) assert.ok(!watermark(t), t);
+  assert.ok(inStampCorner([0.02, 0.01, 0.2, 0.07]), "the logo, top left");
+  assert.ok(inStampCorner([0.7, 0.01, 0.98, 0.06]), "the time, top right");
+  assert.ok(!inStampCorner([0.4, 0.6, 0.55, 0.66]), "a plate on a car");
+  assert.equal(aggregate([{ text: "SECURITY", conf: 0.95 }, { text: "SECURITY", conf: 0.9 }]), null);
 });
 
 test("plates off by default; on, a car's plate is read and joins the visit (memory only)", async () => {

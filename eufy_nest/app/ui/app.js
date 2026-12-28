@@ -37,7 +37,7 @@ const T = {
           addPh: "Dyrets navn", add: "Tilføj billede", needName: "Skriv dyrets navn først", busy: "Lærer billede {i} af {n} …",
           done: "{k} af {n} lært", noneIn: "Intet tydeligt dyr i billedet – prøv et nærmere billede", wait: "Genkendelsen er optaget – prøv igen om lidt" },
     drove: { sure: "{n} kørte {c} {t}", maybe: "Sandsynligvis {n}, der kørte {c} {t}", title: "Hvem kørte" },
-    why: { gait: "gang", height: "højde", clothes: "tøj", habit: "vane", car: "bil", look: "udseende" },
+    why: { height: "højde", clothes: "tøj", habit: "vane", car: "bil", look: "udseende" },
     wholeVisit: "Hele besøget",
     tl: { title: "Dagen", home: "Hjem", out: "Ud", seen: "Set", none: "Intet set den dag." },
     eufyOpen: "Eufy: {n} – hvilket ansigt?",
@@ -66,17 +66,16 @@ const T = {
       quick: "Hurtige svar", quickTxt: "Når det ringer, får beskeden op til 3 knapper – tryk, og dørklokken siger svaret. Eufys egne svar er indtalt på engelsk; vil du have dem på dansk, så indtal dine egne under Hurtige svar i Eufy-appen – de kommer så med her.", quickMax: "Højst 3 hurtige svar", quickOff: "Ingen (slået fra)",
       lvl: { title: "Genkendelse", low: "Let", normal: "Normal", high: "Høj", custom: "Tilpasset", rec: "anbefalet",
         txt: { low: "Til en lille maskine (Raspberry Pi 4, HA Green): ansigter og farver.", normal: "Til en almindelig mini-pc: også krop og tøj – kender folk bagfra.",
-          high: "Til en stærk maskine: også gangart og flere billeder pr. klip – bedst genkendelse.", custom: "Du har selv valgt delene under Avanceret." },
+          high: "Til en stærk maskine: også flere billeder pr. klip – bedst genkendelse.", custom: "Du har selv valgt delene under Avanceret." },
         heavy: "Kan gøre din maskine langsom – den springer det tunge over, når den har travlt.", adv: "Avanceret",
-        parts: { reid: ["Krop og tøj", "Kender den samme person bagfra – især samme dag."], gait: ["Gangart", "Kender folk på, hvordan de går – også i andet tøj. Tungest."],
+        parts: { reid: ["Krop og tøj", "Kender den samme person bagfra – især samme dag."],
           allframes: ["Flere billeder pr. klip", "Leder efter ansigtet i flere billeder og tager det skarpeste."] },
-        cost: "Målt her: krop og tøj {r} ms, gangart {g} ms pr. klip." },
+        cost: "Målt her: krop og tøj {r} ms pr. klip." },
       recog: "Hvad skal appen gøre", clips: ["Hent klip efter bevægelse", "Optagelsen hentes fra HomeBase'en – kameraet vækkes ikke."],
       detect: ["Genkend personer, biler og dyr", "Færre falske beskeder: blade og skygger sorteres fra."],
       faces: ["Genkend ansigter", "\"Mor ved Fordør\" i stedet for \"Person\". Kun ansigter, du selv lærer den."],
       plates: ["Læs nummerplader", "Spørger én gang, om en ny bil skal gemmes – kun gemte biler huskes."],
       presence: ["Hvem er hjemme", "Ud fra hvilken vej folk går forbi kameraerne."],
-      gait: ["Genkend på gang og krop (bruger lidt mere regnekraft)", "Når ansigtet ikke kan ses: sandsynligvis hvem, ud fra gang, højde og bygning. Aldrig et sikkert navn."],
       neededBy: "Bruges af: {x}", lockedBy: "{a} kan ikke slås fra, fordi {x} bruger dem.", turnsOn: "Slår også {x} til",
       cams: "Kameraer", alwaysLive: "Altid live", alwaysLiveTxt: "Kun for kameraer på fast strøm – et batteri ville tømmes.",
       role: "Ser", roles: { door: "Døren", outside_in: "Udenfor (kommer hjem mod kameraet)", outside_out: "Udenfor (går ud mod kameraet)", none: "Bruges ikke" },
@@ -84,7 +83,7 @@ const T = {
       guide: "Kør guiden igen", keyTitle: "Nøgle til bilopslag", keyHint: "Mærke, model og farve på gemte biler. Gratis nøgle på", keyPh: "Indsæt nøglen",
       keyOk: "Nøglen virker", keyBad: "Forkert nøgle", log: ["Logniveau", "Debug skriver også hvorfor ting sker i appens log (live, klip der ikke blev fundet). Normalt Info."], rtsp: ["Del kameraerne med Frigate", "Kameraer på fast strøm live, batterikameraer som klip efter hvert besøg."],
     },
-    names: { clips: "Hent klip", detect: "Genkend personer, biler og dyr", faces: "Genkend ansigter", plates: "Læs nummerplader", presence: "Hvem er hjemme", gait: "Genkend på gang og krop" },
+    names: { clips: "Hent klip", detect: "Genkend personer, biler og dyr", faces: "Genkend ansigter", plates: "Læs nummerplader", presence: "Hvem er hjemme" },
     st: {
       conn: "Forbindelse", connOk: "Forbundet til Eufy", connBad: "Ikke forbundet til Eufy", stationOk: "{n}: svarer", stationBad: "{n}: svarer ikke – prøver igen",
       use: "Appens forbrug", cpu: "Processor", ram: "Hukommelse", disk: "Plads tilbage", clips: "Klip",
@@ -166,7 +165,7 @@ const T = {
           addPh: "The animal's name", add: "Add picture", needName: "Write the animal's name first", busy: "Learning picture {i} of {n} …",
           done: "{k} of {n} learnt", noneIn: "No clear animal in the picture – try a closer one", wait: "The detection is busy – try again shortly" },
     drove: { sure: "{n} drove {c} at {t}", maybe: "Probably {n} drove {c} at {t}", title: "Who drove" },
-    why: { gait: "gait", height: "height", clothes: "clothes", habit: "habit", car: "car", look: "look" },
+    why: { height: "height", clothes: "clothes", habit: "habit", car: "car", look: "look" },
     wholeVisit: "Whole visit",
     tl: { title: "The day", home: "Home", out: "Out", seen: "Seen", none: "Nothing seen that day." },
     eufyOpen: "Eufy: {n} – which face?",
@@ -195,17 +194,16 @@ const T = {
       quick: "Quick responses", quickTxt: "When someone rings, the notification gets up to 3 buttons – tap one and the doorbell says it. Eufy's own replies are recorded in English; record your own under Quick replies in the Eufy app and they show up here.", quickMax: "At most 3 quick responses", quickOff: "None (off)",
       lvl: { title: "Recognition", low: "Light", normal: "Normal", high: "High", custom: "Custom", rec: "recommended",
         txt: { low: "For a small machine (Raspberry Pi 4, HA Green): faces and colours.", normal: "For an ordinary mini PC: body and clothes too – knows people from behind.",
-          high: "For a strong machine: gait and more frames per clip too – the best recognition.", custom: "You picked the parts yourself under Advanced." },
+          high: "For a strong machine: more frames per clip too – the best recognition.", custom: "You picked the parts yourself under Advanced." },
         heavy: "May make your machine slow – it skips the heavy parts when it's busy.", adv: "Advanced",
-        parts: { reid: ["Body and clothes", "Knows the same person from behind – especially the same day."], gait: ["Gait", "Knows people by how they walk – also in other clothes. The heaviest."],
+        parts: { reid: ["Body and clothes", "Knows the same person from behind – especially the same day."],
           allframes: ["More frames per clip", "Searches more frames for the face and keeps the clearest."] },
-        cost: "Measured here: body and clothes {r} ms, gait {g} ms per clip." },
+        cost: "Measured here: body and clothes {r} ms per clip." },
       recog: "What the app does", clips: ["Fetch clips after motion", "The recording is fetched from the HomeBase – the camera isn't woken."],
       detect: ["Recognise people, cars and animals", "Fewer false notifications: leaves and shadows are left out."],
       faces: ["Recognise faces", "\"Mum at the front door\" instead of \"Person\". Only faces you teach it."],
       plates: ["Read number plates", "Asks once whether to save a new car – only saved cars are kept."],
       presence: ["Who is home", "From which way people pass the cameras."],
-      gait: ["Recognise by gait and build (uses a bit more computing power)", "When the face can't be seen: probably who, from how they walk, their height and build. Never a sure name."],
       neededBy: "Used by: {x}", lockedBy: "{a} stay on because {x} use them.", turnsOn: "Also turns on {x}",
       cams: "Cameras", alwaysLive: "Always live", alwaysLiveTxt: "Only for mains cameras – a battery would be emptied.",
       role: "Watches", roles: { door: "The door", outside_in: "Outside (coming home towards it)", outside_out: "Outside (going out towards it)", none: "Not used" },
@@ -213,7 +211,7 @@ const T = {
       guide: "Run the guide again", keyTitle: "Car lookup key", keyHint: "Make, model and colour of saved cars. A free key at", keyPh: "Paste the key",
       keyOk: "The key works", keyBad: "Wrong key", log: ["Log level", "Debug also writes why things happen in the app's log (live, clips that weren't found). Normally Info."], rtsp: ["Share the cameras with Frigate", "Mains cameras live, battery cameras as a clip after each visit."],
     },
-    names: { clips: "Fetch clips", detect: "Recognise people, cars and animals", faces: "Recognise faces", plates: "Read number plates", presence: "Who is home", gait: "Recognise by gait and build" },
+    names: { clips: "Fetch clips", detect: "Recognise people, cars and animals", faces: "Recognise faces", plates: "Read number plates", presence: "Who is home" },
     st: {
       conn: "Connection", connOk: "Connected to Eufy", connBad: "Not connected to Eufy", stationOk: "{n}: answering", stationBad: "{n}: not answering – trying again",
       use: "The app's use", cpu: "Processor", ram: "Memory", disk: "Space left", clips: "Clips",
@@ -439,7 +437,7 @@ function droveText(d) {
   return fmt(d.maybe ? t.drove.maybe : t.drove.sure, { n: who, c: car, t: hhmm(typeof d.at === "number" ? d.at : Date.parse(d.at)) }).replace(/&amp;/g, "&");
 }
 
-/** A guess's reasons: " (gang, højde)" */
+/** A guess's reasons: " (tøj, højde)" */
 function whyText(p) {
   const w = (p && p.source === "hints" && p.maybe ? p.why || [] : []).map((x) => t.why[x]).filter(Boolean);
   return w.length ? ` <span class="why">(${w.join(", ")})</span>` : "";
@@ -766,19 +764,19 @@ function levelRow() {
   const heavy = r.level !== "custom" && rank[r.level] > rank[r.recommended];
   const part = (k) => `<label class="switch"><div class="txt"><b>${L.parts[k][0]}</b><span class="muted small">${L.parts[k][1]}</span></div>
     <span class="tg"><input type="checkbox" data-part="${k}" ${r.parts[k] ? "checked" : ""}><span></span></span></label>`;
-  const cost = r.reid_ms || r.gait_ms ? `<div class="muted small">${fmt(L.cost, { r: r.reid_ms || "–", g: r.gait_ms || "–" })}</div>` : "";
+  const cost = r.reid_ms ? `<div class="muted small">${fmt(L.cost, { r: r.reid_ms })}</div>` : "";
   return `<div class="switch mid" style="display:block"><div class="txt"><b>${L.title}${r.level === "custom" ? ` · ${L.custom}` : ""}</b>
     <span class="muted small">${L.txt[r.level]}</span></div>
     <div class="seg" style="margin-top:8px">${["low", "normal", "high"].map(btn).join("")}</div>
     ${heavy ? `<div class="why">${L.heavy}</div>` : ""}
-    <details id="lvladv" style="margin-top:8px" ${advOpen ? "open" : ""}><summary class="muted">${L.adv}</summary>${["reid", "gait", "allframes"].map(part).join("")}${cost}</details></div>`;
+    <details id="lvladv" style="margin-top:8px" ${advOpen ? "open" : ""}><summary class="muted">${L.adv}</summary>${["reid", "allframes"].map(part).join("")}${cost}</details></div>`;
 }
 
-// what each switch needs; "level" = the recognition level's parts (body and clothes need detection, gait and more frames need faces)
+// what each switch needs; "level" = the recognition level's parts (body and clothes need detection, more frames need faces)
 function needs() {
   const p = (S.recognition && S.settings.detect && S.recognition.parts) || {};
   return { faces: ["detect", "clips"], plates: ["detect", "clips"], presence: ["faces", "detect", "clips"], detect: ["clips"],
-           level: p.gait || p.allframes ? ["faces", "detect", "clips"] : p.reid ? ["detect", "clips"] : [] };
+           level: p.allframes ? ["faces", "detect", "clips"] : p.reid ? ["detect", "clips"] : [] };
 }
 function usersOf(key) { const s = S.settings, N = needs(); return Object.keys(N).filter((k) => (k === "level" || s[k]) && N[k].includes(key)); }
 const nameOf = (k) => (k === "level" ? t.s.lvl.title : t.names[k]);

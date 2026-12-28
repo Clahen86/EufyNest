@@ -11,8 +11,12 @@ const SIZE = 640;
 const STRIDES = [8, 16, 32];
 // SFace's template: where the 5 points sit in its 112x112 picture (OpenCV FaceRecognizerSF::alignCrop)
 const TEMPLATE = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
-const SAME = 0.363;     // cosine: the same person (SFace)
+// cosine: the same person (SFace, 0-255 input). On real doorbell faces: the same person ~0.41, two people ~0.16 - at 0.40
+// 0.5 % of the pairs of two different people reached it (at SFace's own 0.363: 2 %); matching takes the best of many prints
+const SAME = 0.4;
 const MAYBE_BAND = 0.07; // just under it: maybe
+const OLD_SAME = 0.363;  // the threshold before 0.24 (and the integration's default then): taken as "the default"
+const FACE_MODEL = "sface-rgb255";  // the prints' kind: a print made another way (before 0.24) can't be compared
 
 /** An RGB picture (SIZE x SIZE, bytes) as YuNet's input: BGR, 0-255, channels first. */
 function yunetInput(rgb) {
@@ -79,8 +83,8 @@ function similarity(src, dst) {
 
 /**
  * The face turned onto SFace's 112x112 template, from the RGB picture (bilinear) -> SFace's input: RGB, channels first,
- * (v - 127.5) / 128 - this ONNX file wants it normalised (0-255 gave the same face moved a little a similarity of 0.10;
- * normalised, 0.95).
+ * 0-255 as it is. The ONNX file does its own (v - 127.5) / 128 first (its first two nodes), as OpenCV feeds it; normalised
+ * here as well (before 0.24) every face looked alike: the same person 0.88, two different people 0.78.
  */
 function alignToSface(rgb, w, h, points) {
   const [a, b, tx, ty] = similarity(TEMPLATE, points);  // template -> picture: for each output pixel, where to read
@@ -92,7 +96,7 @@ function alignToSface(rgb, w, h, points) {
       for (let ch = 0; ch < 3; ch++) {
         const at = (xx, yy) => (xx < 0 || yy < 0 || xx >= w || yy >= h ? 0 : rgb[3 * (yy * w + xx) + ch]);
         const v = at(x0, y0) * (1 - fx) * (1 - fy) + at(x0 + 1, y0) * fx * (1 - fy) + at(x0, y0 + 1) * (1 - fx) * fy + at(x0 + 1, y0 + 1) * fx * fy;
-        out[ch * n + y * 112 + x] = (v - 127.5) / 128;
+        out[ch * n + y * 112 + x] = v;
       }
     }
   }
@@ -131,4 +135,4 @@ function matchPrint(print, bank, same = SAME, band = MAYBE_BAND) {
   return null;
 }
 
-module.exports = { SIZE, TEMPLATE, SAME, MAYBE_BAND, yunetInput, decodeYunet, nms, similarity, alignToSface, normalize, cosine, matchPrint };
+module.exports = { SIZE, TEMPLATE, SAME, OLD_SAME, FACE_MODEL, MAYBE_BAND, yunetInput, decodeYunet, nms, similarity, alignToSface, normalize, cosine, matchPrint };

@@ -33,3 +33,12 @@ test("height, clothes of the day, habits and the car suggest a name - only when 
   const again = new Hints({ file: h.file, now: () => now });
   assert.equal(again.d.height.Anna.DOOR.length, 4, "kept across restarts");
 });
+
+test("gait learnt before 0.24 is let go when the hints load", () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "hints-")), "hints.json");
+  fs.writeFileSync(file, JSON.stringify({ gait: { "Person A": [{ leg_torso: 1.4, visit: "v1" }] }, height: { "Person A": { DOOR: [0.2] } } }));
+  const h = new Hints({ file });
+  assert.equal(h.d.gait, undefined);
+  assert.deepEqual(h.d.height["Person A"].DOOR, [0.2]);
+});

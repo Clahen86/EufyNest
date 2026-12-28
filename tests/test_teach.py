@@ -240,11 +240,11 @@ def test_a_group_asks_per_colour():
     v = {"id": "20261228164124-27", "kinds": ["person"], "people": [], "face_names": [], "group": {"n": 3, "names": [None, None, None]}}
     assert group_next(v) == 0 and needs_teaching(v)
     assert ask_text(v, "da") == "Hvem er i den røde ramme?"
-    acts = actions(v, ["Silas", "Cecilie", "Cathrine"], {}, "da", "/x")
-    assert [a["action"] for a in acts[:2]] == [f"{PERSON}|{v['id']}|0|Cathrine", f"{PERSON}|{v['id']}|0|Cecilie"]
+    acts = actions(v, ["Person C", "Person B", "Person A"], {}, "da", "/x")
+    assert [a["action"] for a in acts[:2]] == [f"{PERSON}|{v['id']}|0|Person A", f"{PERSON}|{v['id']}|0|Person B"]
     assert acts[2]["action"] == "URI" and len(acts) == 3
-    v["group"]["names"] = ["Silas", None, None]
+    v["group"]["names"] = ["Person C", None, None]
     assert ask_text(v, "da") == "Hvem er i den blå ramme?"
-    assert all("Silas" not in a["action"] for a in actions(v, ["Silas", "Cecilie", "Cathrine"], {}, "da", "/x"))
-    v["face_names"] = ["Silas"]  # a face found: the faces decide, no frames asked
+    assert all("Person C" not in a["action"] for a in actions(v, ["Person C", "Person B", "Person A"], {}, "da", "/x"))
+    v["face_names"] = ["Person C"]  # a face found: the faces decide, no frames asked
     assert group_next(v) is None

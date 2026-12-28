@@ -6,6 +6,7 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
+const { FACE_MODEL } = require("./faceprint");
 
 const PER_PERSON = 30;  // the newest prints per person (more teach nothing new and only slow matching)
 
@@ -19,7 +20,19 @@ class FaceBank {
       const j = JSON.parse(fs.readFileSync(this.file, "utf8"));
       this.people = j.people || {};
       this.meta = j.meta || {};
+      this.old = Array.isArray(j.old) ? j.old : [];  // prints still to be made again (from their small pictures)
+      if (j.model !== FACE_MODEL && Object.keys(this.people).length) {
+        // a bank from before 0.24 (SFace given another input scale): none of its prints is compared any more - each is
+        // made again from its small picture (remake), and the ones without a usable picture go
+        for (const [n, list] of Object.entries(this.people)) {
+          const m = this.meta[n] || [];
+          list.forEach((_p, i) => this.old.push({ name: n, meta: m[i - (list.length - m.length)] || null }));
+        }
+        this.people = {};
+        this.meta = {};
+      }
     } catch (_e) { this.people = {}; }
+    this.old = this.old || [];
     for (const [n, list] of Object.entries(this.people)) {  // (a bank from before 0.15.0: prints without an origin)
       const m = (this.meta[n] = this.meta[n] || []);
       while (m.length < list.length) m.unshift({ id: `old${m.length}${n.length}${Math.random().toString(36).slice(2, 8)}`, visit: null, at: null });
@@ -29,7 +42,8 @@ class FaceBank {
 
   _save() {
     const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 2, people: this.people, meta: this.meta }), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify({ version: 3, model: FACE_MODEL, people: this.people, meta: this.meta, ...(this.old.length ? { old: this.old } : {}) }),
+                     { mode: 0o600 });
     fs.renameSync(tmp, this.file);
   }
 
@@ -54,6 +68,10 @@ class FaceBank {
   /** A wrong name undone: the prints this visit taught (to that name, or any). -> how many went. */
   removeFrom(visit, name = null) {
     let n = 0;
+    this.old = this.old.filter((o) => {
+      if (!o.meta || o.meta.visit !== visit || (name && o.name !== name)) return true;
+      this._dropThumb(o.meta); n += 1; return false;
+    });
     for (const who of Object.keys(this.people)) {
       if (name && who !== name) continue;
       const meta = this.meta[who] || [];
@@ -68,6 +86,8 @@ class FaceBank {
 
   /** One learnt picture deleted (from the person's gallery). */
   removeId(name, id) {
+    const oi = this.old.findIndex((o) => o.name === name && o.meta && o.meta.id === id);
+    if (oi >= 0) { this._dropThumb(this.old[oi].meta); this.old.splice(oi, 1); this._save(); return true; }
     const meta = this.meta[name] || [];
     const i = meta.findIndex((m) => m.id === id);
     if (i < 0) return false;
@@ -81,11 +101,12 @@ class FaceBank {
 
   /** A person's learnt pictures, newest first: [{id, visit, at, picture: bool}]. */
   gallery(name) {
-    return [...(this.meta[name] || [])].reverse().map((m) => ({ ...m, picture: !!(this.thumb(m.id) && fs.existsSync(this.thumb(m.id))) }));
+    return [...(this.meta[name] || []), ...this.old.filter((o) => o.name === name && o.meta).map((o) => o.meta)].reverse().map((m) => ({ ...m, picture: !!(this.thumb(m.id) && fs.existsSync(this.thumb(m.id))) }));
   }
 
   remove(name) {
-    const had = Object.prototype.hasOwnProperty.call(this.people, name);
+    const had = Object.prototype.hasOwnProperty.call(this.people, name) || this.old.some((o) => o.name === name);
+    this.old = this.old.filter((o) => (o.name === name ? (this._dropThumb(o.meta), false) : true));
     for (const m of this.meta[name] || []) this._dropThumb(m);
     delete this.people[name];
     delete this.meta[name];
@@ -95,7 +116,10 @@ class FaceBank {
 
   rename(from, to) {
     const n = String(to || "").trim().slice(0, 60);
-    if (!n || !this.people[from]) return false;
+    const waiting = this.old.some((o) => o.name === from);
+    if (!n || (!this.people[from] && !waiting)) return false;
+    for (const o of this.old) if (o.name === from) o.name = n;
+    if (!this.people[from]) { this._save(); return true; }
     this.people[n] = [...(this.people[n] || []), ...this.people[from]];
     this.meta[n] = [...(this.meta[n] || []), ...(this.meta[from] || [])];
     while (this.people[n].length > PER_PERSON) { this.people[n].shift(); this._dropThumb(this.meta[n].shift()); }
@@ -105,7 +129,42 @@ class FaceBank {
     return true;
   }
 
-  names() { return Object.fromEntries(Object.entries(this.people).map(([n, p]) => [n, p.length])); }
+  names() {
+    const out = Object.fromEntries(Object.entries(this.people).map(([n, p]) => [n, p.length]));
+    for (const o of this.old) out[o.name] = out[o.name] || 0;  // (still being made again: the person is still known)
+    return out;
+  }
+
+  /** How many learnt pictures still wait to be made again. */
+  waiting() { return this.old.length; }
+
+  /**
+   * The prints from before 0.24 made again, each from its own small picture (96 px, the face and a margin): `printer`
+   * (file) -> {print} | null finds the face in it (throws when the engine itself fails). A picture without a face found (or none kept) is let go - its name stays
+   * for the others. -> {made, gone} (null: nothing waited)
+   */
+  async remake(printer) {
+    if (!this.old.length) return null;
+    let made = 0, gone = 0;
+    while (this.old.length) {
+      const o = this.old[0];
+      const file = o.meta && this.thumb(o.meta.id);
+      let fp = null;
+      // (the engine failing - not started, no model - throws: everything left waits for the next time, nothing is lost)
+      if (file && fs.existsSync(file)) { try { fp = await printer(file); } catch (_e) { return { made, gone, stopped: true }; } }
+      this.old.shift();
+      if (fp && Array.isArray(fp.print) && fp.print.length === 128) {
+        (this.people[o.name] = this.people[o.name] || []).push(fp.print);
+        (this.meta[o.name] = this.meta[o.name] || []).push({ ...o.meta, remade: true });
+        made += 1;
+      } else {
+        this._dropThumb(o.meta);
+        gone += 1;
+      }
+      this._save();
+    }
+    return { made, gone };
+  }
 }
 
 module.exports = { FaceBank, PER_PERSON };

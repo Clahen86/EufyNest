@@ -44,7 +44,7 @@ class Runtime {
     this.queue.on("clip", (c) => log(`clip ${c.id}: ${Math.round(c.bytes / 1024)} kB, ${c.seconds} s`));
     this.queue.on("missing", (j) => log(`no clip on the HomeBase for a camera ending ${j.sn.slice(-4)}`));
     this.queue.on("failed", (j, e) => log(`clip ${j.sn.slice(-4)} failed: ${e && e.message}`));
-    this.detector = makeDetector ? makeDetector() : new Detector({ model: process.env.MODEL || "/app/model/ssd_mobilenet_v1_12.onnx" });
+    this.detector = makeDetector ? makeDetector() : new Detector({ model: process.env.MODEL || "/app/model/nanodet-plus-m_416.onnx" });
     this.faces = new Faces({ dataDir, store: this.store, printer: (f) => (this.detectOn ? this.detector.faceprint(f) : null), bank: new FaceBank(dataDir),
       clipFace: (clip, out) => (this.detectOn && this.detector.faceFromClip ? this.detector.faceFromClip(clip, out) : null),
       allFaces: (pic, cropPath) => (this.detectOn && this.detector.facesInImage ? this.detector.facesInImage(pic, cropPath) : null) });
@@ -58,7 +58,6 @@ class Runtime {
     // the recognition level (recognition.js): Let / Normal / Høj, or each part by hand - looked up each time (no restart)
     const recog = require("./recognition");
     this.recognition = () => recog.effective(this.s);
-    this.pipeline.gaitOn = () => !!(this.detectOn && this.recognition().parts.gait);
     this.pipeline.reidOn = () => !!(this.detectOn && this.recognition().parts.reid);
     Object.defineProperty(this.detector, "faceFrames", { configurable: true, get: () => recog.faceFrames(this.recognition().parts) });
     this.visits.animalsOf = (id) => this.animals.of(id);
@@ -107,6 +106,30 @@ class Runtime {
     }
     if (todo.length) this.log(`re-check after start: ${todo.length} visit(s) of the last day without a clip`);
     return todo.length;
+  }
+
+  /**
+   * Learnt faces from before 0.24 made again (SFace was given another input scale): each from its small picture, after a
+   * start and then every hour while any wait - only with the detection on. One log line with the result.
+   */
+  async remakeFaces() {
+    const bank = this.faces && this.faces.bank;
+    if (!bank || !bank.waiting || !bank.waiting() || !this.detectOn || !this.detector.faceprint) return null;
+    const r = await bank.remake((f) => this.detector.faceprint(f, { strict: true }));
+    if (r) this.log(`learnt faces made again for the new face engine: ${r.made} kept, ${r.gone} without a usable picture${r.stopped ? " (stopped: the face engine failed - the rest waits)" : ""}`);
+    return r;
+  }
+
+  /** After a start: the last day's visits with several people at once but no coloured frames get them (one at a time). */
+  async groupsAfterStart({ maxAgeMs = 24 * 3600e3 } = {}) {
+    if (!this.detectOn) return 0;
+    const now = Date.now();
+    let n = 0;
+    for (const v of this.visits.recent.filter((x) => !x.deleted && now - (x.start || 0) < maxAgeMs)) {
+      if (await this.pipeline.groupLater(v)) { n += 1; this.visits.touch(v.id); }
+    }
+    if (n) this.log(`coloured frames added to ${n} earlier visit(s)`);
+    return n;
   }
 
   /** A known face Eufy recognised on an event, taught under the name Eufy gave that visit - its picture isn't kept. */

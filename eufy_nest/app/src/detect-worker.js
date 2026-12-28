@@ -26,14 +26,15 @@ async function faceSession(name, file) {
 process.on("message", async (msg) => {
   try {
     if (msg.cmd === "plates") {
-      // number plates: text boxes in the car (PP-OCRv5 det), the plate-shaped ones read (fast-plate-ocr) - texts back, nothing kept
+      // number plates: the plates in the car (YOLOv9-t plate detector), each read (fast-plate-ocr) - texts back, nothing kept
       const pl = require("./plates");
       if (!ort) { ort = require("onnxruntime-web"); ort.env.wasm.numThreads = msg.threads || 1; ort.env.logLevel = "error"; }
       const t0 = Date.now();
       const rgb = Buffer.from(msg.rgb, "base64");
       const det = await faceSession("platedet", msg.det);
-      const prob = (await det.run({ x: new ort.Tensor("float32", pl.detInput(rgb), [1, 3, pl.DET_H, pl.DET_W]) })).fetch_name_0.data;
-      const boxes = pl.textBoxes(prob, pl.DET_W, pl.DET_H).filter(pl.plateLike).slice(0, 4);
+      const { input, k } = pl.yoloInput(rgb, pl.DET_W, pl.DET_H);
+      const o = (await det.run({ images: new ort.Tensor("float32", input, [1, 3, pl.YOLO, pl.YOLO]) })).output0;
+      const boxes = pl.yoloBoxes(o.data, o.dims[0], o.dims[1], k, pl.DET_W, pl.DET_H).slice(0, 4);
       const reads = [];
       if (boxes.length) {
         const ocr = await faceSession("plateocr", msg.ocr);
@@ -82,10 +83,10 @@ process.on("message", async (msg) => {
       return;
     }
     if (msg.cmd === "animalprint") {
-      // the household's animals: the animal's crop (224x224 RGB) -> DINOv2-small's picture print (its CLS token, 384 numbers)
+      // the household's animals: the animal's crop (168x168 RGB; 224 before 0.24) -> DINOv2-small's picture print (its CLS token, 384 numbers)
       if (!ort) { ort = require("onnxruntime-web"); ort.env.wasm.numThreads = msg.threads || 1; ort.env.logLevel = "error"; }
       const t0 = Date.now();
-      const rgb = Buffer.from(msg.rgb, "base64"), S = 224, px = S * S;
+      const rgb = Buffer.from(msg.rgb, "base64"), S = msg.size || 224, px = S * S;
       const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
       const x = new Float32Array(3 * px);
       for (let i = 0; i < px; i++) for (let c = 0; c < 3; c++) x[c * px + i] = (rgb[i * 3 + c] / 255 - mean[c]) / std[c];
@@ -97,39 +98,24 @@ process.on("message", async (msg) => {
       return;
     }
     if (msg.cmd === "reid") {
-      // body and clothes: up to 8 persons' crops (128x256 RGB) -> ViT-Tiny Re-ID's 512-number print each (unit length)
+      // body and clothes: the persons' crops (128x256 RGB) -> OSNet-AIN's 512-number print each (unit length), one batch
       if (!ort) { ort = require("onnxruntime-web"); ort.env.wasm.numThreads = msg.threads || 1; ort.env.logLevel = "error"; }
       const t0 = Date.now();
-      const rgb = Buffer.from(msg.rgb, "base64"), W = 128, H = 256, px = W * H, B = 8;
+      const rgb = Buffer.from(msg.rgb, "base64"), W = 128, H = 256, px = W * H, B = Math.max(1, msg.n | 0);
       const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
-      const x = new Float32Array(B * 3 * px);  // (the model takes a batch of 8: the rest stays zero)
-      for (let k = 0; k < Math.min(B, msg.n); k++) {
+      const x = new Float32Array(B * 3 * px);  // (any batch size: exactly the persons asked for)
+      for (let k = 0; k < B; k++) {
         for (let i = 0; i < px; i++) for (let c = 0; c < 3; c++) x[k * 3 * px + c * px + i] = (rgb[(k * px + i) * 3 + c] / 255 - mean[c]) / std[c];
       }
       const net = await faceSession("reid", msg.model);
-      const out = (await net.run({ images: new ort.Tensor("float32", x, [B, 3, H, W]) })).embeddings.data;
+      const out = (await net.run({ crops: new ort.Tensor("float32", x, [B, 3, H, W]) })).embeddings.data;
       const prints = [];
-      for (let k = 0; k < Math.min(B, msg.n); k++) {
+      for (let k = 0; k < B; k++) {
         const v = Array.from(out.subarray(k * 512, (k + 1) * 512));
         const n = Math.hypot(...v) || 1;
         prints.push(v.map((a) => Math.round((a / n) * 1000) / 1000));
       }
       process.send({ id: msg.id, ok: true, prints, ms: Date.now() - t0 });
-      return;
-    }
-    if (msg.cmd === "pose") {
-      // gait and body: one person's crop (192x192 RGB) -> MoveNet's 17 body points [y, x, score] (0..1 of the crop)
-      if (!ort) { ort = require("onnxruntime-web"); ort.env.wasm.numThreads = msg.threads || 1; ort.env.logLevel = "error"; }
-      const t0 = Date.now();
-      const rgb = Buffer.from(msg.rgb, "base64");
-      const net = await faceSession("movenet", msg.model);
-      const out = [];
-      for (let k = 0; k < msg.n; k++) {
-        const x = Int32Array.from(rgb.subarray(k * 192 * 192 * 3, (k + 1) * 192 * 192 * 3));
-        const kp = (await net.run({ input: new ort.Tensor("int32", x, [1, 192, 192, 3]) })).output_0.data;
-        out.push(Array.from({ length: 17 }, (_v, j) => [kp[j * 3], kp[j * 3 + 1], kp[j * 3 + 2]]));
-      }
-      process.send({ id: msg.id, ok: true, poses: out, ms: Date.now() - t0 });
       return;
     }
     if (msg.cmd === "load") {
@@ -138,14 +124,16 @@ process.on("message", async (msg) => {
       return;
     }
     if (msg.cmd === "run") {
-      if (!session) session = await ort.InferenceSession.create(fs.readFileSync(modelFile));
+      // the object detector (NanoDet-Plus, nanodet.js): a frame in, its boxes out - labels.js reads them
+      const nd = require("./nanodet");
+      // (logSeverityLevel 3: its "initializer in graph inputs" warnings are harmless, and filled the log once a start)
+      if (!session) session = await ort.InferenceSession.create(fs.readFileSync(modelFile), { logSeverityLevel: 3 });
       const buf = Buffer.from(msg.rgb, "base64");
       const t0 = Date.now();
-      const out = await session.run({ inputs: new ort.Tensor("uint8", new Uint8Array(buf.buffer, buf.byteOffset, buf.length), [1, msg.h, msg.w, 3]) });
-      const n = Math.round(out.num_detections.data[0]);
-      process.send({ id: msg.id, ok: true, ms: Date.now() - t0, num: n,
-                     classes: Array.from(out.detection_classes.data.slice(0, n)), scores: Array.from(out.detection_scores.data.slice(0, n)),
-                     boxes: Array.from(out.detection_boxes.data.slice(0, 4 * n)) });
+      const x = nd.preprocess(buf, msg.w, msg.h);
+      const out = await session.run({ [session.inputNames[0]]: new ort.Tensor("float32", x, [1, 3, nd.S, nd.S]) });
+      const r = nd.decode(out[session.outputNames[0]].data, msg.w, msg.h);
+      process.send({ id: msg.id, ok: true, ms: Date.now() - t0, ...r });
     }
   } catch (e) {
     process.send({ id: msg.id, ok: false, error: String((e && e.message) || e).slice(0, 300) });

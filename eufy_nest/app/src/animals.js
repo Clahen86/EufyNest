@@ -13,8 +13,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
-const SURE = 0.72;   // DINOv2's print of the same animal, other poses and light: mostly above this
+// DINOv2 cosine on the household's dog against 27 other dogs and cats (12 boxers): no other animal reached 0.75 (the
+// closest boxer 0.74 - at 0.72 a strange dog of the same breed could be "sure"); the same dog camera to camera ~0.69
+const SURE = 0.76;
 const MAYBE = 0.6;   // below: another animal
+// a picture taught indoors (a photo) is ~0.47 like the camera's: a sure camera sighting is learnt too (once a day per animal)
+const AUTO_PER_DAY = 1;
 const MAX_PRINTS = 20;
 const KINDS = ["cat", "dog", "other"];
 
@@ -68,6 +72,7 @@ class Animals {
     if (same) return list;
     const m = this.match(r.print, hit.species);
     list.push({ crop, print: r.print, species: hit.species || null, name: m ? m.name : null, maybe: m ? m.maybe : false, score: m ? m.score : 0 });
+    if (m && !m.maybe) this._learnSighting(m.name, visitId, r.print, this.store.file(crop, "jpg"));
     this.visits.set(visitId, list);
     if (this.visits.size > 100) this.visits.delete(this.visits.keys().next().value);
     this._save();
@@ -137,6 +142,26 @@ class Animals {
     a.maybe = false;
     if (to) return this.teach(visitId, i, to, kind);
     this._save();
+    return true;
+  }
+
+  /**
+   * A sure sighting on a camera learnt under its name (at most AUTO_PER_DAY a day per animal, marked "auto"): the bank
+   * gets the camera's own view of it, not only the photos taught indoors. "Ikke Felix?" takes it back like any teach.
+   */
+  _learnSighting(name, visitId, print, cropFile, now = Date.now()) {
+    const entry = this.bank[name];
+    if (!entry) return false;
+    const day = new Date(now).toDateString();
+    if (entry.prints.filter((p) => p.auto === day).length >= AUTO_PER_DAY) return false;
+    if (entry.prints.some((p) => p.visit === visitId)) return false;
+    const id = crypto.randomBytes(6).toString("hex");
+    entry.prints.push({ id, visit: visitId, at: now, print, auto: day });
+    // (full: the oldest sighting goes first - what the household taught by hand stays)
+    while (entry.prints.length > MAX_PRINTS) this._dropPrint(entry, (entry.prints.find((p) => p.auto) || entry.prints[0]).id);
+    if (this.dir && cropFile) {
+      try { fs.mkdirSync(this.dir, { recursive: true }); fs.copyFileSync(cropFile, path.join(this.dir, `${id}.jpg`)); } catch (_e) { /* the print is kept anyway */ }
+    }
     return true;
   }
 

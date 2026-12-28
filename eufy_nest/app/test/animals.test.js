@@ -73,3 +73,22 @@ test("an animal taught from a photo is known on its first visit", () => {
   assert.equal(a.list()[0].pictures, 1);
   assert.equal(fs2.readdirSync(path2.join(dir, "animals")).length, 1, "its small crop kept for the gallery");
 });
+
+test("animals: a sure camera sighting is learnt too (once a day), a 'maybe' isn't; 'Ikke Felix?' takes it back", async () => {
+  const { a, queue } = setup();
+  queue.push(print(1));
+  await a.clip("v1", "v1-1", "/f.jpg", { box: [0, 0, 1, 1], species: "cat" });
+  a.teach("v1", 0, "Felix", "cat");
+  queue.push(print(1, 0.05), print(1, 0.05));
+  await a.clip("v2", "v2-1", "/f.jpg", { box: [0, 0, 1, 1], species: "cat" });
+  await a.clip("v3", "v3-1", "/f.jpg", { box: [0, 0, 1, 1], species: "cat" });
+  assert.equal(a.of("v3")[0].name, "Felix");
+  assert.equal(a.list()[0].pictures, 2, "the first sure sighting of the day learnt, the second not");
+  assert.ok(a.correct("v2", 0, "Felix", null));
+  assert.equal(a.list()[0].pictures, 1, "the wrong one taken back");
+});
+
+test("animals: the thresholds - a look-alike at 0.74 is only 'maybe'", () => {
+  const { SURE, MAYBE } = require("../src/animals");
+  assert.ok(SURE > 0.74 && MAYBE <= 0.6);
+});

@@ -66,11 +66,11 @@ function make(opts = {}) {
   ].map((v) => { pic(v.id, v.kind); return { clips: [], cars: [], ...v, cameras: v.cameras.map((c) => ({ sn: c.sn, name: c.name })) }; });
   if (opts.rich) visits[0].clips.push({ id: "c-0009", sn: cams[1].sn });
   if (opts.rich) {
-    // 0.19.0: a cat on the garden camera, the family car driven away by Bo, a gait guess
+    // 0.19.0: a cat on the garden camera, the family car driven away by Bo, a clothes guess
     visits.find((v) => v.id === "v-0003").drove = { plate: "AB12345", names: [en ? "Ben" : "Bo"], maybe: false, at: now - 3 * H };
     // 0.20.0: Eufy named Bo, but not which of the two faces
     visits.find((v) => v.id === "v-0001").people = [{ name: en ? "Ben" : "Bo", source: "eufy", open: true }, { name: null }];
-    visits.find((v) => v.id === "v-0005").people = [{ name: en ? "Ben" : "Bo", maybe: true, source: "hints", why: ["gait", "height"] }];
+    visits.find((v) => v.id === "v-0005").people = [{ name: en ? "Ben" : "Bo", maybe: true, source: "hints", why: ["clothes", "height"] }];
     const pet = { id: "v-0010", start: now - 5 * H, cameras: [{ sn: cams[2].sn, name: cams[2].name }], kinds: ["motion"], labels: ["animal"], picture_ready: true,
                   clips: [], cars: [], animals: [{ name: null, kind: "cat", maybe: false }] };
     pic(pet.id, "car");
@@ -134,7 +134,7 @@ function make(opts = {}) {
     capabilities: () => ({ clips: true, detect: true, face_builtin: true, face_crops: true, plates: true, rtsp: settings.get().frigate }),
     watchdog: { all: () => ({ T8030AAAA0000: { state: "ok" } }) },
     recognition: () => require("../src/recognition").effective(settings.get(), "normal"),
-    pipeline: { gaitStats: opts.rich ? { avg_ms: 2100 } : null },
+    pipeline: {},
     faces: {
       bank: {
         names: () => ({ Anna: 6, Bo: 2 }), rename() {},

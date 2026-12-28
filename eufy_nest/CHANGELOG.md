@@ -6,6 +6,18 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.24.0 – 2026-12-29
+- New person detector (NanoDet-Plus): finds people, cars and pets far better, also in the dark – lighter and faster than before
+- Looks closer at the first seconds of a clip, when people are usually in view
+- Faces: fixed a wrong input to the face model that made people look alike. Learnt faces are made again by themselves
+- Body and clothes: a better and lighter model (OSNet-AIN). It learns again from the next visits
+- People seen on two cameras at once are counted once – and different people as different
+- A name you pick replaces "Unknown person"
+- Coloured frames are added to recent visits that missed them
+- New number-plate finder: faster, and Eufy's "SECURITY" watermark is never read as a plate
+- Pets: faster, and a stranger of the same breed is no longer taken for yours
+- Gait removed – it didn't help on door cameras
+
 ## 0.23.2 – 2026-12-28
 - Settings: one short line says which switches stay on and why, instead of the same "Used by" line under each of them (and no more mention of the old gait switch)
 - "Advanced" under Recognition stays open – it closed by itself every 6 seconds

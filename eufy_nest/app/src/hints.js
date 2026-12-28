@@ -6,7 +6,6 @@
  *  - clothes: a light colour histogram of the person's body, kept for the same day only (forgotten the next)
  *  - habits: which camera, time of day and weekday each person usually comes
  *  - car: a saved car that just arrived, and who usually comes with it
- *  - gait and body (its own setting): how they walk and their build (gait.js) - learnt under sure names only
  *  - look (re-ID, recognition Normal/Høj): a print of the whole person, body and clothes - strong the same day, some help after
  *  - presence: someone already home is less likely to be the one arriving
  * Each sure visit's clues are logged by visit, so a correction ("Ikke Bo?") takes all of them back.
@@ -14,7 +13,13 @@
  */
 const fs = require("node:fs");
 
-const MAX_HEIGHTS = 20, MAX_CLOTHES = 6, NEAR_AREA = 0.04, MAX_GAIT = 20, MAX_LOOK = 30;
+const MAX_HEIGHTS = 20, MAX_CLOTHES = 6, NEAR_AREA = 0.04, MAX_LOOK = 30;
+// the re-ID model the body prints come from: a print from another model (ViT-Tiny before 0.24) can't be compared - dropped
+const REID_MODEL = "osnet_ain_x1_0";
+// OSNet-AIN cosine on this household's clips (43 crops, 7 clips): different persons mostly 0.3-0.55 (99 % under 0.63, max
+// 0.69); the same person in one clip mostly 0.6-0.9, across visits never under 0.55. So: sure above 0.72 (no different pair
+// got there), likely above 0.65 (0.6 % of different pairs), another day only above 0.75 (other clothes), unlike under 0.4
+const LOOK = { sure: 0.72, likely: 0.65, anyDay: 0.75, unlike: 0.4 };
 
 function median(a) { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; }
 function day(ms) { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
@@ -38,11 +43,25 @@ class Hints {
   constructor({ file = null, now = Date.now } = {}) {
     this.file = file;
     this.now = now;
-    this.d = { height: {}, clothes: { day: null, by: {} }, habits: {}, cars: {}, gait: {}, look: {}, byVisit: {} };
+    this.d = { height: {}, clothes: { day: null, by: {} }, habits: {}, cars: {}, look: {}, byVisit: {} };
     if (file) { try { this.d = { ...this.d, ...JSON.parse(fs.readFileSync(file, "utf8")) }; } catch (_e) { /* first start */ } }
-    this.d.gait = this.d.gait || {};
+    delete this.d.gait;  // (gait was taken out in 0.24: what it learnt is let go)
     this.d.look = this.d.look || {};
+    this._lookModel();
     this.d.byVisit = this.d.byVisit || {};
+  }
+
+  /** Body prints from another re-ID model taken out (and their visits' "learnt" marks, so they can be learnt again). */
+  _lookModel() {
+    let gone = false;
+    for (const name of Object.keys(this.d.look)) {
+      const keep = (this.d.look[name] || []).filter((l) => l && l.m === REID_MODEL);
+      if (keep.length !== (this.d.look[name] || []).length) gone = true;
+      if (keep.length) this.d.look[name] = keep; else delete this.d.look[name];
+    }
+    if (!gone) return;
+    for (const log of Object.values(this.d.byVisit || {})) for (const mine of Object.values(log || {})) if (mine && mine.look) delete mine.look;
+    this._save();
   }
 
   _save() {
@@ -60,10 +79,10 @@ class Hints {
    * A visit whose name is sure (a face, Eufy's name, or a person's own answer): its clues learnt for that name. With
    * `visit`, what was learnt is logged under it (once per visit and name) - unlearn() takes it back.
    */
-  learn(name, { sn, at, box = null, hist = null, plates = [], gait = null, look = null, visit = null } = {}) {
+  learn(name, { sn, at, box = null, hist = null, plates = [], look = null, visit = null } = {}) {
     if (!name) return;
     const log = visit ? (this.d.byVisit[visit] = this.d.byVisit[visit] || {}) : null;
-    if (log && log[name] && !gait) return;  // (this visit's clues are in already)
+    if (log && log[name] && !(look && !log[name].look)) return;  // (this visit's clues are in already)
     const mine = log ? (log[name] = log[name] || {}) : {};
     if (!mine.done) {
       if (sn && box && (box[2] - box[0]) * (box[3] - box[1]) >= NEAR_AREA) {
@@ -81,15 +100,9 @@ class Hints {
     }
     if (look && !mine.look) {
       const l = (this.d.look[name] = this.d.look[name] || []);
-      l.push({ p: look, day: day(at || this.now()), visit });
+      l.push({ p: look, day: day(at || this.now()), visit, m: REID_MODEL });
       while (l.length > MAX_LOOK) l.shift();
       mine.look = true;
-    }
-    if (gait && !mine.gait) {
-      const g = (this.d.gait[name] = this.d.gait[name] || []);
-      g.push({ ...gait, visit });
-      while (g.length > MAX_GAIT) g.shift();
-      mine.gait = true;
     }
     if (log) {
       const keys = Object.keys(this.d.byVisit);
@@ -98,7 +111,7 @@ class Hints {
     this._save();
   }
 
-  /** "Ikke Bo?": every clue this visit taught Bo is taken back (height, clothes today, habit, car, gait). */
+  /** "Ikke Bo?": every clue this visit taught Bo is taken back (height, clothes today, habit, car, body). */
   unlearn(visit, name) {
     const mine = ((this.d.byVisit[visit] || {})[name]);
     if (!mine) return false;
@@ -110,19 +123,10 @@ class Hints {
     if (mine.clothes) { const c = this._today()[name]; if (c && c.length) c.pop(); }
     if (mine.habit) { const hb = this.d.habits[name] || {}; if (hb[mine.habit] > 1) hb[mine.habit] -= 1; else delete hb[mine.habit]; }
     for (const p of mine.plates || []) { const c = this.d.cars[p] || {}; if (c[name] > 1) c[name] -= 1; else delete c[name]; }
-    if (mine.gait) this.d.gait[name] = (this.d.gait[name] || []).filter((g) => g.visit !== visit);
     if (mine.look) this.d.look[name] = (this.d.look[name] || []).filter((l) => l.visit !== visit);
     delete this.d.byVisit[visit][name];
     this._save();
     return true;
-  }
-
-  /** The best gait/body match of a print against a name's learnt ones: 0..1, or null (nothing to compare). */
-  gaitScore(name, print) {
-    const { similarity } = require("./gait");
-    const sims = (this.d.gait[name] || []).map((g) => similarity(g, print)).filter((x) => x !== null).sort((a, b) => b - a);
-    if (!sims.length) return null;
-    return sims.slice(0, 3).reduce((a, b) => a + b, 0) / Math.min(3, sims.length);
   }
 
   /**
@@ -137,10 +141,10 @@ class Hints {
   }
 
   /**
-   * One scored vote per name over every clue: height, clothes today, habits, the car that just arrived, gait and body,
+   * One scored vote per name over every clue: height, clothes today, habits, the car that just arrived, body and clothes,
    * and who is already home. -> [{name, score, why}] best first. `why` lists the clues that spoke for the name.
    */
-  scores(names, { sn, at, box = null, hist = null, plates = [], gait = null, look = null, home = [] } = {}) {
+  scores(names, { sn, at, box = null, hist = null, plates = [], look = null, home = [] } = {}) {
     const thisDay = day(at || this.now());
     return names.map((name) => {
       let s = 0;
@@ -166,19 +170,13 @@ class Hints {
         const all = Object.values(c).reduce((a, b) => a + b, 0);
         if (all >= 2 && c[name]) { s += c[name] / all; if (c[name] / all > 0.5) why.push("car"); }
       }
-      if (gait) {
-        const g = this.gaitScore(name, gait);
-        const n = (this.d.gait[name] || []).length;
-        if (g !== null) {
-          if (g > 0.8) { s += 1.5; why.push("gait"); } else if (g > 0.65) s += 0.7; else if (g < 0.35 && n >= 3) s -= 0.6;
-        }
-      }
-      if (look && (this.d.look[name] || []).length) {
+      const looks = (this.d.look[name] || []).filter((l) => l.m === REID_MODEL);
+      if (look && looks.length) {
         // the whole person, body and clothes: the same day it's nearly as good as a face; after that, build and style
-        const same = Math.max(-1, ...(this.d.look[name]).filter((l) => l.day === thisDay).map((l) => cosine(l.p, look)));
-        const any = Math.max(-1, ...(this.d.look[name]).map((l) => cosine(l.p, look)));
-        if (same > 0.8) { s += 2; why.push("look"); } else if (same > 0.7) { s += 1; why.push("look"); }
-        else if (any > 0.8) { s += 0.8; why.push("look"); } else if (any > -1 && any < 0.4) s -= 0.4;
+        const same = Math.max(-1, ...looks.filter((l) => l.day === thisDay).map((l) => cosine(l.p, look)));
+        const any = Math.max(-1, ...looks.map((l) => cosine(l.p, look)));
+        if (same > LOOK.sure) { s += 2; why.push("look"); } else if (same > LOOK.likely) { s += 1; why.push("look"); }
+        else if (any > LOOK.anyDay) { s += 0.8; why.push("look"); } else if (any > -1 && any < LOOK.unlike) s -= 0.4;
       }
       if ((home || []).includes(name)) s -= 0.5;  // already home: less likely the one arriving
       return { name, score: Math.round(s * 100) / 100, why };
@@ -186,4 +184,4 @@ class Hints {
   }
 }
 
-module.exports = { Hints, histogram, overlap, median, cosine };
+module.exports = { Hints, histogram, overlap, median, cosine, REID_MODEL, LOOK };
