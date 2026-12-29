@@ -281,3 +281,25 @@ def test_0191_quick_replies_off_and_in_the_users_language():
     assert [a["title"] for a in quick_actions(v, None, "S", "da")] == ["Undskyld, kan jeg hjælpe?", "Læg den ved døren", "Vi kommer lige"]
     assert voice_title("Hej, vi kommer", "da") == "Hej, vi kommer", "a reply recorded in the Eufy app keeps its own name"
     assert voice_title("We will be right there", "en") == "We will be right there"
+
+
+async def test_a_visit_split_afterwards_updates_the_first_and_notifies_the_new(hass, addon):
+    """0.25.5: the add-on splits a visit afterwards (one came home, a car with two others later): the first visit's
+    notification is updated (fewer clips, no new sound), the later part is a new visit with a notification of its own."""
+    calls: list[ServiceCall] = async_mock_service(hass, "notify", "mobile_app_phone")
+    with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
+        await setup(hass, notify=["mobile_app_phone"])
+        a = addon.instances[-1]
+        a.push("visit", {"visit": visit(cams=(CAM, BELL), clips=("c1", "c2", "c3", "c4", "c5"), open_=False)})
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+        await hass.async_block_till_done()
+        assert len(calls) == 1
+        a.push("visit", {"visit": visit(vid="20261226120052-2", cams=(CAM, BELL), clips=("c3", "c4", "c5"), open_=False)})
+        a.push("visit", {"visit": visit(cams=(CAM, BELL), clips=("c1", "c2"), open_=False)})
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
+        await hass.async_block_till_done()
+        assert len(calls) == 3
+        by_tag = {c.data["data"]["tag"]: c.data["data"] for c in calls[1:]}
+        assert by_tag[f"eufy_nest_{visit()['id']}"]["alert_once"] is True, "the first visit: updated, not sent again"
+        assert by_tag["eufy_nest_20261226120052-2"]["alert_once"] is False, "the later part: a new visit's notification"
+        assert "/clip/c2.mp4" in by_tag[f"eufy_nest_{visit()['id']}"]["clickAction"]

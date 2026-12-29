@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const { aggregate, snapToSaved } = require("./plates");
 const { REID_MODEL } = require("./hints");
 const { countAcross, clipPeople } = require("./across");
-const { crowdOf } = require("./visits");
+const { crowdOf, trackNames, FACE_SOURCES } = require("./visits");
 
 const MAX_EVENT_MS = 60e3;
 const FRESH_SLACK_MS = 2e3;  // a snapshot this much before the visit's start still counts as its own (clocks, Eufy's timing)  // an event whose end Eufy never tells is taken as ended after this
@@ -43,8 +43,11 @@ class Pipeline {
     this.strongOn = null;         // () -> the stronger body print (SigLIP2) on (recognition Normal/Høj, never Let)
     this.detectOn = () => !!this.detector;  // (the runtime says when detection is on)
     bridge.on("snapshot", (sn) => { this.visits.picture(sn); this._keepPicture(); });
-    visits.on("visit", (v) => { if (v.open) this._keepPicture(v); });
-    if (queue) queue.on("clip", (c) => { if (c.visit) visits.clip(c.visit, { id: c.id, sn: c.sn, seconds: c.seconds, bytes: c.bytes, start: c.start }); });
+    // (a closed visit: split once everyone has heard this change - never told out of order)
+    visits.on("visit", (v) => { if (v.open) this._keepPicture(v); else if (this.roles) queueMicrotask(() => this._split(v.id)); });
+    this.roles = null;            // () -> sn -> door | outside_in | outside_out | none (the runtime sets it): where a visit splits
+    this._analysing = new Set();  // visits with a clip in the detection right now (never split then)
+    if (queue) queue.on("clip", (c) => { if (c.visit) visits.clip(c.visit, { id: c.id, sn: c.sn, seconds: c.seconds, bytes: c.bytes, start: c.start, rec_start: c.rec_start }); });
     if (queue && detector) queue.afterSave = (clip, file) => this._detect(clip, file);
   }
 
@@ -304,10 +307,10 @@ class Pipeline {
    * The visit's people across its cameras (across.js): the same person on two cameras once, two different ones twice.
    * The persons' prints stay in memory only.
    */
-  _across(v, sn, n, looks) {
+  _across(v, sn, n, looks, clip = null) {
     if (!n) return;
     const seen = this._seen.get(v.id) || [];
-    seen.push({ sn, n, looks: Array.isArray(looks) && looks.length ? looks : null });
+    seen.push({ sn, n, looks: Array.isArray(looks) && looks.length ? looks : null, clip });
     this._seen.set(v.id, seen);
     if (this._seen.size > 100) this._seen.delete(this._seen.keys().next().value);
     if (this.visits.crowdAcross) this.visits.crowdAcross(v.id, countAcross(seen));
@@ -351,13 +354,13 @@ class Pipeline {
    * to a saved plate one character away. Unreadable: "a car, plate unknown" with its colour (so a saved car of that colour
    * can be suggested). The plate's text stays in memory.
    */
-  async _plate(v, sn, file, car, still) {
+  async _plate(v, sn, file, car, still, clip = null) {
     const ctx = this.context ? this.context() : {};
     let read = aggregate(await this.detector.readPlates(file, still ? 0 : car.frame, car.box), 4, 10, ctx.country);
     if (read) read = { ...read, plate: snapToSaved(read.plate, ctx.saved || [], ctx.aliases || {}) };
     const colour = this.detector.colourOf ? await this.detector.colourOf(file, still ? 0 : car.frame, car.box).catch(() => null) : null;
     debug(`${still ? "picture" : "clip"} of visit ${v.id}: plate ${read ? `read (${read.count}/${read.of} frames agree)` : "not readable"}${colour ? `, colour ${colour}` : ""}`);
-    this.visits.plate(v.id, sn, read ? { ...read, colour } : { plate: null, conf: 0, colour });
+    this.visits.plate(v.id, sn, read ? { ...read, colour } : { plate: null, conf: 0, colour }, clip);
   }
 
   /**
@@ -368,7 +371,7 @@ class Pipeline {
     if (!e || !e.sn || !this.faces || !this.visits.recent) return;
     const v = this.visits.recent.find((x) => (x.cameras || []).includes(e.sn) && (e.at || this.now()) - (x.end || x.start || 0) < 180e3);
     if (!v) return;
-    const people = this.faces.eufy(v.id, e.sn, e.person);
+    const people = this.faces.eufy(v.id, e.sn, e.person, e.at || this.now());
     if (people) { this.visits.people(v.id, people); this._place(v.id); }
   }
 
@@ -422,7 +425,7 @@ class Pipeline {
     if (e.state) {
       const v = this.visits.event(e);
       // Eufy's own face recognition: a name on the person event (only with faces on for this camera)
-      if (v && this.faces && e.kind === "person" && e.person !== undefined) { this.visits.people(v.id, this.faces.eufy(v.id, e.sn, e.person)); this._place(v.id); }
+      if (v && this.faces && e.kind === "person" && e.person !== undefined) { this.visits.people(v.id, this.faces.eufy(v.id, e.sn, e.person, e.at || this.now())); this._place(v.id); }
       const was = this.active.get(e.sn);
       if (was) { this.clearTimer(was.timer); }
       const run = { start: was ? was.start : (e.at || this.now()), visit: v ? v.id : (was && was.visit), timer: null };
@@ -443,6 +446,89 @@ class Pipeline {
 
   /** After a clip is kept: what is on it. The best frame per label is kept as a picture (and goes with the clips). */
   async _detect(clip, file) {
+    if (clip.visit) this._analysing.add(clip.visit);
+    try {
+      return await this._detectOne(clip, file);
+    } finally {
+      this._analysing.delete(clip.visit);
+      if (clip.visit) this._split(clip.visit);  // (its last clip analysed, the visit closed: two visits in one?)
+    }
+  }
+
+  /**
+   * One came home through the door; well after that (a car with two others) - all within the visit's gap, so one visit.
+   * Once the visit is closed and every clip of it is analysed, it is split where the door camera saw someone go in and
+   * nothing followed for SPLIT_GAP_S (visits.splitAt): the later clips become a visit of their own, with their faces,
+   * names and animals, each counted again. The later part is told first, then the first part (fewer clips now): Home
+   * Assistant updates the first one's notification and sends one for the new visit, as for any new visit.
+   * -> the new visit's id | null
+   */
+  _split(visitId) {
+    if (!visitId || this._splitting || !this.roles || !this.visits.splitAt) return null;
+    const v = this.visits.raw(visitId);
+    if (!v || v.open || this._analysing.has(visitId)) return null;
+    if (this.queue && [...(this.queue.jobs || []), this.queue.current].some((j) => j && j.visit === visitId)) return null;  // (a clip still to come)
+    if ([...this.active.values()].some((r) => r.visit === visitId)) return null;             // (an event still running)
+    const cut = this.visits.splitAt(visitId, this.roles() || {});
+    if (!cut) return null;
+    this._splitting = true;
+    let n = null;
+    try {
+      n = this.visits.split(visitId, cut.clips, cut.at);
+      if (!n) return null;
+      const before = v.people;
+      const ids = cut.clips;
+      if (this.faces && this.faces.split) this.faces.split(visitId, n.id, ids, cut.at);
+      if (this.animals && this.animals.split) this.animals.split(visitId, n.id, ids, { group: !!n.group });
+      // counted across cameras again, each part from its own clips
+      const seen = this._seen.get(visitId) || [];
+      const later = seen.filter((x) => ids.includes(x.clip));
+      this._seen.set(visitId, seen.filter((x) => !later.includes(x)));
+      this._seen.set(n.id, later);
+      for (const x of [v, n]) {
+        const s = this._seen.get(x.id) || [];
+        if (s.length) x.crowd = Math.max(x.crowd || 0, countAcross(s));
+        this._persons.set(x.id, x.crowd || 0);
+      }
+      // Eufy's names put on each part's own faces again (nothing taught from it, nothing told yet: _place would tell the
+      // first part before the new one - Home Assistant would take back the home of those who moved)
+      if (this.faces && this.faces.place) for (const x of [v, n]) this.faces.place(x.id, { persons: x.crowd || 0 });
+      // the faces' names on each part's own tracks (the spots moved with the faces)
+      if (this.visits.faceSpots) { this.visits.view(v); this.visits.view(n); }
+      if (before) {
+        // a name given by hand stays on the part whose tracks (or group) carry it, else on the first; the faces' own
+        // names come from each part's faces; the clues' "sandsynligvis" stays with the first (its clues were the first's)
+        const onNew = new Set([...trackNames(n).values()].flatMap((x) => [...x]));
+        const onOld = new Set([...trackNames(v).values()].flatMap((x) => [...x]));
+        for (const nm of (n.group && n.group.names) || []) if (nm) onNew.add(nm);
+        const manual = before.filter((p) => p && p.name && p.source === "manual");
+        const goes = (p) => onNew.has(p.name) && !onOld.has(p.name);
+        const faced = (id) => (this.faces ? this.faces.people(id) || [] : []);
+        const rest = before.filter((p) => p && p.name && p.source !== "manual" && !FACE_SOURCES.has(p.source) && !String(p.source || "").startsWith("eufy"));
+        const oldList = [...manual.filter((p) => !goes(p)), ...faced(visitId), ...rest];
+        const newList = [...manual.filter(goes), ...faced(n.id)];
+        this.visits.people(visitId, oldList.length ? oldList : before.filter((p) => p && !p.name), { quiet: true });
+        if (newList.length || n.crowd) this.visits.people(n.id, newList.length ? newList : [{ name: null, source: "eufy", confidence: 0, maybe: false }], { quiet: true });
+      }
+      if (this.faces && this.faces.teachable) { v.teachable = !!this.faces.teachable(visitId); n.teachable = !!this.faces.teachable(n.id); }
+      // each part's own picture; the whole visit's joined clip is made again from the clips it has now
+      if (this.store) {
+        if (n.picture_frame) { this._copy(this.store.file(n.picture_frame, "jpg"), this.store.file(n.id, "jpg")); n.picture_ready = true; }
+        if (v.picture_frame) this._copy(this.store.file(v.picture_frame, "jpg"), this.store.file(v.id, "jpg"));
+        const all = this.store.file(`${visitId}-all`);
+        if (all) { try { fs.unlinkSync(all); } catch (_e) { /* never made */ } }
+      }
+      console.log(`visit ${visitId}: split - ${n.clips.length} later clip${n.clips.length === 1 ? "" : "s"} became visit ${n.id} (someone went in at the door before)`);
+      this.visits.touch(n.id);
+      this.visits.touch(visitId);
+    } finally {
+      this._splitting = false;
+    }
+    if (n) this._split(n.id);  // (a third visit later still)
+    return n ? n.id : null;
+  }
+
+  async _detectOne(clip, file) {
     const raw = clip.visit && this.visits.raw ? this.visits.raw(clip.visit) : null;
     const res = await this.detector.detect(file, { pet: !!(raw && (raw.kinds || []).includes("pet")) });
     if (this._parkedCar(clip.sn, res, false)) {
@@ -454,7 +540,7 @@ class Pipeline {
       if (out && await this.detector.saveFrame(file, hit.frame, out)) hit.file = `${clip.id}-${label}`;
     }
     const v = clip.visit ? this.visits.detected(clip.visit, clip.sn, res, { id: clip.id, start: clip.rec_start || clip.start }) : null;
-    if (v && this.plates && res.labels && res.labels.car) await this._plate(v, clip.sn, file, res.labels.car, false);
+    if (v && this.plates && res.labels && res.labels.car) await this._plate(v, clip.sn, file, res.labels.car, false, clip.id);
     if (v && this.animals && res.labels && res.labels.animal && res.labels.animal.file) {
       // the household's animals: "Felix" instead of "Dyr" (unknown: the page asks "Hvilket dyr?")
       const list = await this.animals.clip(v.id, clip.id, this.store.file(res.labels.animal.file, "jpg"), res.labels.animal);
@@ -489,7 +575,7 @@ class Pipeline {
           if (p && p.n > n) { n = p.n; seenLooks = p.looks; }
         }
         clipN = n;
-        this._across(v, clip.sn, n, seenLooks);
+        this._across(v, clip.sn, n, seenLooks, clip.id);
       }
       if (hits.length) {
         const people = await this.faces.clip(v.id, clip.sn, hits);

@@ -79,6 +79,22 @@ class Animals {
     return list;
   }
 
+  /**
+   * A visit split in two (visits.split): its animals seen on the moved clips (their crops are named after the clip) go to
+   * the new visit; one picked in the group's frames goes with the group (`group`: the group moved).
+   */
+  split(from, to, clipIds, { group = false } = {}) {
+    const list = this.visits.get(from);
+    if (!list || !list.length) return false;
+    const mine = (a) => (a.crop ? (clipIds || []).some((id) => String(a.crop).startsWith(`${id}-`)) : group && a.box != null);
+    const go = list.filter(mine);
+    if (!go.length) return false;
+    this.visits.set(from, list.filter((a) => !go.includes(a)));
+    this.visits.set(to, [...(this.visits.get(to) || []), ...go]);
+    this._save();
+    return true;
+  }
+
   /** What the page and Home Assistant see: [{name, kind, maybe}] (a crop by index: api/animal/<visit>.jpg?i=N). */
   of(visitId) {
     return (this.visits.get(visitId) || []).map((a) => ({ name: a.name, maybe: !!a.maybe, kind: a.name && this.bank[a.name] ? this.bank[a.name].kind : a.species }));

@@ -9,8 +9,24 @@ const fs = require("node:fs");
  */
 const { EventEmitter } = require("node:events");
 const { labelsOf, ORDER } = require("./labels");
+const { wentIn } = require("./tracks");
 
 const BIG_ENOUGH = 0.02;  // a detected thing's box this share of the frame: its frame is a better picture than Eufy's (a person 20 m away on a real clip: 4 %)
+// one came home through the door, and well after that a car came with two others - within gapMs of each other, so one
+// visit. This long after the door clip where someone went in, with nothing seen in between: a visit of its own (splitAt)
+const SPLIT_GAP_S = 25;
+
+const makeId = (at, n) => `${new Date(at).toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${n}`;
+const clipStart = (c) => c.rec_start || c.start || 0;
+const clipEnd = (c) => clipStart(c) + (c.seconds || 0) * 1000;
+
+/** The best hit per label over a visit's clips (detected's per-clip record), and the frame that is its picture. */
+function bestOf(perClip) {
+  const best = {};
+  for (const c of perClip) for (const [l, hit] of Object.entries(c.labels || {})) if (!best[l] || hit.area > best[l].area) best[l] = hit;
+  return best;
+}
+const topFrame = (best) => { const l = ORDER.find((x) => best[x] && best[x].area >= BIG_ENOUGH && best[x].file); return l ? best[l].file : null; };
 
 /**
  * Each name once on a visit (it came as "Erik, manual" and "Erik, builtin"): the person's own answer wins, then a sure
@@ -122,7 +138,7 @@ function trackNames(v) {
 
 /**
  * How many persons the visit's names may cover: the most seen at once, or more when people came one after another - each
- * sure face on a track of its own (Dennis alone in the first clip, two others in a later one: 3, not 2). Names the owner
+ * sure face on a track of its own (Anna alone in the first clip, two others in a later one: 3, not 2). Names the owner
  * gave count too. Eufy's names and guesses don't (Eufy's "Bo" beside a face matched "Anna" is one person).
  */
 function roomFor(v, people, crowd) {
@@ -186,15 +202,17 @@ class Visits extends EventEmitter {
     if (!v || at - v.last > this.gapMs) {
       if (v) this._close();
       this.n += 1;
-      v = { id: `${new Date(at).toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${this.n}`, start: at, end: at, last: at,
+      v = { id: makeId(at, this.n), start: at, end: at, last: at,
             cameras: [], kinds: [], rang: false, picture: null, clips: [], open: true, best: {}, detected: 0, picture_frame: null,
-            detect_ms: 0, people: null, personHits: [], tracks: [], cars: [] };
+            detect_ms: 0, people: null, personHits: [], tracks: [], cars: [], events: [], perClip: [] };
       this.open = v;
       this.recent.unshift(v);
       this.recent.length = Math.min(this.recent.length, this.keep);
     }
     v.last = at;
     v.end = Math.max(v.end, at);
+    // (each start with its time: a visit split afterwards knows which camera, ring and kind came when - split)
+    if (v.events) { v.events.push({ sn: e.sn, kind: e.kind, at }); if (v.events.length > 60) v.events.splice(0, v.events.length - 60); }
     if (!v.cameras.includes(e.sn)) v.cameras.push(e.sn);
     if (!v.kinds.includes(e.kind)) v.kinds.push(e.kind);
     if (e.kind === "ring") v.rang = true;
@@ -237,8 +255,14 @@ class Visits extends EventEmitter {
       v.ptracks = v.ptracks.slice(-8);
     }
     v.detect_ms += result.ms || 0;
+    // what each clip gave on its own (its best hit per label, its persons): a visit split afterwards counts each part again
+    if (clip && v.perClip) {
+      v.perClip = v.perClip.filter((c) => c.clip !== clip.id);
+      v.perClip.push({ clip: clip.id, sn, ms: result.ms || 0, persons: Array.isArray(result.persons) ? result.persons.length : 0,
+                       labels: Object.fromEntries(Object.entries(result.labels || {}).map(([l, h]) => [l, { ...h, sn }])) });
+    }
     if (result.labels && result.labels.person && result.labels.person.file) v.personHits.push({ ...result.labels.person, sn });
-    if (Array.isArray(result.track) && result.track.some((a) => a)) v.tracks.push({ sn, areas: result.track });
+    if (Array.isArray(result.track) && result.track.some((a) => a)) v.tracks.push({ sn, areas: result.track, clip: clip ? clip.id : null });
     // the most people in one frame, on any camera: two cameras seeing the same person are one person, not two (different
     // people on different cameras: crowdAcross, from their body and clothes)
     if (Array.isArray(result.persons)) v.crowd = Math.max(v.crowd || 0, result.persons.length);
@@ -303,7 +327,7 @@ class Visits extends EventEmitter {
     this.emit("visit", this.view(v));
   }
 
-  people(visitId, people, { added = false } = {}) {
+  people(visitId, people, { added = false, quiet = false } = {}) {
     const v = this.recent.find((x) => x.id === visitId);
     if (!v || !people) return;
     const crowd = crowdOf(v);
@@ -327,7 +351,7 @@ class Visits extends EventEmitter {
       if (sure.length) v.drove = { ...v.drove, names: sure.slice(0, 3), maybe: false };
       else if (guess.length) v.drove = { ...v.drove, names: guess.slice(0, 3), maybe: true };
     }
-    this.emit("visit", this.view(v));
+    if (!quiet) this.emit("visit", this.view(v));
   }
 
   /**
@@ -391,23 +415,101 @@ class Visits extends EventEmitter {
   }
 
   /** A plate read on one of the visit's clips: {plate, conf}. The same plate again: the surer read stays. (Memory only.) */
-  plate(visitId, sn, read) {
+  plate(visitId, sn, read, clip = null) {
     const v = this.recent.find((x) => x.id === visitId);
     if (!v || !read) return;
     if (!read.plate) {
       // a car whose plate couldn't be read: kept as "a car, plate unknown" with its colour - once, and not beside a read one
       if (v.cars.some((c) => c.plate) || v.cars.some((c) => !c.plate)) return;
-      v.cars.push({ plate: null, conf: 0, sn, colour: read.colour || null });
+      v.cars.push({ plate: null, conf: 0, sn, colour: read.colour || null, clip });
       this.emit("visit", this.view(v));
       return;
     }
     v.cars = v.cars.filter((c) => c.plate);  // (a read replaces the unknown one)
     const was = v.cars.find((c) => c.plate === read.plate);
-    if (was) { was.conf = Math.max(was.conf, read.conf); if (read.colour) was.colour = read.colour; } else v.cars.push({ plate: read.plate, conf: read.conf, sn, colour: read.colour || null });
+    if (was) { was.conf = Math.max(was.conf, read.conf); if (read.colour) was.colour = read.colour; } else v.cars.push({ plate: read.plate, conf: read.conf, sn, colour: read.colour || null, clip });
     this.emit("visit", this.view(v));
   }
 
   raw(visitId) { return this.recent.find((x) => x.id === visitId) || null; }
+
+  /**
+   * Where a closed visit is two: the first clip that starts more than SPLIT_GAP_S after the end of a door camera's clip
+   * where a person went in (their track came towards it and ended at the picture's border or its bottom - tracks.wentIn),
+   * with no clip of the visit still running then. Only when every clip is analysed. `roles`: sn -> door | outside_in | ...
+   * -> {at, clips: [the ids from there on]} | null
+   */
+  splitAt(visitId, roles = {}) {
+    const v = this.raw(visitId);
+    if (!v || v.open || !Array.isArray(v.events) || !Array.isArray(v.perClip) || (v.clips || []).length < 2) return null;
+    if (!v.clips.every((c) => v.perClip.some((p) => p.clip === c.id))) return null;  // (a clip not analysed yet)
+    const clips = [...v.clips].sort((a, b) => clipStart(a) - clipStart(b));
+    let went = false, until = 0;
+    for (const [i, c] of clips.entries()) {
+      if (went && clipStart(c) - until > SPLIT_GAP_S * 1000) {
+        return { at: Math.min(...clips.slice(i).map((x) => x.start || clipStart(x))), clips: clips.slice(i).map((x) => x.id) };
+      }
+      until = Math.max(until, clipEnd(c));
+      const pt = (v.ptracks || []).find((p) => p.clip === c.id);
+      if (roles[c.sn] === "door" && pt && pt.tracks.some((t) => wentIn(t.path))) went = true;
+    }
+    return null;
+  }
+
+  /**
+   * The visit's clips from `ids` on become a visit of their own (splitAt): what was seen on those clips goes with them -
+   * persons and labels, person tracks, cars, the group when its frame is one of theirs, who drove; Eufy's events from `at`
+   * on. Both counted again from what they have. Told to no one yet (the pipeline moves the faces and names, then tells
+   * both). -> the new visit (raw) | null
+   */
+  split(visitId, ids, at) {
+    const v = this.raw(visitId);
+    const move = new Set(ids || []);
+    if (!v || v.open || !v.clips.some((c) => move.has(c.id)) || v.clips.every((c) => move.has(c.id))) return null;
+    const mine = (f) => !!f && [...move].some((id) => String(f).startsWith(`${id}-`));  // a file made from a moved clip
+    const part = (list, test) => [(list || []).filter((x) => !test(x)), (list || []).filter(test)];
+    this.n += 1;
+    const n = { id: makeId(at, this.n), start: at, end: at, last: at, cameras: [], kinds: [], rang: false, picture: null, clips: [],
+                open: false, best: {}, detected: 0, picture_frame: null, detect_ms: 0, people: null, personHits: [], tracks: [], cars: [],
+                events: [], perClip: [], parked: v.parked };
+    [v.clips, n.clips] = part(v.clips, (c) => move.has(c.id));
+    [v.events, n.events] = part(v.events, (e) => e.at >= at);
+    [v.perClip, n.perClip] = part(v.perClip, (c) => move.has(c.clip));
+    [v.ptracks, n.ptracks] = part(v.ptracks, (c) => move.has(c.clip));
+    [v.personHits, n.personHits] = part(v.personHits, (h) => mine(h.file));
+    [v.tracks, n.tracks] = part(v.tracks, (t) => move.has(t.clip));
+    [v.cars, n.cars] = part(v.cars, (c) => move.has(c.clip));
+    if (v.group && mine(v.group.file)) { n.group = v.group; delete v.group; }
+    if (v.drove && (v.drove.at || 0) >= at) { n.drove = v.drove; delete v.drove; }
+    const moved = n.perClip.length;
+    n.detected = moved;
+    v.detected = Math.max(0, (v.detected || 0) - moved);
+    n.detect_ms = n.perClip.reduce((s, c) => s + (c.ms || 0), 0);
+    v.detect_ms = Math.max(0, (v.detect_ms || 0) - n.detect_ms);
+    for (const x of [v, n]) {
+      // cameras, kinds and the ring from each part's own events (and clips); the most persons at once on its own clips
+      x.cameras = [...new Set([...x.events.map((e) => e.sn), ...x.clips.map((c) => c.sn)])];
+      x.kinds = [...new Set(x.events.map((e) => e.kind))];
+      x.rang = x.events.some((e) => e.kind === "ring");
+      x.end = Math.max(x.start, ...x.events.map((e) => e.at));
+      x.last = x.end;
+      x.crowd = Math.max(0, ...x.perClip.map((c) => c.persons || 0));
+      x.picture = this._best(x);
+    }
+    // the first part's best hits: those still on its own clips (or from its picture), else the best of its clips
+    const left = bestOf(v.perClip);
+    for (const [l, hit] of Object.entries(v.best || {})) if (!mine(hit.file) && !left[l]) left[l] = hit;
+    for (const [l, hit] of Object.entries(v.best || {})) if (!mine(hit.file) && left[l] && hit.area >= left[l].area) left[l] = hit;
+    v.best = left;
+    n.best = bestOf(n.perClip);
+    if (mine(v.picture_frame)) v.picture_frame = topFrame(v.best);
+    n.picture_frame = topFrame(n.best);
+    if (n.picture_frame) n.picture_at = this.now();
+    const i = this.recent.indexOf(v);
+    this.recent.splice(i, 0, n);  // (newest first: the later part just before)
+    this.recent.length = Math.min(this.recent.length, this.keep);
+    return n;
+  }
 
   /** Only a parked car was seen (pipeline._parkedCar): Eufy's own "vehicle" flag doesn't make it a car visit either. */
   parked(visitId) {
@@ -471,7 +573,7 @@ class Visits extends EventEmitter {
              // green): who is who. kinds: what each box is now (the owner's pick, else the detection's)
              group: v.group ? { n: v.group.boxes.length, names: [...v.group.names], sn: v.group.sn,
                                 kinds: v.group.boxes.map((_b, i) => kindAt(v.group, i)) } : null,
-             cars: (v.cars || []).map((c) => ({ ...c })),
+             cars: (v.cars || []).map(({ clip: _clip, ...c }) => c),  // (its clip: only for a split)
              teachable: !!v.teachable, deleted: !!v.deleted,
              // which face got which name (the faces in order: a name, or null) - for the chips' face pictures and the card
              face_names: this.faceNames ? this.faceNames(v.id) : [],
@@ -489,4 +591,4 @@ class Visits extends EventEmitter {
   stop() { if (this.timer) this.clearTimer(this.timer); if (this._saveT) clearTimeout(this._saveT); }
 }
 
-module.exports = { Visits, dedupePeople, trimUnknown, kindAt, crowdOf };
+module.exports = { Visits, dedupePeople, trimUnknown, kindAt, crowdOf, trackNames, FACE_SOURCES, SPLIT_GAP_S };

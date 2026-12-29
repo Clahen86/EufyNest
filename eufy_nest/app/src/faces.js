@@ -208,7 +208,7 @@ class Faces {
       if (f.size < MIN_FACE) { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } continue; }
       const m = this._match(f.print, f.score);
       if (this._push(v, path.basename(f.crop, ".jpg"), f.print, false, f.size, this._sure(v, m), f.score || 0, null, f.norm || 0)) {
-        v.matches.push({ builtin: m });
+        v.matches.push({ builtin: m, crop: path.basename(f.crop, ".jpg") });
         n += 1;
       } else { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } }
     }
@@ -257,11 +257,47 @@ class Faces {
     return out;
   }
 
-  /** Eufy's own name on a person event (only when faces are on for that camera). */
-  eufy(visit, sn, name) {
+  /** Eufy's own name on a person event (only when faces are on for that camera). `at`: when (a visit split later). */
+  eufy(visit, sn, name, at = null) {
     if (!visit || !this.allowed(sn) || name === undefined) return null;
-    this._v(visit).eufy.push(name);
+    const v = this._v(visit);
+    v.eufy.push(name);
+    v.eufyAt = [...(v.eufyAt || []), at];
     return this.people(visit);
+  }
+
+  /**
+   * A visit split in two (visits.split): the faces found on the moved clips (their crops and spots are named after the
+   * clip), with their matches, go to the new visit; Eufy's names from `at` on too. -> whether there was anything to move
+   */
+  split(from, to, clipIds, at) {
+    const v = this.byVisit.get(from);
+    if (!v) return false;
+    const ids = [...(clipIds || [])];
+    const mine = (f) => !!f && ids.some((id) => String(f).startsWith(`${id}-`));
+    const n = this._v(to);
+    const go = v.faces.filter((f) => mine(f.crop));
+    v.faces = v.faces.filter((f) => !go.includes(f));
+    n.faces.push(...go);
+    // (each match knows its face's crop since 0.25.5 - an older one without stays)
+    n.matches.push(...v.matches.filter((m) => mine(m.crop)));
+    v.matches = v.matches.filter((m) => !mine(m.crop));
+    const crops = new Set(go.map((f) => f.crop));
+    n.crops.push(...v.crops.filter((c) => crops.has(c) || mine(c)));
+    v.crops = v.crops.filter((c) => !(crops.has(c) || mine(c)));
+    n.prints = n.faces.map((f) => f.print).filter(Boolean);
+    v.prints = v.faces.map((f) => f.print).filter(Boolean);
+    n.sent = go.length;
+    v.sent = Math.max(0, v.sent - go.length);
+    // (times line up with the names from the end: a name without one - from before 0.25.5 - stays)
+    const pad = v.eufy.length - (v.eufyAt || []).length, when = v.eufy.map((_x, i) => (i >= pad ? v.eufyAt[i - pad] : null));
+    const later = when.map((t) => t != null && t >= at);
+    n.eufy.push(...v.eufy.filter((_x, i) => later[i]));
+    n.eufyAt = [...(n.eufyAt || []), ...when.filter((_x, i) => later[i])];
+    v.eufy = v.eufy.filter((_x, i) => !later[i]);
+    v.eufyAt = when.filter((_x, i) => !later[i]);
+    n.eufyPics = [...(v.eufyPics || [])];
+    return true;
   }
 
   /** After a clip's detection: its person crop through the engines in use (built-in, CompreFace), within MAX_CROPS. */
@@ -278,7 +314,7 @@ class Faces {
       const out = this.store.file(name, "jpg");
       if (!out || !(await this.crop(this.store.file(h.file, "jpg"), h.box, out))) continue;
       v.sent += 1;
-      const r = {};
+      const r = { crop: name };  // (which face it is: a visit split later moves the match with its face)
       let print = null, size = 0, score = 0, norm = 0;
       if (this.useBuiltin()) {
         const fp = await this.printer(out);
@@ -334,7 +370,7 @@ class Faces {
     if (!out || !fs.existsSync(out)) { why("found, but its picture couldn't be kept", fp.size); return false; }
     const v = this._v(visit);
     this._push(v, name, fp.print, true, fp.size, null, fp.score || 0, null, fp.norm || 0);
-    if (this.useBuiltin()) v.matches.push({ builtin: this._match(fp.print, fp.score) });
+    if (this.useBuiltin()) v.matches.push({ builtin: this._match(fp.print, fp.score), crop: name });
     why("found", fp.size);
     return true;
   }

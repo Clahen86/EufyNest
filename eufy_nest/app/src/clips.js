@@ -148,7 +148,8 @@ class ClipQueue extends EventEmitter {
         const job = ready.find((j) => !this.fetcher.busy(j.sn));
         if (!job) break;
         this.jobs.splice(this.jobs.indexOf(job), 1);
-        await this._one(job);
+        this.current = job;  // (being fetched: its visit isn't complete yet - pipeline._split waits)
+        try { await this._one(job); } finally { this.current = null; }
       }
     } finally {
       this.running = false;

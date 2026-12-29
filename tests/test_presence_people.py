@@ -369,3 +369,20 @@ async def test_mirror_tells_the_page_the_source(hass, addon, freezer):
     await mirror(hass, entry)
     p = [args["data"]["presence"] for c, args in addon.instances[-1].calls if c == "mirror"][-1]["Anna"]
     assert p["home"] is True and p["source"] == "camera" and p["since"] and p["phone_state"] == "not_home"
+
+
+async def test_a_visit_split_in_two_keeps_everyones_home(hass, addon):
+    """0.25.5: Anna came home, a car with Bo and Cy 38 s later - one visit first; the add-on splits it afterwards and tells
+    the new visit (Bo, Cy) first, then the first one with only Anna: nobody's home is taken back."""
+    await setup(hass)
+    tracks = [tr(CAM, "Anna", now_ms(-90), [0.03, 0.03]), tr(BELL, "Anna", now_ms(-85), [0.04, 0.04]),
+              tr(CAM, "Bo", now_ms(-40), [0.03, 0.03]), tr(BELL, "Bo", now_ms(-30), [0.04, 0.04]),
+              tr(CAM, "Cy", now_ms(-40), [0.03, 0.03]), tr(BELL, "Cy", now_ms(-29), [0.04, 0.04])]
+    both = visit([CAM, BELL], tracks, people=(("Anna", False), ("Bo", False), ("Cy", False)), vid="v1", start=now_ms(-90))
+    await push(hass, addon, both)
+    assert {n: s.state for n, s in trackers(hass).items()} == {"Anna": "home", "Bo": "home", "Cy": "home"}
+    await push(hass, addon, visit([CAM, BELL], tracks[2:], people=(("Bo", False), ("Cy", False)), vid="v2", start=now_ms(-40)))
+    await push(hass, addon, visit([CAM, BELL], tracks[:2], people=(("Anna", False),), vid="v1", start=now_ms(-90)))
+    t = trackers(hass)
+    assert {n: s.state for n, s in t.items()} == {"Anna": "home", "Bo": "home", "Cy": "home"}
+    assert [c["home"] for c in t["Bo"].attributes["changes"]] == [True], "one arrival, not taken back and made again"

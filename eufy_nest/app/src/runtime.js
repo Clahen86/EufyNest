@@ -66,6 +66,9 @@ class Runtime {
     Object.defineProperty(this.detector, "scan", { configurable: true, get: () => recog.clipScan(this.recognition()), set: () => {} });
     this.visits.animalsOf = (id) => this.animals.of(id);
     this.pipeline.detectOn = () => this.detectOn;
+    // the cameras' roles as the page shows them (a doorbell watches the door unless picked otherwise): where a visit splits
+    this.pipeline.roles = () => require("./guide").guessRoles([...(bridge.devices ? bridge.devices.keys() : [])].map((sn) => bridge.device(sn))
+      .filter((d) => d && d.camera), this.s.camera_roles || {});
     this.visits.faceNames = (id) => (this.faces.facesOf ? this.faces.facesOf(id).map((f) => f.name || null) : []);
     this.visits.faceSpots = (id) => (this.faces.spotsOf ? this.faces.spotsOf(id) : []);  // (names on the visit's tracks)
     const { Hints } = require("./hints");

@@ -121,4 +121,45 @@ function personTracks(framesBoxes, at) {
   return out.sort((a, b) => b.area - a.area).slice(0, 6);
 }
 
-module.exports = { iou, trackPersons, personTracks, assign, carMotion };
+/**
+ * Which way a person went on a clip, from their track's boxes ([{t, box}]) - the same cues as the integration's presence.py
+ * (size_cue, move_cue): growing (measured from the first box not cut off by the picture's border) or the feet coming down
+ * the picture is towards the camera; shrinking or going up is away. Both cues must agree when both say something.
+ * -> "towards" | "away" | null
+ */
+const GROW = 1.3, MOVE = 0.12, SIDE = 0.2, EDGE = 0.02;
+const cutOff = (b) => b[0] < EDGE || b[1] < EDGE || b[2] > 1 - EDGE || b[3] > 1 - EDGE;
+function trackWay(path) {
+  const p = path || [];
+  if (p.length < 2) return null;
+  const areas = p.map((x) => area(x.box)), inside = p.map((x, i) => (cutOff(x.box) ? -1 : i)).filter((i) => i >= 0);
+  const towards = inside.length > 0 && inside[0] < p.length - 1 && areas[p.length - 1] >= areas[inside[0]] * GROW;
+  const away = inside.length > 0 && inside[inside.length - 1] > 0 && areas[inside[inside.length - 1]] <= areas[0] / GROW;
+  const size = towards === away ? null : towards ? "towards" : "away";
+  const last = p[p.length - 1].box, d = last[2] - p[0].box[2];
+  let move = null;
+  if (d >= MOVE) move = "towards";
+  else if (d <= -MOVE && !(cutOff(last) && (cx(last) < SIDE || cx(last) > 1 - SIDE))) move = "away";  // (out at the side: not away)
+  if (size && move) return size === move ? size : null;
+  return size || move;
+}
+
+const NEAR_BOTTOM = 0.9;  // feet this far down the picture: at the door camera itself
+/**
+ * A person who went in at a door camera: their track comes towards it and ends cut off by the picture's border, or with the
+ * feet at the bottom of the picture - they reached the door and were gone (visits.splitAt: what comes long after is
+ * another visit).
+ */
+const AT_DOOR = 0.15;      // a box this share of a door camera's picture: the person stands right at it
+function wentIn(path) {
+  const p = path || [];
+  if (!p.length) return false;
+  const way = trackWay(p), last = p[p.length - 1].box;
+  if (way === "towards") return cutOff(last) || last[2] >= NEAR_BOTTOM;
+  // a doorbell sees them close up the whole time, cut off at the border - no growing to tell (the real case: 0.37 to 0.40
+  // of the picture, feet at the bottom). Right at the door at the end, and not walking off: gone in.
+  const area = (last[2] - last[0]) * (last[3] - last[1]);
+  return way !== "away" && area >= AT_DOOR && last[2] >= NEAR_BOTTOM;
+}
+
+module.exports = { iou, trackPersons, personTracks, assign, carMotion, trackWay, wentIn };
