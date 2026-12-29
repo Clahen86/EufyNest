@@ -110,7 +110,11 @@ class Ui {
       post: m.post || null,  // "Posten kommer nok mellem 11 og 12" (the integration learns it)
       people: { names: s.household, taught: m.taught || {}, prints: rt.faces.bank ? rt.faces.bank.names() : {},
                 // each person's learnt pictures (only what was taught; delete one under People)
-                gallery: rt.faces.bank && rt.faces.bank.gallery ? Object.fromEntries(s.household.map((n) => [n, rt.faces.bank.gallery(n).slice(0, 12)])) : {} },
+                gallery: rt.faces.bank && rt.faces.bank.gallery ? Object.fromEntries(s.household.map((n) => [n, rt.faces.bank.gallery(n).slice(0, 12)])) : {},
+                // the faces corrected away from each person ("Ikke X?" - never that person again; delete one under People)
+                negatives: rt.faces.bank && rt.faces.bank.negatives ? Object.fromEntries(s.household.map((n) => [n, rt.faces.bank.negatives(n).slice(0, 12)])) : {},
+                // each camera's learnt offset on the face threshold (from those corrections)
+                camera_offsets: rt.faces.cameraOffsets ? rt.faces.cameraOffsets() : {} },
       cars: m.cars || [], phones: m.phones || [], ha: !!m.at, presence: m.presence || {},
       suggest: suggest(cams), roles: guessRoles(cams, s.camera_roles),
       missing: missing(s, caps, { loggedIn: !!st.connected, needsCode: !!st.auth, country: m.country }),
@@ -440,6 +444,7 @@ class Ui {
         if (!raw || !name) throw Object.assign(new Error("no visit or name"), { code: "no_visit" });
         rt.visits.people(raw.id, [...(raw.people || []), { name, source: "manual", confidence: 1, maybe: false }], { added: true });
         if (rt.pipeline && rt.pipeline.learnHints) rt.pipeline.learnHints(raw.id, name);
+        if (rt.faces.nearMiss) rt.faces.nearMiss(raw.id, name);  // (a camera whose face just missed them: a little milder)
         result = { added: true };
       } else if (action === "correct") {
         // "Not <name>?": what this visit taught them is taken back; the right one taught (or nobody: unknown)
@@ -463,6 +468,9 @@ class Ui {
         if (rt.pipeline && rt.pipeline.unlearnHints && args.from) rt.pipeline.unlearnHints(raw.id, String(args.from));  // (every clue from this visit)
         if (to && rt.pipeline && rt.pipeline.learnHints) rt.pipeline.learnHints(raw.id, to);
         api.uiAction("corrected", { from: args.from || null, to: learnt ? to : null }).catch(() => {});  // (its counts)
+      } else if (action === "delete_negative") {
+        // an "Ikke X?" taken back: that face may become X again
+        if (!rt.faces.bank || !rt.faces.bank.removeNegative || !rt.faces.bank.removeNegative(String(args.name || ""), String(args.id || ""))) throw new Error("not found");
       } else if (action === "delete_print") {
         if (!rt.faces.bank || !rt.faces.bank.removeId(String(args.name || ""), String(args.id || ""))) throw new Error("not found");
         api.uiAction("corrected", { from: String(args.name), to: null }).catch(() => {});

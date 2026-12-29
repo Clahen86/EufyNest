@@ -13,8 +13,12 @@ const os = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
 const { frameHits, best, THRESHOLDS, personOrAnimal } = require("./labels");
-const { personTracks } = require("./tracks");
+const { personTracks, viewsOf, carTracks, iou: iouOf } = require("./tracks");
+const { brighten, cropFit, unfit, padTo, frameChange } = require("./image");
 const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;
+// Eufy said "pet" and our first look found no animal: a small dog walks at people's feet and is a few pixels at 416 -
+// the lower part of up to PET_LOOKS persons (widened, the dog walks beside) is cut out, upscaled and read again
+const PET_LOOKS = 3;
 const LOW_ANIMAL_MAX_AREA = 0.35;  // an animal under its usual threshold this big is a person close up, not a dog  // an animal read lower than its usual 0.65: two frames, or Eufy said "pet"
 const COLOURS = ["red", "blue", "yellow", "lime"];  // the frames round each person on a picture with several (markFrame)
 
@@ -208,6 +212,11 @@ class Detector {
       inferMs += r.ms || 0;
       hits.push(frameHits(r.classes, r.scores, r.boxes, r.num, { ...this.thresholds, animal: pet ? ANIMAL_PET : ANIMAL_LOW }));
     }
+    // Eufy saw a pet and we didn't: a second, closer look at the persons' feet (never without Eufy's "pet" - as before)
+    if (pet && !timeout && !hits.some((h) => h.some((x) => x.label === "animal"))) {
+      const t = await this._petsAtFeet(frames, hits, t0);
+      inferMs += t.ms; timeout = t.timeout;
+    }
     // A dog far off or in the dark scores low (it was missed at 0.65). Read lower, but trusted only when Eufy itself
     // said "pet", or when it is in two frames - a crouching person read as a dog once at 0.61 stays out
     const full = (this.thresholds || {}).animal ?? 0.65;
@@ -258,7 +267,46 @@ class Detector {
     // each person followed through every frame read (4 a second at first): people coming out one after another each get a
     // track of their own, with the second and box where they are largest (tracks.js)
     const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at);
-    return { labels, frames: hits.length, ms, timeout, track, persons, crowdAnimals, personFrames, carFrames, people, body: bodyCrop(hits, at) };
+    // the camera's views (a switch from close to wide after 2-3 s) and every car followed within its own view - not only
+    // the largest: a parked car beside the camera, seen from the side, was the largest and its plate is never visible
+    const views = viewsOf(hits.map((_h, i) => (i ? frameChange(frames[i - 1], frames[i]) : 0)), hits.map((h) => h.map((x) => x.box)));
+    const cars = carTracks(hits.map((h) => h.filter((x) => x.label === "car")), at, views);
+    return { labels, frames: hits.length, ms, timeout, track, persons, crowdAnimals, personFrames, carFrames, people, body: bodyCrop(hits, at),
+             cars, views: views.some(Boolean) ? views : undefined };
+  }
+
+  /**
+   * A pet Eufy saw at people's feet: the lower part of the largest persons (from 60 % down to a bit below the feet, a
+   * person's width to each side) cut from the frame, fitted (upscaled) into the model's picture and read again - the
+   * animals found join that frame's hits at the pet threshold (the same rules for low animals follow). -> {ms, timeout}
+   */
+  async _petsAtFeet(frames, hits, t0) {
+    let ms = 0;
+    const picks = [];
+    hits.forEach((h, i) => { for (const x of h) if (x.label === "person") picks.push({ i, x }); });
+    picks.sort((a, b) => b.x.area - a.x.area);
+    for (const { i, x } of picks.slice(0, PET_LOOKS)) {
+      if (Date.now() - t0 > this.limitMs) return { ms, timeout: true };
+      const rgb = frames[i];
+      if (!rgb || rgb.length !== W * H * 3) continue;
+      const [y0, x0, y1, x1] = x.box, ph = y1 - y0, pw = x1 - x0;
+      const feet = [y0 + ph * 0.6, Math.max(0, x0 - pw), Math.min(1, y1 + ph * 0.15), Math.min(1, x1 + pw)];
+      const fit = cropFit(rgb, W, H, feet, W, H, 0);  // (black padding: left out when the crop's light is measured)
+      if (fit.k <= 1.05) continue;  // (nothing to gain: the crop isn't any larger than in the frame)
+      let r;
+      try { r = await this._infer1(brighten(fit.rgb)); } catch (_e) { continue; }
+      ms += r.ms || 0;
+      for (const a of frameHits(r.classes, r.scores, r.boxes, r.num, { ...this.thresholds, animal: ANIMAL_PET })) {
+        if (a.label !== "animal") continue;
+        const box = unfit(a.box, fit, W, H, W, H);
+        if (!box) continue;
+        const area = Math.max(0, box[2] - box[0]) * Math.max(0, box[3] - box[1]);
+        // (the same dog found again round a second person's feet: once)
+        if (hits[i].some((o) => o.label === "animal" && iouOf(o.box, box) > 0.3)) continue;
+        hits[i].push({ ...a, box, area });
+      }
+    }
+    return { ms, timeout: false };
   }
 
   /**
@@ -276,8 +324,10 @@ class Detector {
     });
     if (!rgb) return null;
     await this._start();
+    // (a dark crop - night, IR - brightened first: YuNet misses a face in it; a bright one goes in untouched)
+    const lit = brighten(rgb);
     // (strict: a learnt face's small picture - it was a clear face once: YuNet's 0.6 like the clip's frames)
-    const r = await this._ask({ cmd: "faceprint", rgb: rgb.toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads,
+    const r = await this._ask({ cmd: "faceprint", rgb: lit.toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads,
                                 ...(strict || learn ? { minScore: 0.6 } : {}) }, this.limitMs);
     // strict (prints made again): the engine failing is an error, not "no face" - so nothing learnt is let go by mistake
     if (strict && !r.ok) throw new Error(r.error || "face engine failed");
@@ -322,7 +372,7 @@ class Detector {
     await this._start();
     let best = null;
     for (let i = 0; i + one <= raw.length; i += one) {
-      const rgb = raw.subarray(i, i + one);
+      const rgb = brighten(raw.subarray(i, i + one));  // (a dark frame brightened first; a bright one untouched)
       const r = await this._ask({ cmd: "faceprint", rgb: Buffer.from(rgb).toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads,
                                   minScore: 0.6 }, this.limitMs);
       if (r.ok && r.faces && (!best || r.size > best.size)) best = { print: r.print, score: r.score, size: r.size, norm: r.norm, box: r.box, sec: i / one, rgb };
@@ -350,35 +400,55 @@ class Detector {
 
   /**
    * Number plates on a car: its best frame and the ones next to it, full size, cropped to the car's box. -> [{text, conf}]
-   * (the texts in memory only). Same low priority, skip-when-busy and time limit.
+   * (the texts in memory only). Same low priority, skip-when-busy and time limit. `from`/`to`: the seconds of the car's
+   * own view (the camera switched from close to wide: the box means another spot in the other view - never mixed).
    */
-  async readPlates(clipFile, frame, box) {
+  async readPlates(clipFile, frame, box, { from = 0, to = Infinity } = {}) {
     if (this.busy()) return [];
     const t0 = Date.now();
     const [y0, x0, y1, x1] = box;
-    const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
     const pl = require("./plates");
-    // a plate box (pixels of the DET_W x DET_H crop of the car) -> 0..1 of the whole frame [x0, y0, x1, y1]
-    const frameBox = (b) => [x0 + (b[0] / pl.DET_W) * (x1 - x0), y0 + (b[1] / pl.DET_H) * (y1 - y0),
-                             x0 + ((b[0] + b[2]) / pl.DET_W) * (x1 - x0), y0 + ((b[1] + b[3]) / pl.DET_H) * (y1 - y0)];
     const reads = [];
     // (a still picture: its one frame - there is nothing half a second later)
     // (more frames than before: each read votes letter by letter - a still picture has only its one frame)
-    for (const sec of (isImage(clipFile) ? [0] : [frame, frame - 0.5, frame + 0.5, frame - 1, frame + 1, frame + 1.5, frame - 1.5]).filter((x) => x >= 0)) {
+    const secs = isImage(clipFile) ? [0] : [frame, frame - 0.5, frame + 0.5, frame - 1, frame + 1, frame + 1.5, frame - 1.5]
+      .filter((x) => x >= 0 && x >= from - 1e-6 && x <= to + 1e-6);
+    for (const sec of secs) {
       if (Date.now() - t0 > this.limitMs) break;
-      const rgb = await new Promise((ok) => {
-        const p = execFile(this.ffmpeg, ["-v", "error", "-ss", String(sec), "-i", clipFile, "-frames:v", "1",
-          "-vf", `crop=iw*${f(x1 - x0)}:ih*${f(y1 - y0)}:iw*${f(x0)}:ih*${f(y0)},scale=640:384`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
-        { encoding: "buffer", maxBuffer: 640 * 384 * 3 + 1024 }, (err, out) => ok(err || out.length !== 640 * 384 * 3 ? null : out));
-        try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
-      });
-      if (!rgb) continue;
+      const pic = await this._plateCrop(clipFile, isImage(clipFile) ? null : sec, box);
+      if (!pic) continue;
+      // the car at its own shape at the top left, grey round it (it was stretched to 640x384 - a car seen from the front
+      // came out twice as wide, its plate's letters too); a dark crop brightened first
+      const rgb = padTo(brighten(pic.rgb), pic.w, pic.h, pl.DET_W, pl.DET_H);
+      // a plate box (pixels of the DET_W x DET_H picture; the car fills pic.w x pic.h of it) -> 0..1 of the frame [x0, y0, x1, y1]
+      const frameBox = (b) => [x0 + (b[0] / pic.w) * (x1 - x0), y0 + (b[1] / pic.h) * (y1 - y0),
+                               x0 + ((b[0] + b[2]) / pic.w) * (x1 - x0), y0 + ((b[1] + b[3]) / pic.h) * (y1 - y0)];
       await this._start();
       const r = await this._ask({ cmd: "plates", rgb: rgb.toString("base64"), det: this.plateDet, ocr: this.plateOcr, threads: this.threads }, this.limitMs);
       // (Eufy's watermark and time stamp: a box in the frame's top corners, or a read like "SECURITY" - never a plate)
       if (r.ok) reads.push(...r.reads.filter((x) => !pl.watermark(x.text) && !(x.box && pl.inStampCorner(frameBox(x.box)))).map((x) => ({ text: x.text, conf: x.conf })));
     }
     return reads;
+  }
+
+  /**
+   * The car's box of one frame (second `sec`; null: a still picture) at full size, scaled to fit inside 640x384 at its own
+   * shape. -> {rgb, w, h} | null (a PPM from ffmpeg: it tells the size the crop came out at)
+   */
+  _plateCrop(clipFile, sec, [y0, x0, y1, x1]) {
+    const { parsePpm } = require("./siglip");
+    const pl = require("./plates");
+    const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
+    return new Promise((ok) => {
+      const p = execFile(this.ffmpeg, ["-v", "error", ...(sec == null ? [] : ["-ss", String(sec)]), "-i", clipFile, "-frames:v", "1",
+        "-vf", `crop=iw*${f(x1 - x0)}:ih*${f(y1 - y0)}:iw*${f(x0)}:ih*${f(y0)},scale=${pl.DET_W}:${pl.DET_H}:force_original_aspect_ratio=decrease`,
+        "-f", "image2pipe", "-c:v", "ppm", "pipe:1"],
+      { encoding: "buffer", maxBuffer: pl.DET_W * pl.DET_H * 3 + 1024 }, (err, out) => {
+        const pic = err ? null : parsePpm(out);
+        ok(pic && pic.w <= pl.DET_W && pic.h <= pl.DET_H ? pic : null);
+      });
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    });
   }
 
   /**
@@ -395,7 +465,7 @@ class Detector {
     });
     if (!rgb) return null;  // (not a picture ffmpeg can read)
     await this._start();
-    const r = await this._ask({ cmd: "faces", rgb: Buffer.from(rgb).toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads, minScore: 0.6 }, this.limitMs);
+    const r = await this._ask({ cmd: "faces", rgb: Buffer.from(brighten(rgb)).toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads, minScore: 0.6 }, this.limitMs);
     if (!r.ok) return null;
     const out = [];
     for (const [i, f] of (r.faces || []).entries()) {
@@ -439,9 +509,11 @@ class Detector {
     const rgb = await run(["-v", "error", "-i", cropOut, "-vf", `scale=${S}:${S}:force_original_aspect_ratio=decrease,pad=${S}:${S}:(ow-iw)/2:(oh-ih)/2`,
       "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: S * S * 3 + 64 });
     if (!rgb || rgb.length < S * S * 3) return null;
-    if (this._animalInfer) return this._animalInfer(rgb);
+    // (a dark crop - the dog at night - brightened first; the padding stays black, a bright crop is untouched)
+    const lit = brighten(rgb.subarray(0, S * S * 3));
+    if (this._animalInfer) return this._animalInfer(lit);
     await this._start();
-    const r = await this._ask({ cmd: "animalprint", rgb: rgb.toString("base64"), size: S, model: this.animalModel, threads: this.threads }, 60e3);
+    const r = await this._ask({ cmd: "animalprint", rgb: lit.toString("base64"), size: S, model: this.animalModel, threads: this.threads }, 60e3);
     return r.ok ? { print: r.print, ms: r.ms } : null;
   }
 

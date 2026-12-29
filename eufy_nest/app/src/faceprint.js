@@ -29,6 +29,12 @@ const LEARN_NORM = 7;      // SFace's raw print length: under it never learnt fr
 // (cosine > 0.99 to another of theirs) are counted once - the best single print let one odd print win (sure-wrong 3 -> 1)
 const DUP = 0.99;
 const TOP = 2;
+// "Ikke X?" (0.26): the corrected face is kept as one of X's negatives. A face this close to one of them is never X - on
+// SFace's scale 0.6 is far above the same person (~0.41): the same face again, in about the same light. Closer to the
+// negative than to X's own prints, and at the threshold or above (the same person as the corrected face), also blocks X
+const NEG_SAME = 0.6;
+// several frames of one person (0.26, voteMatch): the winner's mean score over all frames must lead the next name's by this
+const VOTE_MARGIN = 0.04;
 
 /** An RGB picture (SIZE x SIZE, bytes) as YuNet's input: BGR, 0-255, channels first. */
 function yunetInput(rgb) {
@@ -173,6 +179,7 @@ function matchPrint(print, bank, same = SAME, band = MAYBE_BAND, opts = {}) {
   for (const [name, prints] of Object.entries(bank || {})) {
     if (!prints || !prints.length) continue;
     const r = personScore(print, prints);
+    if (negBlocked(print, (opts.neg || {})[name], r.score, same)) continue;  // ("Ikke X?" said about a face like this one)
     if (!best || r.score > best.cosine) best = { name, cosine: r.score, n: r.n };
   }
   if (!best) return null;
@@ -182,6 +189,57 @@ function matchPrint(print, bank, same = SAME, band = MAYBE_BAND, opts = {}) {
   const why = c < same ? "under" : opts.score !== undefined && !(Number(opts.score) >= SURE_SCORE) ? "low_score" : best.n < 2 ? "one_print" : null;
   const out = { name: best.name, cosine: c, confidence: Math.round(conf * 100) / 100, maybe: !!why, prints: best.n };
   if (why && why !== "under") { out.why = why; out.confidence = Math.min(out.confidence, 0.49); }
+  return out;
+}
+
+/** Is X ruled out for this face by one of X's negatives (see NEG_SAME)? own: the face's score for X's own prints. */
+function negBlocked(print, negs, own, same = SAME) {
+  for (const n of negs || []) {
+    const c = cosine(print, n);
+    if (c >= NEG_SAME || (c >= same && c > own)) return true;
+  }
+  return false;
+}
+
+/** Every person's score for one print ({name: score}), those ruled out by a negative left out. */
+function scoreAll(print, bank, same = SAME, neg = {}) {
+  const out = {};
+  for (const [name, prints] of Object.entries(bank || {})) {
+    if (!prints || !prints.length) continue;
+    const s = personScore(print, prints).score;
+    if (!negBlocked(print, (neg || {})[name], s, same)) out[name] = s;
+  }
+  return out;
+}
+
+/**
+ * Several frames of one person (one track in a clip, the same face seen again - on other cameras too): one answer, not the
+ * best single frame (0.26: one odd frame named the whole visit). frames: [{print, score: YuNet, same: that camera's
+ * threshold}]. Each frame votes for its own best name (matchPrint: every gate of 0.25.2 kept per frame); the name on the most
+ * frames wins, a tie by the sum of their scores. Sure only when it leads clearly: at least twice the frames of the next
+ * name, its mean score over ALL frames VOTE_MARGIN above the next name's, and one of its own frames sure on its own (YuNet
+ * >= SURE_SCORE, two prints). Else "maybe" (why: "vote" - two names close, or one strong frame against several); no frame
+ * near anyone: null. -> like matchPrint, plus frames (voting) and agree (frames for the winner)
+ */
+function voteMatch(frames, bank, band = MAYBE_BAND, opts = {}) {
+  const rows = (frames || []).filter((f) => f && Array.isArray(f.print)).map((f) => {
+    const same = f.same || SAME;
+    return { m: matchPrint(f.print, bank, same, band, { score: f.score, neg: opts.neg }), all: scoreAll(f.print, bank, same, opts.neg) };
+  });
+  const votes = rows.filter((r) => r.m);
+  if (!votes.length) return null;
+  const tally = new Map();
+  for (const { m } of votes) {
+    const t = tally.get(m.name) || { name: m.name, n: 0, sum: 0, conf: 0, sure: false, prints: m.prints, why: null };
+    t.n += 1; t.sum += m.cosine; t.conf += m.confidence; t.sure = t.sure || !m.maybe; t.why = t.why || m.why || null;
+    tally.set(m.name, t);
+  }
+  const [a, b] = [...tally.values()].sort((x, y) => y.n - x.n || y.sum - x.sum);
+  const mean = (name) => rows.reduce((s, r) => s + Math.max(0, r.all[name] ?? 0), 0) / rows.length;
+  const clear = !b || (a.n >= 2 * b.n && mean(a.name) - mean(b.name) >= VOTE_MARGIN);
+  const out = { name: a.name, cosine: Math.round((a.sum / a.n) * 1e5) / 1e5, confidence: Math.round((a.conf / a.n) * 100) / 100,
+                maybe: !(a.sure && clear), prints: a.prints, frames: votes.length, agree: a.n };
+  if (out.maybe) { out.why = clear ? a.why || "under" : "vote"; out.confidence = Math.min(out.confidence, 0.49); }
   return out;
 }
 
@@ -198,5 +256,6 @@ function fullCrop(box, margin = 0) {
   return `crop=w='min(${k(cw)},iw-${k(cx)})':h='min(${k(ch)},ih-${k(cy)})':x='${k(cx)}':y='${k(cy)}'`;
 }
 
-module.exports = { SIZE, TEMPLATE, SAME, OLD_SAME, FACE_MODEL, MAYBE_BAND, SURE_SCORE, LEARN_SCORE, LEARN_NORM, DUP, TOP, yunetInput, decodeYunet, nms,
-                   similarity, alignToSface, normalize, rawNorm, learnable, poorWhy, dedupe, personScore, cosine, matchPrint, fullCrop };
+module.exports = { SIZE, TEMPLATE, SAME, OLD_SAME, FACE_MODEL, MAYBE_BAND, SURE_SCORE, LEARN_SCORE, LEARN_NORM, DUP, TOP, NEG_SAME, VOTE_MARGIN,
+                   yunetInput, decodeYunet, nms, similarity, alignToSface, normalize, rawNorm, learnable, poorWhy, dedupe, personScore, cosine,
+                   matchPrint, negBlocked, scoreAll, voteMatch, fullCrop };

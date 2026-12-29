@@ -13,7 +13,8 @@
  * (Eufy's counts as 0.9). A match just under the threshold (within 0.1) is "maybe <name>". No name: unknown person.
  */
 const { spawn } = require("node:child_process");
-const { matchPrint, cosine, SAME, OLD_SAME, learnable, poorWhy, fullCrop } = require("./faceprint");
+const { matchPrint, voteMatch, personScore, negBlocked, cosine, SAME, OLD_SAME, SURE_SCORE, learnable, poorWhy, fullCrop,
+        MAYBE_BAND: NEAR } = require("./faceprint");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -26,6 +27,36 @@ const EUFY_PIC_SURE = 0.5;  // Eufy's picture this close to a face: safe to lear
 const THUMB = 160;  // px: a learnt face's picture (the gallery, and a print made again from it); 96 before 0.25 - still read
 const MAYBE_BAND = 0.1;
 const MIN_FACE = 60;  // px wide in the 640 picture: smaller (far away, blurred at night) isn't recognised nor taught
+// Eufy's name on a single person learnt from (0.26: more often than once a day - but only a clear face, see autoTeach)
+const EUFY_PER_DAY = 4;
+const EUFY_GAP = 3600e3;  // ms between two of them per person
+// each camera's own threshold, learnt from the owner's corrections (0.26): the built-in threshold stays the base, a camera
+// moves only a little from it - "Ikke X?" on its face a step stricter, a name added by hand that its face just missed
+// half a step milder (a wrong name is worse than a missed one, so milder is smaller and capped lower) - and the offset
+// halves every CAM_HALF without new corrections (a camera moved or got cleaned: it shouldn't stay off forever)
+const CAM_UP = 0.01, CAM_DOWN = 0.005, CAM_MAX_UP = 0.05, CAM_MAX_DOWN = 0.03;
+const CAM_HALF = 30 * 86400e3;
+
+/** The person box's IoU - boxes as [y0, x0, y1, x1] (0..1), as the tracks keep them (visits.js). */
+function boxIou(a, b) {
+  const iy = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])), ix = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  const u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - iy * ix;
+  return u > 0 ? (iy * ix) / u : 0;
+}
+
+/**
+ * The person track a face's spot lies on ("<clip>#<i>") - the rule visits.personTracksView ties a name to a track by: the
+ * same clip, about the same second, the boxes overlapping. -> null when none.
+ */
+function trackKey(ptracks, spot) {
+  if (!spot || !spot.file || !Array.isArray(spot.box)) return null;
+  for (const c of ptracks || []) {
+    if (!String(spot.file).startsWith(`${c.clip}-`)) continue;
+    const i = (c.tracks || []).findIndex((t) => (t.path || []).some((p) => Math.abs(p.t - spot.t) < 0.13 && boxIou(p.box, spot.box) > 0.5));
+    if (i >= 0) return `${c.clip}#${i}`;
+  }
+  return null;
+}
 
 /** Eufy's person name: a real one, or null ("Unknown", empty). */
 function eufyName(n) {
@@ -120,6 +151,8 @@ class Faces {
     this.clipFace = clipFace;  // (clip file, crop out) -> {print, size} | null: a face from the clip's whole frames (the fallback)
     this.printer = printer;  // crop file -> {print, score, size} | null (the built-in engine: YuNet + SFace)
     this.bank = bank;        // FaceBank: the taught people's prints
+    this.tracksOf = null;    // (visit) -> its person tracks (visits' ptracks): a face's frames voted on per track
+    this._fid = 0;
     this.ffmpeg = ffmpeg;
     this.fetch = fetchFn;
     this._crop = cropFn;
@@ -157,7 +190,8 @@ class Faces {
   }
 
   /** A face found on the visit: its crop and (built-in) print kept together - so the one tapped is the one taught. */
-  _push(v, crop, print, front = false, size = 0, matched = null, score = 0, spot = null, norm = 0) {
+  _push(v, crop, print, front = false, size = 0, matched = null, score = 0, spot = null, norm = 0, sn = null) {
+    this._last = null;  // (the face this one is - new, or the one it was merged into: its frame votes with it)
     if (v.faces.some((f) => f.crop === crop)) return false;
     // the same person seen twice (two clips, the person box and the whole frame): one face - the larger kept
     if (print) {
@@ -166,18 +200,127 @@ class Faces {
         if (size > (same.size || 0)) { same.crop = crop; same.print = print; same.size = size; same.score = score || same.score || 0; same.norm = norm || same.norm || 0; }
         if (matched && !same.matched) same.matched = matched;
         if (spot) same.spots = [...(same.spots || []), spot].slice(-8);
+        this._last = same;
         return false;
       }
     }
     // spots: where this face's person box was ({clip file, t: the second, box}) - ties the name to its track (spotsOf)
-    const f = { crop, print: print || null, size: size || 0, matched: matched || null, score: score || 0, norm: norm || 0, eufy: null, spots: spot ? [spot] : [] };
+    // id: stays while its crop may be swapped for a larger one; sn: its camera (that camera's own threshold)
+    const f = { id: ++this._fid, crop, print: print || null, size: size || 0, matched: matched || null, score: score || 0, norm: norm || 0, eufy: null,
+                spots: spot ? [spot] : [], sn: sn || null };
+    this._last = f;
     if (front) { v.faces.unshift(f); v.crops.unshift(crop); if (print) v.prints.unshift(print); }
     else { v.faces.push(f); v.crops.push(crop); if (print) v.prints.push(print); }
     return true;
   }
 
-  /** A print against the taught people, its face's YuNet score included (under 0.85: at most "maybe"). */
-  _match(print, score) { return matchPrint(print, this.bank.people, this.cfg.builtin_threshold, undefined, { score: score || 0 }); }
+  /**
+   * A print against the taught people, its face's YuNet score included (under 0.85: at most "maybe"), at its camera's own
+   * threshold, the owner's "Ikke X?" faces ruling X out.
+   */
+  _match(print, score, sn = null) {
+    return matchPrint(print, this.bank.people, this._thr(sn), undefined, { score: score || 0, neg: this._neg() });
+  }
+
+  _neg() { return this.bank && this.bank.negPrints ? this.bank.negPrints() : {}; }
+
+  now() { return Date.now(); }
+
+  /** A camera's sure threshold: the built-in threshold (the setting) and the camera's learnt offset. */
+  _thr(sn) { return this.cfg.builtin_threshold + (sn ? this.camOffset(sn) : 0); }
+
+  _cams() {
+    if (!this._camOff) {
+      this._camOff = {};
+      if (this.dataDir) { try { this._camOff = JSON.parse(fs.readFileSync(path.join(this.dataDir, "face_cameras.json"), "utf8")) || {}; } catch (_e) { /* none yet */ } }
+    }
+    return this._camOff;
+  }
+
+  /** A camera's offset now: what was learnt, halved every CAM_HALF since. */
+  camOffset(sn, now = this.now()) {
+    const c = this._cams()[sn];
+    if (!c || !Number.isFinite(c.off)) return 0;
+    return c.off * Math.pow(0.5, Math.max(0, now - (c.at || now)) / CAM_HALF);
+  }
+
+  /** One correction's step on a camera (+ stricter, - milder), within the caps; kept on disk. */
+  _camStep(sn, d, now = this.now()) {
+    if (!sn) return 0;
+    const off = Math.round(Math.min(CAM_MAX_UP, Math.max(-CAM_MAX_DOWN, this.camOffset(sn, now) + d)) * 1e4) / 1e4;
+    this._cams()[sn] = { off, at: now };
+    if (this.dataDir) {
+      const f = path.join(this.dataDir, "face_cameras.json");
+      try { fs.writeFileSync(`${f}.tmp`, JSON.stringify(this._camOff)); fs.renameSync(`${f}.tmp`, f); } catch (_e) { /* memory */ }
+    }
+    return off;
+  }
+
+  /** Every camera's offset now (3 decimals; the add-on's state) - {sn: offset}. */
+  cameraOffsets(now = this.now()) {
+    const out = {};
+    for (const sn of Object.keys(this._cams())) { const o = Math.round(this.camOffset(sn, now) * 1000) / 1000; if (o) out[sn] = o; }
+    return out;
+  }
+
+  /**
+   * Was this face a near miss for `name`: a clear face (YuNet >= SURE_SCORE) whose score for them came just under its
+   * camera's threshold (within the maybe band) - and none of their "Ikke" faces rules it out.
+   */
+  _nearMiss(f, name) {
+    if (!f || !f.print || !f.sn || !this.bank || !(Number(f.score) >= SURE_SCORE)) return false;
+    const prints = this.bank.people[name];
+    if (!prints || !prints.length) return false;
+    const s = personScore(f.print, prints).score, thr = this._thr(f.sn);
+    return s < thr && s >= thr - NEAR && !negBlocked(f.print, this._neg()[name], s, thr);
+  }
+
+  /**
+   * A name added by hand on a visit (no face tapped): each camera whose unnamed face just missed them gets a little milder.
+   * No such face: nothing changes. -> the cameras moved
+   */
+  nearMiss(visit, name) {
+    const v = this.byVisit.get(visit);
+    if (!v || !name) return [];
+    const cams = new Set(this._usable(v).filter((f) => !f.name && !f.matched && this._nearMiss(f, name)).map((f) => f.sn));
+    for (const sn of cams) this._camStep(sn, -CAM_DOWN);
+    return [...cams];
+  }
+
+  /**
+   * The visit's built-in answers voted per person (0.26): every frame of one person - the same track in a clip, or the
+   * same face seen again (merged in _push) - gives one answer (faceprint.voteMatch), not each frame its own. Made again
+   * each time from the prints kept, so an "Ikke X?" or a camera's new threshold counts at once. Each face carries its
+   * group's sure name (matched). Older matches without a print (and CompreFace's answers) stay as they were.
+   */
+  _voted(visit, v) {
+    const ms = v.matches || [];
+    if (!this.bank || !ms.some((m) => m.print)) return ms;
+    const tracks = (this.tracksOf && this.tracksOf(visit)) || [];
+    const up = new Map();
+    const root = (k) => { if (!up.has(k)) up.set(k, k); while (up.get(k) !== k) k = up.get(k); return k; };
+    for (const m of ms) {
+      if (!m.print) continue;
+      const t = trackKey(tracks, m.spot), a = root(`f${m.fid}`);
+      if (t) { const b = root(`t${t}`); if (a !== b) up.set(b, a); }
+    }
+    const groups = new Map(), out = [];
+    for (const m of ms) {
+      if (!m.print) { out.push(m); continue; }
+      const g = root(`f${m.fid}`);
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(m);
+    }
+    for (const list of groups.values()) {
+      const b = list.length === 1 ? this._match(list[0].print, list[0].q, list[0].sn)
+        : voteMatch(list.map((m) => ({ print: m.print, score: m.q || 0, same: this._thr(m.sn) })), this.bank.people, undefined, { neg: this._neg() });
+      out.push({ ...list[0], builtin: b });
+      for (const m of list.slice(1)) if (m.cf !== undefined) out.push({ cf: m.cf, crop: m.crop });
+      const sure = this._sure(v, b), fids = new Set(list.map((m) => m.fid));
+      for (const f of v.faces) if (fids.has(f.id)) f.matched = sure;
+    }
+    return out;
+  }
 
   /** The sure name of a match on this visit - none when the body said it is someone else (veto). */
   _sure(v, m) { return m && !m.maybe && !((v && v.veto) || []).includes(m.name) ? m.name : null; }
@@ -206,11 +349,17 @@ class Faces {
     let n = 0;
     for (const f of found || []) {
       if (f.size < MIN_FACE) { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } continue; }
-      const m = this._match(f.print, f.score);
-      if (this._push(v, path.basename(f.crop, ".jpg"), f.print, false, f.size, this._sure(v, m), f.score || 0, null, f.norm || 0)) {
-        v.matches.push({ builtin: m, crop: path.basename(f.crop, ".jpg") });
+      const m = this._match(f.print, f.score, sn);
+      const crop = path.basename(f.crop, ".jpg");
+      const vote = { builtin: m, crop, print: f.print, q: f.score || 0, sn: sn || null };  // (its frame, for the vote: _voted)
+      if (this._push(v, crop, f.print, false, f.size, this._sure(v, m), f.score || 0, null, f.norm || 0, sn)) {
+        v.matches.push({ ...vote, fid: this._last.id });
         n += 1;
-      } else { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } }
+      } else {
+        // the same person as a face already here: not a face of its own, but its frame still votes with that face
+        if (this._last && this._last.id) v.matches.push({ ...vote, fid: this._last.id });
+        try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ }
+      }
     }
     return n;
   }
@@ -323,13 +472,18 @@ class Faces {
           size = fp.size;
           score = fp.score || 0;
           norm = fp.norm || 0;
-          r.builtin = this._match(fp.print, score);
+          r.builtin = this._match(fp.print, score, sn);
         }
       }
       const spot = h.box && h.frame != null ? { file: h.file, t: h.frame, box: [...h.box] } : null;
-      if (!this._push(v, name, print, false, size, this._sure(v, r.builtin), score, spot, norm) && print) {
-        continue;  // (the same person as a face already on this visit: not counted twice)
+      // (its frame kept for the vote: the print, YuNet's score, the camera and where the person was - _voted)
+      if (print) Object.assign(r, { print, q: score, sn: sn || null, spot });
+      if (!this._push(v, name, print, false, size, this._sure(v, r.builtin), score, spot, norm, sn) && print) {
+        // the same person as a face already on this visit: not counted twice - but this frame votes with that face
+        if (this._last && this._last.id) v.matches.push({ ...r, fid: this._last.id });
+        continue;
       }
+      if (print && this._last) r.fid = this._last.id;
       if (this.useCf()) r.cf = await this.recognize(out);
       if (r.cf && r.cf.name && !r.cf.maybe) {
         const fc = v.faces.find((f) => f.crop === name);
@@ -369,8 +523,9 @@ class Faces {
     if (fp.size < MIN_FACE) { why("too small", fp.size); return false; }
     if (!out || !fs.existsSync(out)) { why("found, but its picture couldn't be kept", fp.size); return false; }
     const v = this._v(visit);
-    this._push(v, name, fp.print, true, fp.size, null, fp.score || 0, null, fp.norm || 0);
-    if (this.useBuiltin()) v.matches.push({ builtin: this._match(fp.print, fp.score), crop: name });
+    this._push(v, name, fp.print, true, fp.size, null, fp.score || 0, null, fp.norm || 0, sn);
+    const fid = this._last ? this._last.id : null;
+    if (this.useBuiltin()) v.matches.push({ builtin: this._match(fp.print, fp.score, sn), crop: name, ...(fp.print && fid ? { print: fp.print, q: fp.score || 0, sn: sn || null, fid } : {}) });
     why("found", fp.size);
     return true;
   }
@@ -386,8 +541,20 @@ class Faces {
     const mine = this.bank.people[name] || [];
     if (mine.length >= max) return false;
     if (mine.some((p) => cosine(p, fp.print) > 0.95)) return false;  // (the same picture again)
+    if (!this._eufyMayTeach(name, fp)) return false;
     this.bank.add(name, fp.print, { source: "eufy", score: fp.score, norm: fp.norm, full: true });
     return true;
+  }
+
+  /**
+   * Eufy's name may be learnt from this face: never when the face is already surely someone else (Eufy can be wrong too),
+   * nor when it is one the owner said isn't them ("Ikke X?").
+   */
+  _eufyMayTeach(name, face) {
+    const m = this._match(face.print, face.score, face.sn);
+    if (m && !m.maybe && m.name !== name) return false;
+    const own = this.bank.people[name] ? personScore(face.print, this.bank.people[name]).score : -1;
+    return !negBlocked(face.print, this._neg()[name], own, this._thr(face.sn));
   }
 
   /** Forget a person in the built-in engine (their prints). */
@@ -396,7 +563,7 @@ class Faces {
   people(visit) {
     const v = this.byVisit.get(visit);
     if (!v) return [];
-    const out = combine(v.eufy, v.matches);
+    const out = combine(v.eufy, this._voted(visit, v));
     // the body said someone else (veto): the face's own name is only "maybe" on this visit
     for (const p of out) if (p.name && p.source === "builtin" && (v.veto || []).includes(p.name)) { p.maybe = true; p.vetoed = true; p.confidence = Math.min(p.confidence, 0.49); }
     // Eufy named someone, but not which of several faces: shown as "Eufy: Bo – hvilket ansigt?", the faces still open
@@ -470,7 +637,8 @@ class Faces {
 
   /**
    * Learn from Eufy when it's safe (see place): the face taught to the built-in engine under Eufy's name, marked as Eufy's -
-   * at most once a day per person, only a large, clear face. "Ikke X?" takes it back like any teach. -> taught names
+   * only a large, clear face (the quality gate), at most EUFY_PER_DAY a day per person and EUFY_GAP apart (0.26: once a day
+   * learnt too slowly), never a face that is surely someone else. "Ikke X?" takes it back like any teach. -> taught names
    */
   autoTeach(visit, list, { now = Date.now() } = {}) {
     if (!this.bank || !this.useBuiltin()) return [];
@@ -479,14 +647,18 @@ class Faces {
     const out = [], refine = [];
     for (const { name, face } of list || []) {
       if (!face || !face.print || (face.size || 0) < MIN_FACE || !learnable(face)) continue;
-      if (this._auto[name] === day) continue;
+      // (before 0.26 the day of the one teach was kept: taken as one an hour ago)
+      const was = this._auto[name];
+      const times = (Array.isArray(was) ? was : was === day ? [now - EUFY_GAP] : []).filter((t) => new Date(t).toDateString() === day);
+      if (times.length >= EUFY_PER_DAY || times.some((t) => now - t < EUFY_GAP)) continue;
       if ((this.bank.meta[name] || []).some((m) => m.visit === visit)) continue;
+      if (!this._eufyMayTeach(name, face)) continue;
       const id = this.bank.add(name, face.print, { visit, source: "eufy", score: face.score, norm: face.norm, full: false });
       // then made again from its full-resolution crop (in the background): that print replaces it - or, when the full
       // picture shows a poor face after all, it is taken out again
       refine.push(this._refine(name, id, this.store.file(face.crop, "jpg")));
       face.name = name;
-      this._auto[name] = day;
+      this._auto[name] = [...times, now];
       out.push(name);
     }
     if (out.length) this._saveAuto();
@@ -572,7 +744,7 @@ class Faces {
    * teach_face: one of the visit's faces (the one tapped - `faceIndex` in facesOf, else the best) taught to the built-in
    * engine (its print, remembering this visit, with a small picture for the person's gallery) and to CompreFace when set.
    */
-  async teach(visit, name, bestHits, clipFiles = [], faceIndex = null) {
+  async teach(visit, name, bestHits, clipFiles = [], faceIndex = null, { mild = true } = {}) {
     const builtin = !!(this.printer && this.bank), cf = !!(this.cfg.url && this.cfg.key);
     if (!builtin && !cf) throw new Error("no face engine is set up");
     const v = this._v(visit);
@@ -592,10 +764,14 @@ class Faces {
     const usable = this._usable(v);
     if (!usable.length) throw Object.assign(new Error("no face found in the clip"), { code: "no_face" });
     const face = (faceIndex !== null && faceIndex !== undefined && usable[Number(faceIndex)]) || usable.find((f) => !f.name) || usable[0];
-    face.name = String(name).trim().slice(0, 60) || null;  // (each face teaches only its own name)
-    const file = this.store.file(face.crop, "jpg");
     const subject = String(name).trim().slice(0, 60);
+    // its camera just missed them (0.26): a little milder there - looked at before the face itself is learnt
+    if (mild && subject && (!face.matched || face.matched === subject) && this._nearMiss(face, subject)) this._camStep(face.sn, -CAM_DOWN);
+    face.name = subject || null;  // (each face teaches only its own name)
+    const file = this.store.file(face.crop, "jpg");
     if (!subject) throw new Error("no name");
+    // they said "Ikke <name>?" about this visit's face before, and now it is them after all: that negative goes
+    if (this.bank && this.bank.removeNegativesFrom) this.bank.removeNegativesFrom(visit, subject);
     const taught = { subject, builtin: false, compreface: false };
     if (builtin && face.print) {
       // the quality gate: a poor face (turned, blurred - or no face at all) names the visit but is never learnt
@@ -636,9 +812,21 @@ class Faces {
     const face = (faceIndex !== null && faceIndex !== undefined && usable[Number(faceIndex)]) || usable.find((f) => f.name === from);
     if (face) face.name = null;
     if (face && faceIndex === null) faceIndex = usable.indexOf(face);
+    // remembered (0.26): this face is not `from` - a face like it never becomes them again; and when our own engine had
+    // put them on it (at least "maybe", at its camera's threshold), that camera gets a little stricter. No face: nothing
+    const nf = face || usable.find((f) => f.matched === from || f.eufy === from);
+    let negative = null;
+    if (from && nf && nf.print && this.bank && this.bank.addNegative) {
+      const own = this.bank.people[from] ? personScore(nf.print, this.bank.people[from]).score : -1;
+      if (nf.sn && own >= this._thr(nf.sn) - NEAR) this._camStep(nf.sn, CAM_UP);
+      negative = this.bank.addNegative(from, nf.print, { visit, sn: nf.sn });
+      await this._thumb(this.store.file(nf.crop, "jpg"), this.bank.thumb(negative));
+      if (nf.matched === from) nf.matched = null;
+    }
     let taught = null;
-    if (to) taught = await this.teach(visit, to, bestHits, clipFiles, faceIndex);
-    return { removed, taught };
+    // (the right name taught to a face that wrongly had another: that's no near miss - no milder camera)
+    if (to) taught = await this.teach(visit, to, bestHits, clipFiles, faceIndex, { mild: false });
+    return { removed, taught, ...(negative ? { negative } : {}) };
   }
 
   /**
@@ -685,4 +873,5 @@ class Faces {
   }
 }
 
-module.exports = { Faces, builtinThreshold, combine, cropResult, cfMatch, eufyName, pickCrops, EUFY_CONFIDENCE, MAX_CROPS, MAX_FACES, MIN_FACE, THUMB };
+module.exports = { Faces, builtinThreshold, combine, cropResult, cfMatch, eufyName, pickCrops, trackKey, EUFY_CONFIDENCE, MAX_CROPS, MAX_FACES, MIN_FACE, THUMB,
+                   EUFY_PER_DAY, EUFY_GAP, CAM_UP, CAM_DOWN, CAM_MAX_UP, CAM_MAX_DOWN, CAM_HALF };

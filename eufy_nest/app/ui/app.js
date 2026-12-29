@@ -46,6 +46,7 @@ const T = {
     notX: "Ikke {n}?", pickFace: "Tryk på ansigtet – så navnet:", unknownBtn: "Ukendt",
     correctTxt: "Det, der blev lært om {n} fra dette besøg, fjernes. Vælg det rigtige navn.", corrected: "Rettet – ikke {n}",
     delPrintAsk: "Slette dette billede? Det, der blev lært fra det, glemmes.",
+    notFaces: "Rettet: ikke {n}", delNegAsk: "Fortryde denne rettelse? Ansigtet kan så igen blive genkendt som denne person.",
     noFaceHere: "Der er intet tydeligt ansigt fra dette besøg – navnet sættes på besøget, men ansigtet læres ikke.",
     namedOnly: "Sat til {n} – ansigtet kunne ikke læres fra dette besøg",
     visitGone: "Besøget findes ikke længere.", delVisit: "Slet besøget", clipDeleted: "Klippet er slettet.",
@@ -177,6 +178,7 @@ const T = {
     notX: "Not {n}?", pickFace: "Tap the face – then the name:", unknownBtn: "Unknown",
     correctTxt: "What was learnt about {n} from this visit is removed. Pick the right name.", corrected: "Corrected – not {n}",
     delPrintAsk: "Delete this picture? What was learnt from it is forgotten.",
+    notFaces: "Corrected: not {n}", delNegAsk: "Undo this correction? The face may be recognised as this person again.",
     noFaceHere: "There's no clear face from this visit – the name is put on the visit, but the face isn't learnt.",
     namedOnly: "Set to {n} – the face couldn't be learnt from this visit",
     visitGone: "That visit is no longer there.", delVisit: "Delete visit", clipDeleted: "The clip has been deleted.",
@@ -713,11 +715,13 @@ let personDay = 0;
 function openPerson(n) {
   const st = personStats(n), pres = presenceText(n);
   const gal = ((S.people.gallery || {})[n] || []).filter((g) => g.picture);
+  const negs = ((S.people.negatives || {})[n] || []).filter((g) => g.picture);  // ("Ikke X?": × takes the correction back)
   const visits = S.visits.filter((v) => (v.people || []).some((p) => p.name === n && !p.maybe)).slice(0, 5);
   $("#sheet").innerHTML = `<div class="panel"><div class="row" style="gap:14px">${avatar(n, true)}<div class="grow"><h3 style="margin:0">${esc(n)}</h3>
       ${pres ? `<div class="muted small">${esc(pres)}</div>` : ""}<div class="muted small">${fmt(t.learnt, { n: st.total, d: st.day, nt: st.night })}</div></div></div>
     ${st.nudge ? `<p class="nudge">${st.nudge}</p>` : ""}
     <h2>${t.learntFaces}</h2>${gal.length ? `<div class="gallery">${gal.map((g) => `<span class="thumb"><img alt="" loading="lazy" src="api/learnt/${esc(g.id)}.jpg"><button class="x" data-delprint="${esc(g.id)}" data-pname="${esc(n)}" aria-label="${t.remove}">×</button></span>`).join("")}</div>` : `<p class="muted small">${t.noFacesYet}</p>`}
+    ${negs.length ? `<h2>${fmt(t.notFaces, { n })}</h2><div class="gallery">${negs.map((g) => `<span class="thumb"><img alt="" loading="lazy" src="api/learnt/${esc(g.id)}.jpg"><button class="x" data-delneg="${esc(g.id)}" data-pname="${esc(n)}" aria-label="${t.remove}">×</button></span>`).join("")}</div>` : ""}
     <div class="actions"><label class="btn upload">${t.addPhoto}<input type="file" accept="image/*" multiple data-photo="${esc(n)}" hidden></label>
       <button data-rename="${esc(n)}">${t.rename}</button><button class="danger" data-forget="${esc(n)}">${t.removePerson}</button></div>
     <h2>${t.tl.title}</h2><div id="tlbox">${timelineHtml(n, personDay)}</div>
@@ -1361,6 +1365,11 @@ document.addEventListener("click", async (ev) => {
   if (d.delprint) {
     if (!confirm(t.delPrintAsk)) return;
     await act("delete_print", { name: d.pname, id: d.delprint });
+    return;
+  }
+  if (d.delneg) {
+    if (!confirm(t.delNegAsk)) return;
+    await act("delete_negative", { name: d.pname, id: d.delneg });
     return;
   }
   if (d.cam) { openCam(d.cam); return; }

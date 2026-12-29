@@ -64,7 +64,7 @@ test("still ambiguous: no guess - 'Eufy: Bo – which face?' and 'Who is it?' st
   assert.equal(s.faces.teachable("v1"), true);
 });
 
-test("a single person named by Eufy: learnt automatically (marked Eufy's), once a day per person; 'Not Bo?' undoes it", () => {
+test("a single person named by Eufy: learnt automatically (marked Eufy's), not again within the hour; 'Not Bo?' undoes it", () => {
   const s = setup([31]);
   s.faces.eufy("v1", null, "Bo");
   const r = s.faces.place("v1", { persons: 1 });
@@ -77,7 +77,7 @@ test("a single person named by Eufy: learnt automatically (marked Eufy's), once 
   fs.writeFileSync(s.store.file("c2-face", "jpg"), "jpg");
   s.faces._push(v2, "c2-face", print(31, 0.03), false, 120, null, 0.95, null, 9);
   s.faces.eufy("v2", null, "Bo");
-  assert.deepEqual(s.faces.autoTeach("v2", s.faces.place("v2", { persons: 1 }).teach), [], "at most once a day");
+  assert.deepEqual(s.faces.autoTeach("v2", s.faces.place("v2", { persons: 1 }).teach), [], "not again within the hour (0.26: up to 4 a day)");
   assert.equal(s.bank.removeFrom("v1", "Bo"), 1, "'Ikke Bo?' takes it back like any teach");
 });
 

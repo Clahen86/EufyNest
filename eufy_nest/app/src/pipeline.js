@@ -12,6 +12,8 @@ const { countAcross, clipPeople } = require("./across");
 const { crowdOf, trackNames, FACE_SOURCES } = require("./visits");
 
 const MAX_EVENT_MS = 60e3;
+const PLATE_CARS = 3;    // the cars of one clip whose plates are tried, largest first
+const SURE_PLATE = 0.6;  // a read this sure (2+ frames agreeing) ends the search - no further car is tried
 const FRESH_SLACK_MS = 2e3;  // a snapshot this much before the visit's start still counts as its own (clocks, Eufy's timing)  // an event whose end Eufy never tells is taken as ended after this
 
 class Pipeline {
@@ -135,6 +137,7 @@ class Pipeline {
   _parkedCar(sn, res, still) {
     const car = res && res.labels && res.labels.car;
     if (!car || !car.box) return false;
+    if (Array.isArray(res.cars) && res.cars.length) return this._parkedCars(sn, res, still);
     const { carMotion, iou } = require("./tracks");
     const now = this.now();
     const spots = (this._spots.get(sn) || []).filter((x) => now - x.at < 24 * 3600e3);
@@ -153,17 +156,51 @@ class Pipeline {
   }
 
   /**
+   * The same for every car of a clip (detect's `cars`), each judged within its own view of the camera - the camera
+   * switching from close to wide made a parked car's box shrink, read as "left" (a false "drove"). Spots are kept per
+   * view: the parked car's box in each view is its own spot. The parked cars leave `res.cars`; when the largest car was
+   * one of them, the largest car still there becomes the visit's car. -> true when every car only stood parked.
+   */
+  _parkedCars(sn, res, still) {
+    const { iou } = require("./tracks");
+    const now = this.now();
+    let spots = (this._spots.get(sn) || []).filter((x) => now - x.at < 24 * 3600e3);
+    const keep = [], parked = [];
+    for (const c of res.cars) {
+      const here = spots.find((x) => iou(x.box, c.box) > 0.6);
+      const motion = still ? null : c.motion;
+      if (motion === "left" || motion === "arrived") { spots = spots.filter((x) => x !== here); keep.push(c); continue; }
+      if (motion === "parked" || (!motion && here)) {
+        if (here) here.at = now; else spots.push({ box: [...c.box], at: now });
+        parked.push(c);
+      } else keep.push(c);
+    }
+    this._spots.set(sn, spots.slice(-8));  // (two views: twice the spots of before)
+    res.cars = keep;
+    if (!keep.length) return true;
+    const car = res.labels.car;
+    if (parked.some((c) => c.box === car.box || iou(c.box, car.box) > 0.9)) {
+      const c = keep[0];
+      res.labels.car = { label: "car", score: c.score, area: c.area, box: c.box, frame: c.frame };
+    }
+    return false;
+  }
+
+  /**
    * Who drove the car: a saved car that leaves during the clip (seen, then gone - or shrinking away) gets the person seen
    * in the same visit (a sure name; else the "sandsynligvis" one), or on the same camera just before (10 minutes).
    * -> the visit's `drove` {plate, names, maybe, at} ("Bo kørte Familiebilen 08.12").
    */
   _drove(v, clip, res) {
     const { carMotion } = require("./tracks");
-    if (carMotion(res.carFrames) !== "left") return;
+    // (detect's cars: each judged within its own view - the camera's switch to wide is no car leaving)
+    const gone = Array.isArray(res.cars) ? res.cars.find((c) => c.motion === "left") : null;
+    if (Array.isArray(res.cars) ? !gone : carMotion(res.carFrames) !== "left") return;
     const ctx = this.context ? this.context() : {};
     const plate = (v.cars || []).map((c) => c.plate).find((p) => p && (ctx.saved || []).includes(p));
     if (!plate) return;
-    const at = (clip.start || v.start) + Math.max(0, res.carFrames.findIndex((b, i) => b && !res.carFrames.slice(i + 1).some(Boolean))) * 1000;
+    const at = (clip.start || v.start) + (gone ? Math.round(gone.gone * 1000)
+      : Math.max(0, res.carFrames.findIndex((b, i) => b && !res.carFrames.slice(i + 1).some(Boolean))) * 1000);
     const pick = (people) => {
       const sure = [...new Set((people || []).filter((p) => p.name && !p.maybe).map((p) => p.name))];
       if (sure.length) return { names: sure, maybe: false };
@@ -354,9 +391,23 @@ class Pipeline {
    * to a saved plate one character away. Unreadable: "a car, plate unknown" with its colour (so a saved car of that colour
    * can be suggested). The plate's text stays in memory.
    */
-  async _plate(v, sn, file, car, still, clip = null) {
+  async _plate(v, sn, file, car, still, clip = null, cars = null) {
     const ctx = this.context ? this.context() : {};
-    let read = aggregate(await this.detector.readPlates(file, still ? 0 : car.frame, car.box), 4, 10, ctx.country);
+    // every car of the clip, largest first (detect's cars - the largest alone was a parked car beside the camera, seen
+    // from the side, while another car's plate was readable in the same frames); a car only seen cut off by the picture's
+    // edge is skipped while there is a whole one. At most PLATE_CARS, until one read is sure.
+    let list = cars && cars.length ? cars : [car];
+    const whole = list.filter((c) => !c.cut);
+    list = (whole.length ? whole : list.slice(0, 1)).slice(0, PLATE_CARS);
+    let read = null, used = list[0];
+    for (const c of list) {
+      const view = still || c.from == null ? {} : { from: c.from, to: c.to };  // (its own view's frames only)
+      const r = aggregate(await this.detector.readPlates(file, still ? 0 : c.frame, c.box, view), 4, 10, ctx.country);
+      if (!r) continue;  // (no plate found on this car in any frame: the next one)
+      if (!read || r.count > read.count || (r.count === read.count && r.conf > read.conf)) { read = r; used = c; }
+      if (r.count >= 2 && r.conf >= SURE_PLATE) break;
+    }
+    car = used;
     if (read) read = { ...read, plate: snapToSaved(read.plate, ctx.saved || [], ctx.aliases || {}) };
     const colour = this.detector.colourOf ? await this.detector.colourOf(file, still ? 0 : car.frame, car.box).catch(() => null) : null;
     debug(`${still ? "picture" : "clip"} of visit ${v.id}: plate ${read ? `read (${read.count}/${read.of} frames agree)` : "not readable"}${colour ? `, colour ${colour}` : ""}`);
@@ -540,7 +591,15 @@ class Pipeline {
       if (out && await this.detector.saveFrame(file, hit.frame, out)) hit.file = `${clip.id}-${label}`;
     }
     const v = clip.visit ? this.visits.detected(clip.visit, clip.sn, res, { id: clip.id, start: clip.rec_start || clip.start }) : null;
-    if (v && this.plates && res.labels && res.labels.car) await this._plate(v, clip.sn, file, res.labels.car, false, clip.id);
+    // the clip's best person frame read for a face FIRST, and told at once: the name reaches the phone's notification
+    // (updated quietly by its tag) before the plate, the animals, the group frame and the body prints are read - those
+    // took seconds more. The crowd frame's faces follow below (the same face again is not counted twice: faces.js).
+    const early = !!(v && this.faces && res.labels && res.labels.person && res.labels.person.file);
+    if (early) {
+      const people = await this.faces.clip(v.id, clip.sn, [res.labels.person]);
+      if (people) this.visits.people(v.id, people);
+    }
+    if (v && this.plates && res.labels && res.labels.car) await this._plate(v, clip.sn, file, res.labels.car, false, clip.id, res.cars);
     if (v && this.animals && res.labels && res.labels.animal && res.labels.animal.file) {
       // the household's animals: "Felix" instead of "Dyr" (unknown: the page asks "Hvilket dyr?")
       const list = await this.animals.clip(v.id, clip.id, this.store.file(res.labels.animal.file, "jpg"), res.labels.animal);
@@ -552,7 +611,7 @@ class Pipeline {
     if (v && this.faces && res.labels && res.labels.person) {
       // every person in the frame where most people are (not only the largest box), and that frame's own faces too:
       // several people at the door each get a face - the same person only once (faces.js)
-      const hits = res.labels.person.file ? [res.labels.person] : [];
+      const hits = [];  // (the best frame was read above: early)
       const crowd = res.persons || [];
       let crowdFile = null, clipN = crowd.length;
       if (crowd.length && this.store) {
@@ -588,8 +647,8 @@ class Pipeline {
       }
       // (no names in the log)
       const fs_ = this.faces.facesOf ? this.faces.facesOf(v.id) : [];
-      console.log(`clip of visit ${v.id}: ${Math.max(clipN, hits.length ? 1 : 0)} persons, ${fs_.length} faces (${fs_.filter((f) => f.name).length} known)`);
-      this._persons.set(v.id, Math.max(this._persons.get(v.id) || 0, clipN, hits.length ? 1 : 0, v.crowd || 0));
+      console.log(`clip of visit ${v.id}: ${Math.max(clipN, hits.length || early ? 1 : 0)} persons, ${fs_.length} faces (${fs_.filter((f) => f.name).length} known)`);
+      this._persons.set(v.id, Math.max(this._persons.get(v.id) || 0, clipN, hits.length || early ? 1 : 0, v.crowd || 0));
       if (this._persons.size > 100) this._persons.delete(this._persons.keys().next().value);
       this._place(v.id);
     }
@@ -650,7 +709,8 @@ class Pipeline {
     this._picDetect.add(v.id);
     if (this._picDetect.size > 100) this._picDetect.delete(this._picDetect.values().next().value);
     let res;
-    try { res = await this.detector.detect(file); } catch (_e) { return; }
+    // (Eufy said "pet": the animals looked for harder here too)
+    try { res = await this.detector.detect(file, { pet: (v.kinds || []).includes("pet") }); } catch (_e) { return; }
     if (this._parkedCar(sn, res, true)) {
       delete res.labels.car;
       if (this.visits.parked) this.visits.parked(v.id);
@@ -659,7 +719,7 @@ class Pipeline {
     debug(`picture of visit ${v.id}: ${labels.length ? labels.join(", ") : "nothing found"}${res && res.skipped ? ` (skipped: ${res.skipped})` : ""}`);
     if (!labels.length) return;
     this.visits.detected(v.id, sn, { ...res, track: null });
-    if (this.plates && res.labels.car) await this._plate(v, sn, file, res.labels.car, true);
+    if (this.plates && res.labels.car) await this._plate(v, sn, file, res.labels.car, true, null, res.cars);
   }
 
   /**

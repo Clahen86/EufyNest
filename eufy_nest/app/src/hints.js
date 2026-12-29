@@ -2,7 +2,10 @@
 /**
  * "Sandsynligvis <navn>" when the face can't be used (turned away, dark, no clip): small clues learnt from visits where the
  * name WAS sure - the face always wins, these only fill in.
- *  - height: where the top of the head is on each camera when someone stands close (the median of their visits)
+ *  - height: each camera learns how tall people look where they stand (box height against where the feet are: further
+ *    off = higher up in the picture = smaller), from the sure names; a person is then their size against that camera's
+ *    average - wherever they stand. Under 5 samples on a camera: as before, where the top of the head is when someone
+ *    stands close (the median of their visits)
  *  - clothes: a light colour histogram of the person's body, kept for the same day only (forgotten the next)
  *  - habits: which camera, time of day and weekday each person usually comes
  *  - car: a saved car that just arrived, and who usually comes with it
@@ -18,6 +21,9 @@ const fs = require("node:fs");
 const { Layer } = require("./household");
 
 const MAX_HEIGHTS = 20, MAX_CLOTHES = 6, NEAR_AREA = 0.04, MAX_LOOK = 30;
+// height per camera: at most 60 samples a camera (newest kept), at least 5 before it is used, 2 of the person there; a box
+// under a tenth of the picture tall (too far off to tell) or with the head cut off by the top edge is never a sample
+const SIZE = { max: 60, minCam: 5, minPerson: 2, minH: 0.1, edge: 0.01 };
 // the re-ID models the body prints come from: a print from another model (ViT-Tiny before 0.24) can't be compared - dropped
 const REID_MODEL = "osnet_ain_x1_0";
 const STRONG_MODEL = require("./siglip").MODEL_ID;  // SigLIP2 person re-ID, int8 (quantize.js) - a new quantiser = a new id
@@ -58,7 +64,7 @@ class Hints {
   constructor({ file = null, now = Date.now } = {}) {
     this.file = file;
     this.now = now;
-    this.d = { height: {}, clothes: { day: null, by: {} }, habits: {}, cars: {}, look: {}, strong: {}, byVisit: {} };
+    this.d = { height: {}, size: {}, clothes: { day: null, by: {} }, habits: {}, cars: {}, look: {}, strong: {}, byVisit: {} };
     if (file) { try { this.d = { ...this.d, ...JSON.parse(fs.readFileSync(file, "utf8")) }; } catch (_e) { /* first start */ } }
     delete this.d.gait;  // (gait was taken out in 0.24: what it learnt is let go)
     this.d.look = this.d.look || {};
@@ -66,6 +72,35 @@ class Hints {
     this._layers = {};  // the household layers (look, strong), fitted again when their prints change
     this._lookModel();
     this.d.byVisit = this.d.byVisit || {};
+    this.d.size = this.d.size || {};
+  }
+
+  /**
+   * A camera's size model from its samples: the expected box height where the feet are (a straight line - a camera
+   * looking down a path sees people smaller the higher up their feet are). Feet nearly always on one line (a doorbell's
+   * close-up is cut at the bottom): one average height. -> (feet) => expected height | null (too few samples)
+   */
+  _sizeModel(sn) {
+    const l = (this.d.size || {})[sn] || [];
+    if (l.length < SIZE.minCam) return null;
+    const mf = l.reduce((a, x) => a + x.f, 0) / l.length, mh = l.reduce((a, x) => a + x.h, 0) / l.length;
+    const vf = l.reduce((a, x) => a + (x.f - mf) ** 2, 0) / l.length;
+    const k = vf < 0.0025 ? 0 : l.reduce((a, x) => a + (x.f - mf) * (x.h - mh), 0) / l.length / vf;
+    return (f) => { const e = mh + k * (f - mf); return e > 0.05 ? e : null; };
+  }
+
+  /** A box as a size sample: {f: where the feet are, h: how tall} - or null (too small, head cut off). */
+  _sample(box) {
+    if (!box) return null;
+    const h = box[2] - box[0];
+    if (h < SIZE.minH || box[0] < SIZE.edge) return null;
+    return { f: Math.round(box[2] * 1000) / 1000, h: Math.round(h * 1000) / 1000 };
+  }
+
+  /** How tall `name` looks on this camera against its average (1 = average; 2+ samples there) -> number | null */
+  _sizeOf(name, sn, model) {
+    const r = ((this.d.size || {})[sn] || []).filter((x) => x.n === name).map((x) => { const e = model(x.f); return e ? x.h / e : null; }).filter((x) => x != null);
+    return r.length >= SIZE.minPerson ? median(r) : null;
   }
 
   /** Body prints from another re-ID model taken out (and their visits' "learnt" marks, so they can be learnt again). */
@@ -165,6 +200,13 @@ class Hints {
         while (h.length > MAX_HEIGHTS) h.shift();
         mine.height = [sn, v];
       }
+      const smp = sn ? this._sample(box) : null;
+      if (smp) {
+        const l = (this.d.size[sn] = this.d.size[sn] || []);
+        l.push({ n: name, ...smp });
+        while (l.length > SIZE.max) l.shift();
+        mine.size = [sn, smp.f, smp.h];
+      }
       if (hist) { const c = (this._today()[name] = this._today()[name] || []); c.push(hist); while (c.length > MAX_CLOTHES) c.shift(); mine.clothes = true; }
       if (sn && at) { const hb = (this.d.habits[name] = this.d.habits[name] || {}); const k = `${sn}|${slot(at)}`; hb[k] = (hb[k] || 0) + 1; mine.habit = k; }
       for (const p of plates || []) { const c = (this.d.cars[p] = this.d.cars[p] || {}); c[name] = (c[name] || 0) + 1; }
@@ -199,6 +241,11 @@ class Hints {
       const i = h.lastIndexOf(mine.height[1]);
       if (i >= 0) h.splice(i, 1);
     }
+    if (mine.size) {
+      const l = this.d.size[mine.size[0]] || [];
+      const i = l.findIndex((x) => x.n === name && x.f === mine.size[1] && x.h === mine.size[2]);
+      if (i >= 0) l.splice(i, 1);
+    }
     if (mine.clothes) { const c = this._today()[name]; if (c && c.length) c.pop(); }
     if (mine.habit) { const hb = this.d.habits[name] || {}; if (hb[mine.habit] > 1) hb[mine.habit] -= 1; else delete hb[mine.habit]; }
     for (const p of mine.plates || []) { const c = this.d.cars[p] || {}; if (c[name] > 1) c[name] -= 1; else delete c[name]; }
@@ -230,11 +277,20 @@ class Hints {
    */
   scores(names, { sn, at, box = null, hist = null, plates = [], look = null, strong = null, home = [] } = {}) {
     const b = (look || strong) ? this.body(names, { look, strong }) : null;
+    // this camera's size model (5+ samples): the person's size against the camera's average, wherever they stand
+    const model = sn ? this._sizeModel(sn) : null;
+    const smp = model ? this._sample(box) : null;
+    const seen = smp && model(smp.f) ? smp.h / model(smp.f) : null;
     return names.map((name) => {
       let s = 0;
       const why = [];
-      const hs = box && sn && (((this.d.height[name] || {})[sn]) || []);
-      if (hs && hs.length >= 3 && (box[2] - box[0]) * (box[3] - box[1]) >= NEAR_AREA) {
+      const mine = seen != null ? this._sizeOf(name, sn, model) : null;
+      const hs = mine == null && box && sn && (((this.d.height[name] || {})[sn]) || []);
+      if (mine != null) {
+        // 0.05 = 5 % of the average: about 9 cm on an adult - a child or a much taller grown-up stands out clearly
+        const d = Math.abs(seen - mine);
+        if (d < 0.05) { s += 1; why.push("height"); } else if (d < 0.1) s += 0.4; else s -= 0.6;
+      } else if (hs && hs.length >= 3 && (box[2] - box[0]) * (box[3] - box[1]) >= NEAR_AREA) {
         const d = Math.abs(box[0] - median(hs));
         if (d < 0.04) { s += 1; why.push("height"); } else if (d < 0.08) s += 0.4; else s -= 0.6;
       }
@@ -263,4 +319,4 @@ class Hints {
   }
 }
 
-module.exports = { Hints, histogram, overlap, median, cosine, REID_MODEL, STRONG_MODEL, PER_DAY, LOOK };
+module.exports = { Hints, histogram, overlap, median, cosine, REID_MODEL, STRONG_MODEL, PER_DAY, LOOK, SIZE };

@@ -303,3 +303,63 @@ async def test_a_visit_split_afterwards_updates_the_first_and_notifies_the_new(h
         assert by_tag[f"eufy_nest_{visit()['id']}"]["alert_once"] is True, "the first visit: updated, not sent again"
         assert by_tag["eufy_nest_20261226120052-2"]["alert_once"] is False, "the later part: a new visit's notification"
         assert "/clip/c2.mp4" in by_tag[f"eufy_nest_{visit()['id']}"]["clickAction"]
+
+
+async def test_0260_the_name_read_later_updates_the_notification_silently(hass, addon):
+    """The first notification goes 3 s in ("Person ved Garden"); the face is read from the clip later: the same notification
+    (its tag) gets the name - no second sound on Android (alert_once) or iPhone (passive). Once only, never twice."""
+    calls: list[ServiceCall] = async_mock_service(hass, "notify", "mobile_app_phone")
+    with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
+        await setup(hass, notify=["mobile_app_phone"])
+        a = addon.instances[-1]
+        a.push("visit", {"visit": visit()})
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+        await hass.async_block_till_done()
+        assert len(calls) == 1 and calls[0].data["data"]["alert_once"] is False
+        assert "interruption-level" not in calls[0].data["data"]["push"], "the first one sounds as before"
+        named = visit()
+        named["people"] = [{"name": "Anna", "source": "builtin", "confidence": 0.9, "maybe": False}]
+        a.push("visit", {"visit": named})
+        a.push("visit", {"visit": named})  # (the same again - from the crowd frame: nothing new to see)
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
+        await hass.async_block_till_done()
+        assert len(calls) == 2, "one update, not two"
+        upd = calls[1].data
+        assert upd["message"].startswith("Anna")
+        assert upd["data"]["tag"] == calls[0].data["data"]["tag"]
+        assert upd["data"]["alert_once"] is True and upd["data"]["push"]["interruption-level"] == "passive"
+        assert upd["data"]["push"]["thread-id"] == "eufy_nest"
+
+
+async def test_0260_known_people_only_still_get_their_name_on_one_already_sent(hass, addon):
+    """notify_skip_known: a visit already notified as "Person" (before the face was read) is updated with the name, quietly -
+    not left saying "Person"; a known person read before the first one went: nothing is sent."""
+    calls: list[ServiceCall] = async_mock_service(hass, "notify", "mobile_app_phone")
+    with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
+        entry = MockConfigEntry(domain=DOMAIN, data={"host": "127.0.0.1", "port": 8765, "token": "k" * 48}, unique_id=DOMAIN,
+                                options={"notify": ["mobile_app_phone"], "notify_skip_known": True})
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        a = addon.instances[-1]
+        first = visit()
+        first["people"] = [{"name": None, "source": "eufy", "confidence": 0, "maybe": False}]
+        a.push("visit", {"visit": first})
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+        await hass.async_block_till_done()
+        assert len(calls) == 1
+        named = visit()
+        named["people"] = [{"name": "Bo", "source": "builtin", "confidence": 0.9, "maybe": False}]
+        a.push("visit", {"visit": named})
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
+        await hass.async_block_till_done()
+        assert len(calls) == 2 and calls[1].data["message"].startswith("Bo") and calls[1].data["data"]["alert_once"] is True
+        # another visit: unknown at first, known within the debounce - nothing goes at all
+        other, known = visit(vid="20261226120000-9"), visit(vid="20261226120000-9")
+        other["people"] = [{"name": None, "source": "eufy", "confidence": 0, "maybe": False}]
+        known["people"] = [{"name": "Cy", "source": "builtin", "confidence": 0.9, "maybe": False}]
+        a.push("visit", {"visit": other})
+        a.push("visit", {"visit": known})
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=40))
+        await hass.async_block_till_done()
+        assert len(calls) == 2, "the waiting one dropped: only people the house knows"

@@ -6,6 +6,15 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.26.0 – 2026-12-30
+- The name is in the notification sooner, and updates to it no longer ring on iPhone
+- Faces: all pictures of a person in a clip vote together, and "Not X?" is remembered so the same mistake isn't made again
+- Each camera learns its own face threshold from your corrections, and its own idea of how tall people look
+- Learns from Eufy's names up to 4 times a day when the face is clear
+- Night: dark pictures are brightened before faces, plates and animals are read
+- Pets: when Eufy says pet, it looks again by people's feet for a dog on a lead
+- Plates: every car in the picture is tried, not just the biggest; a camera switching view no longer makes a parked car "drive", and the plate picture is no longer stretched
+
 ## 0.25.4 – 2026-12-29
 - People who come one after another in the same visit are all counted – a recognised face is no longer pushed out when you name the others by hand
 - Home/away: naming an older visit after a newer one no longer undoes it – someone who went out and came back stayed "away"

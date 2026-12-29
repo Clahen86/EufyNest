@@ -272,6 +272,8 @@ class Api {
                  visits: this.visits ? this.visits.list() : [], features: { clips: this._caps().clips, keep_ready: !!this.live.keepReady, detect: this._caps().detect, faces: !!this.faces,
                              builtin_faces: this._caps().face_builtin, plates: !!(this.pipeline && this.pipeline.plates) },
                  known_faces: this.faces && this.faces.bank ? this.faces.bank.names() : {},
+                 // each camera's learnt offset on the face threshold (from the owner's corrections; 0.26) - {sn: +0.01}
+                 face_cameras: this.faces && this.faces.cameraOffsets ? this.faces.cameraOffsets() : {},
                  // per station: how its clips are found - "database", "events" (Eufy's event list) or "none" yet
                  clip_methods: Object.fromEntries(this.bridge.stations().map((sn) => [sn, this.methods ? this.methods.of(sn) : "none"])),
                  detect: this.detector ? this.detector.stats : null,

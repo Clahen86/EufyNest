@@ -104,6 +104,63 @@ function carMotion(frames) {
 }
 
 /**
+ * Where the camera switched its view during a clip (some switch from close to wide after 2-3 s): a frame whose picture
+ * changed nearly everywhere since the one before (`changes[i]`, image.frameChange), or where every box jumped at once -
+ * at least 2 boxes before and after, none of them still on its spot at its size. -> the view's number per frame (0, 0, 0, 1, 1 …).
+ * A car's box shrinking at the switch was read as "left" (false "drove"), and its plate was read across both views.
+ */
+const VIEW_CHANGE = 0.65;
+function viewsOf(changes, framesBoxes) {
+  const n = Math.max((changes || []).length, (framesBoxes || []).length);
+  const out = [];
+  let view = 0;
+  for (let i = 0; i < n; i++) {
+    if (i > 0) {
+      const a = (framesBoxes || [])[i - 1] || [], b = (framesBoxes || [])[i] || [];
+      // (still on its spot: overlapping well at about the same size - zooming out keeps a box roughly where it was, smaller)
+      const stays = (x, y) => iou(x, y) >= 0.3 && Math.min(area(x), area(y)) >= 0.6 * Math.max(area(x), area(y));
+      const jump = a.length >= 2 && b.length >= 2 && !a.some((x) => b.some((y) => stays(x, y)));
+      if (((changes || [])[i] || 0) >= VIEW_CHANGE || jump) view += 1;
+    }
+    out.push(view);
+  }
+  return out;
+}
+
+/**
+ * Every car of a clip, each followed within one view of the camera (a track never crosses a view switch): `hits` the car
+ * hits per frame ([{box, area, score}]), `at` each frame's second, `views` each frame's view (viewsOf). -> [{box, area,
+ * score, frame (second of its largest box), view, from, to (the seconds its view covers, to: Infinity for the last),
+ * cut (cut off by the picture's edge in every frame), motion (carMotion within its view, 1 a second), gone (the second
+ * it was last seen)}], largest first. A car only seen once is still a car (a picture, a short clip).
+ */
+const CAR_EDGE = 0.01;
+function carTracks(hits, at, views) {
+  const sec = (i) => (at && at[i] != null ? at[i] : i);
+  const vw = views && views.length ? views : (hits || []).map(() => 0);
+  const out = [];
+  const nViews = (vw[vw.length - 1] || 0) + 1;
+  for (let v = 0; v < nViews; v++) {
+    const idx = vw.map((x, i) => (x === v ? i : -1)).filter((i) => i >= 0);
+    if (!idx.length) continue;
+    const byBox = new Map();
+    const tracks = trackPersons(idx.map((i) => ((hits || [])[i] || []).map((h) => { byBox.set(h.box, h); return h.box; })));
+    const from = v === 0 ? 0 : sec(idx[0]), to = v === nViews - 1 ? Infinity : sec(idx[idx.length - 1]);
+    const whole = idx.filter((i) => Number.isInteger(sec(i)));  // (motion 1 a second, as carMotion was made for)
+    for (const t of tracks) {
+      const big = t.boxes.reduce((m, b) => (area(b.box) > area(m.box) ? b : m));
+      const h = byBox.get(big.box) || {};
+      const cut = t.boxes.every((b) => b.box[0] < CAR_EDGE || b.box[1] < CAR_EDGE || b.box[2] > 1 - CAR_EDGE || b.box[3] > 1 - CAR_EDGE);
+      const mine = new Map(t.boxes.map((b) => [idx[b.frame], b.box]));
+      const frames = whole.map((i) => mine.get(i) || null);
+      out.push({ box: big.box, area: area(big.box), score: h.score || 0, frame: sec(idx[big.frame]), view: v, from, to, cut,
+                 motion: carMotion(frames), frames, gone: sec(idx[t.boxes[t.boxes.length - 1].frame]) });
+    }
+  }
+  return out.sort((a, b) => b.area - a.area);
+}
+
+/**
  * The persons of a clip followed through all its frames (boxes per frame, `at`: each frame's second) -> one entry per track
  * seen in at least 2 frames, largest first, at most 6: {from, to, at, box, area, path} - `at`/`box` where the person is largest.
  * A person in a single frame only is left out (one stray box); the frame with most persons still counts them.
@@ -162,4 +219,4 @@ function wentIn(path) {
   return way !== "away" && area >= AT_DOOR && last[2] >= NEAR_BOTTOM;
 }
 
-module.exports = { iou, trackPersons, personTracks, assign, carMotion, trackWay, wentIn };
+module.exports = { iou, trackPersons, personTracks, assign, carMotion, trackWay, wentIn, viewsOf, carTracks };

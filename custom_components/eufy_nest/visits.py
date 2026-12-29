@@ -195,6 +195,12 @@ def text(lang: str, visit: dict[str, Any], cars: list[dict[str, Any]] | None = N
     return f"{what} {t['at']} {cams}" + (f", {t['rang']}" if visit.get("rang") else "")
 
 
+def quiet(data: dict[str, Any]) -> dict[str, Any]:
+    """The same notification updated without a sound: Android's alert_once, and iPhone's passive level (iPhone has no
+    alert_once - an update with the same collapse id would sound again)."""
+    return {**data, "alert_once": True, "push": {**(data.get("push") or {}), "interruption-level": "passive"}}
+
+
 class Notifier:
     """One notification per visit (tag = the visit): a new camera, the ring, the clip - the same one is updated."""
 
@@ -222,7 +228,13 @@ class Notifier:
             return  # (not yet: detection may still find a person - then it comes)
         people = visit.get("people") or []
         if self.skip_known and people and not visit.get("rang") and all(p.get("name") and not p.get("maybe") for p in people):
-            return  # only people the house knows
+            # only people the house knows: no notification - but one already on the phone ("Person ved …", sent before the
+            # face was read) is still updated with the name, silently; one still waiting is dropped
+            if vid not in self._sent:
+                pend = self._pending.pop(vid, None)
+                for cancel in (pend or {}).get("cancels", []):
+                    cancel()
+                return
         key = (tuple(c.get("sn") for c in visit.get("cameras") or []), visit.get("rang"), len(visit.get("clips") or []),
                visit.get("picture"), bool(visit.get("picture_ready", True)), visit.get("picture_at"), tuple(visit.get("labels") or []),
                tuple((p.get("name"), p.get("maybe")) for p in visit.get("people") or []),
@@ -309,6 +321,8 @@ class Notifier:
             "apns_headers": {"apns-collapse-id": f"eufy_nest_{vid}"},                  # (iPhone: the same one replaced)
             "push": {"thread-id": "eufy_nest"},
         }
+        if not first:
+            data = quiet(data)  # (an update - the name read from the face, the clip: never a second sound, iPhone too)
         if info["picture"]:
             data["image"] = signed(self.hass, info["picture"])
         if info["clips"]:
@@ -342,14 +356,13 @@ class Notifier:
     async def replace(self, vid: str, message: str) -> None:
         """The same notification (its tag), with a new text and no buttons - "Lært: Mor ✓"."""
         last = self._last.get(vid) or {"title": TEXT["en"]["title"], "data": {"tag": f"eufy_nest_{vid}"}}
-        data = {k: v for k, v in last["data"].items() if k != "actions"}
-        data["alert_once"] = True
+        data = quiet({k: v for k, v in last["data"].items() if k != "actions"})
         await self._notify({"title": last["title"], "message": message, "data": data})
 
     async def ask(self, vid: str, message: str, actions: list[dict[str, str]]) -> None:
         """The same notification (its tag and picture) with a new question and its buttons - the next person in a group."""
         last = self._last.get(vid) or {"title": TEXT["en"]["title"], "message": "", "data": {"tag": f"eufy_nest_{vid}"}}
-        data = {**last["data"], "actions": actions, "alert_once": True}
+        data = quiet({**last["data"], "actions": actions})
         last = {**last, "message": message, "data": data}
         self._last[vid] = last
         await self._notify({"title": last["title"], "message": message, "data": data})
@@ -359,7 +372,7 @@ class Notifier:
         last = self._last.get(vid)
         if not last:
             return
-        data = {**last["data"], "actions": actions, "alert_once": True}
+        data = quiet({**last["data"], "actions": actions})
         last["data"] = data
         await self._notify({"title": last["title"], "message": last.get("message", ""), "data": data})
 

@@ -8,9 +8,10 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
-const { FACE_MODEL, learnable, poorWhy } = require("./faceprint");
+const { FACE_MODEL, learnable, poorWhy, cosine } = require("./faceprint");
 
 const PER_PERSON = 30;  // the newest prints per person (more teach nothing new and only slow matching)
+const NEG_PER_PERSON = 30;  // the newest "Ikke X?" faces kept per person (0.26) - the same cap as the prints
 
 class FaceBank {
   constructor(dir) {
@@ -18,10 +19,13 @@ class FaceBank {
     this.thumbs = path.join(dir, "faces");
     this.people = {};
     this.meta = {};  // name -> [{id, visit, at}] beside its prints, in the same order
+    // name -> [{id, print, visit, sn, at}]: faces the owner said are NOT them ("Ikke X?", 0.26) - such a face never becomes X
+    this.neg = {};
     try {
       const j = JSON.parse(fs.readFileSync(this.file, "utf8"));
       this.people = j.people || {};
       this.meta = j.meta || {};
+      this.neg = j.neg && typeof j.neg === "object" ? j.neg : {};
       this.old = Array.isArray(j.old) ? j.old : [];  // prints still to be made again (from their small pictures)
       if (j.model !== FACE_MODEL && Object.keys(this.people).length) {
         // a bank from before 0.24 (SFace given another input scale): none of its prints is compared any more - each is
@@ -35,6 +39,7 @@ class FaceBank {
         this.meta = {};
       }
     } catch (_e) { this.people = {}; }
+    this.neg = this.neg || {};
     this.old = this.old || [];
     for (const [n, list] of Object.entries(this.people)) {  // (a bank from before 0.15.0: prints without an origin)
       const m = (this.meta[n] = this.meta[n] || []);
@@ -45,7 +50,8 @@ class FaceBank {
 
   _save() {
     const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 3, model: FACE_MODEL, people: this.people, meta: this.meta, ...(this.old.length ? { old: this.old } : {}) }),
+    fs.writeFileSync(tmp, JSON.stringify({ version: 3, model: FACE_MODEL, people: this.people, meta: this.meta,
+                                       ...(Object.keys(this.neg).length ? { neg: this.neg } : {}), ...(this.old.length ? { old: this.old } : {}) }),
                      { mode: 0o600 });
     fs.renameSync(tmp, this.file);
   }
@@ -156,12 +162,59 @@ class FaceBank {
     return [...(this.meta[name] || []), ...this.old.filter((o) => o.name === name && o.meta).map((o) => o.meta)].reverse().map((m) => ({ ...m, picture: !!(this.thumb(m.id) && fs.existsSync(this.thumb(m.id))) }));
   }
 
+  /** "Ikke X?": this face is not X - kept as one of X's negatives (newest NEG_PER_PERSON). -> its id (thumb(id): its picture) */
+  addNegative(name, print, origin = {}) {
+    const n = String(name || "").trim().slice(0, 60);
+    if (!n || !Array.isArray(print) || print.length !== 128 || print.some((x) => typeof x !== "number")) throw new Error("bad print");
+    const list = (this.neg[n] = this.neg[n] || []);
+    // (the same face corrected twice: once)
+    const same = list.find((x) => origin.visit && x.visit === origin.visit && cosine(x.print, print) > 0.99);
+    if (same) return same.id;
+    const id = `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+    list.push({ id, print, visit: origin.visit || null, sn: origin.sn || null, at: Date.now() });
+    while (list.length > NEG_PER_PERSON) this._dropThumb(list.shift());
+    this._save();
+    return id;
+  }
+
+  /** A person's negatives without their prints, newest first: [{id, visit, sn, at, picture}] - to see and delete one. */
+  negatives(name) {
+    return [...(this.neg[name] || [])].reverse().map(({ print: _p, ...m }) => ({ ...m, picture: !!(this.thumb(m.id) && fs.existsSync(this.thumb(m.id))) }));
+  }
+
+  /** The negatives' prints per person ({name: [print]}) - matchPrint's opts.neg. */
+  negPrints() { return Object.fromEntries(Object.entries(this.neg).map(([n, l]) => [n, l.map((x) => x.print)])); }
+
+  /** One negative deleted (the owner was wrong after all): the face may become that person again. */
+  removeNegative(name, id) {
+    const list = this.neg[name] || [];
+    const i = list.findIndex((x) => x.id === id);
+    if (i < 0) return false;
+    this._dropThumb(list[i]);
+    list.splice(i, 1);
+    if (!list.length) delete this.neg[name];
+    this._save();
+    return true;
+  }
+
+  /** The negatives one visit gave a person - taken back when that face is taught to them after all. -> how many went */
+  removeNegativesFrom(visit, name) {
+    const list = this.neg[name] || [];
+    const keep = list.filter((x) => !(visit && x.visit === visit) || (this._dropThumb(x), false));
+    if (keep.length === list.length) return 0;
+    if (keep.length) this.neg[name] = keep; else delete this.neg[name];
+    this._save();
+    return list.length - keep.length;
+  }
+
   remove(name) {
     const had = Object.prototype.hasOwnProperty.call(this.people, name) || this.old.some((o) => o.name === name);
     this.old = this.old.filter((o) => (o.name === name ? (this._dropThumb(o.meta), false) : true));
     for (const m of this.meta[name] || []) this._dropThumb(m);
+    for (const x of this.neg[name] || []) this._dropThumb(x);
     delete this.people[name];
     delete this.meta[name];
+    delete this.neg[name];
     this._save();
     return had;
   }
@@ -171,6 +224,10 @@ class FaceBank {
     const waiting = this.old.some((o) => o.name === from);
     if (!n || (!this.people[from] && !waiting)) return false;
     for (const o of this.old) if (o.name === from) o.name = n;
+    if (this.neg[from] && n !== from) {  // (the negatives follow the name)
+      this.neg[n] = [...(this.neg[n] || []), ...this.neg[from]].slice(-NEG_PER_PERSON);
+      delete this.neg[from];
+    }
     if (!this.people[from]) { this._save(); return true; }
     this.people[n] = [...(this.people[n] || []), ...this.people[from]];
     this.meta[n] = [...(this.meta[n] || []), ...(this.meta[from] || [])];
@@ -235,4 +292,4 @@ function quality(q) {
   return out;
 }
 
-module.exports = { FaceBank, PER_PERSON };
+module.exports = { FaceBank, PER_PERSON, NEG_PER_PERSON };
