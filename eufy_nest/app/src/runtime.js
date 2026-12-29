@@ -63,6 +63,7 @@ class Runtime {
     this.pipeline.reidOn = () => !!(this.detectOn && this.recognition().parts.reid);
     this.pipeline.strongOn = () => !!(this.detectOn && this.recognition().parts.bodyplus);  // (SigLIP2: Normal/Høj)
     Object.defineProperty(this.detector, "faceFrames", { configurable: true, get: () => recog.faceFrames(this.recognition().parts) });
+    Object.defineProperty(this.detector, "scan", { configurable: true, get: () => recog.clipScan(this.recognition()), set: () => {} });
     this.visits.animalsOf = (id) => this.animals.of(id);
     this.pipeline.detectOn = () => this.detectOn;
     this.visits.faceNames = (id) => (this.faces.facesOf ? this.faces.facesOf(id).map((f) => f.name || null) : []);

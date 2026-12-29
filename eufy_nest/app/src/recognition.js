@@ -41,4 +41,15 @@ function effective(s, machine = machineLevel()) {
 /** Where a clip is searched for a face: a frame a second (6), or three a second (up to 30) with "alle billeder". */
 function faceFrames(parts) { return parts.allframes ? { fps: 3, frames: 30 } : { fps: 1, frames: 6 }; }
 
-module.exports = { LEVELS, PARTS, machineLevel, effective, faceFrames };
+/**
+ * How much of a clip the person detection reads after its first 3 s (detect.js scanStep): Let spreads its 17 frames over the
+ * whole clip (no more work), Normal and Høj read 2 a second - at most 40 / 60 frames (~2 / ~3 s a clip on a 4-core x64).
+ */
+function clipScan(r) {
+  const level = r.level === "custom" ? (r.parts.allframes ? "high" : r.parts.bodyplus ? "normal" : "low") : r.level;
+  if (level === "high") return { step: 0.5, max: 60 };
+  if (level === "normal") return { step: 0.5, max: 40 };
+  return { spread: true, max: 17 };
+}
+
+module.exports = { LEVELS, PARTS, machineLevel, effective, faceFrames, clipScan };

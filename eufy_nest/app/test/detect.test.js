@@ -186,3 +186,31 @@ test("a person walking in front of a car far behind is not riding it - still a c
   const car = { label: "car", box: [0.08, 0.39, 0.56, 0.73], area: 0.48 * 0.34 };
   assert.equal(carCheck(car, [{ label: "person", box: [0.19, 0.52, 1.0, 0.74] }]), "car");
 });
+
+test("0.25.3: the whole clip is read - Let spreads its 17 frames, Normal/Høj 2 a second (a second person at 12 s was missed)", async () => {
+  const { frameTime, scanStep } = require("../src/detect");
+  const recog = require("../src/recognition");
+  assert.deepEqual(recog.clipScan({ level: "low", parts: {} }), { spread: true, max: 17 });
+  assert.deepEqual(recog.clipScan({ level: "normal", parts: {} }), { step: 0.5, max: 40 });
+  assert.deepEqual(recog.clipScan({ level: "high", parts: {} }), { step: 0.5, max: 60 });
+  assert.deepEqual(recog.clipScan({ level: "custom", parts: { bodyplus: true } }), { step: 0.5, max: 40 });
+  // Let: a 20 s clip - 12 frames in the first 3 s, then 5 spread to its end (every 4 s): 3, 7, 11, 15, 19
+  const st = scanStep({ spread: true, max: 17 }, 3, 20);
+  assert.equal(st, 4);
+  assert.deepEqual(Array.from({ length: 17 }, (_v, i) => frameTime(i, 3, st)).slice(12), [3, 7, 11, 15, 19]);
+  assert.equal(scanStep({ spread: true, max: 17 }, 3, 7), 1, "a short clip: 1 a second, as before");
+  assert.equal(scanStep({ spread: true, max: 17 }, 3, null), 1, "length unknown: as before");
+  // Normal: 2 a second - a 20 s clip is read to its end (12 + 34 frames, under 40 → 3 + 14 s … the cap at 40 reaches 17 s)
+  assert.deepEqual(Array.from({ length: 16 }, (_v, i) => frameTime(i, 3, 0.5)).slice(12), [3, 3.5, 4, 4.5]);
+  // the detector: Let with a 20 s clip asks ffmpeg for every 16th of 4 a second, and the person at 15 s is found at 15 s
+  let asked = null, i = 0;
+  const d = new Detector({ busy: () => false, frames: async () => Array.from({ length: 17 }, () => Buffer.alloc(3)),
+    infer: async () => (i++ === 15 ? out([[0, 0.8, [0.1, 0.1, 0.6, 0.3]]]) : out([])) });
+  d._duration = async () => 20;
+  d.scan = { spread: true, max: 17 };
+  const origFrames = d.frames.bind(d);
+  d.frames = (file, step) => { asked = step; return origFrames(file, step); };
+  const r = await d.detect("c.mp4");
+  assert.equal(asked, 4);
+  assert.equal(r.labels.person.frame, 15);
+});

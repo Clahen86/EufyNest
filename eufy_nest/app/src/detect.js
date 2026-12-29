@@ -42,10 +42,21 @@ const isImage = (f) => /\.(jpe?g|png|webp)$/i.test(String(f || ""));
 const W = 416, H = 234;  // (NanoDet's 416, 16:9 like the cameras)
 const DENSE_FPS = 4;     // frames a second at the start of a clip, for `dense` seconds (then 1 a second)
 
-/** The second in the clip of frame i, read `dense` seconds at 4 a second and then 1 a second. */
-function frameTime(i, dense) {
+/** The second in the clip of frame i, read `dense` seconds at 4 a second and then one every `step` seconds (1 before 0.25.3). */
+function frameTime(i, dense, step = 1) {
   const n = dense * DENSE_FPS;
-  return i < n ? i / DENSE_FPS : dense + (i - n);
+  return i < n ? i / DENSE_FPS : dense + (i - n) * step;
+}
+
+/**
+ * How a clip is read after its first seconds (recognition.js scan): {step, max} - a frame every `step` seconds, at most
+ * `max` frames; {spread: true, max}: the same frames spread over the whole clip (Let - no more work than before). A second
+ * person walking in behind the first at 12 s was never read when it stopped at 8 s (17 frames, 1 a second).
+ */
+function scanStep(scan, dense, seconds) {
+  if (!scan || !scan.spread) return Math.max(0.25, Number(scan && scan.step) || 1);
+  const left = Math.max(1, (Number(scan.max) || 17) - dense * DENSE_FPS);
+  return seconds > dense ? Math.max(1, Math.ceil((seconds - dense) / left)) : 1;
 }
 
 /** The CPU is busy: the 1-minute load over this share of its cores. */
@@ -91,6 +102,7 @@ class Detector {
     this.strong = null;  // SigLIP2's own process: started on first need, let go when idle (_strongAsk)
     this.strongWait = new Map();
     this.faceFrames = { fps: 1, frames: 6 };  // where a clip is searched for a face ("alle billeder": more, recognition.js)
+    this.scan = { step: 1, max: maxFrames };  // how the rest of a clip is read (recognition.js clipScan)
     this._infer = infer;
     this._frames = frames;  // (tests: async (file) -> [Buffer rgb])
     this.child = null;
@@ -130,20 +142,34 @@ class Detector {
    * The clip's frames, small: 4 a second for its first `dense` seconds, then 1 a second (frameTime), at most maxFrames,
    * decoded by ffmpeg at the lowest priority.
    */
-  frames(file) {
+  frames(file, step = 1) {
     if (this._frames) return this._frames(file);
-    const n = this.dense * DENSE_FPS;
+    const n = this.dense * DENSE_FPS, k = Math.max(1, Math.round(step * DENSE_FPS));  // (every k-th of 4 a second)
     const vf = isImage(file) ? `scale=${W}:${H}`
-      : n ? `fps=${DENSE_FPS},select=lt(n\\,${n})+not(mod(n-${n}\\,${DENSE_FPS})),scale=${W}:${H}` : `fps=1,scale=${W}:${H}`;
+      : n ? `fps=${DENSE_FPS},select=lt(n\\,${n})+not(mod(n-${n}\\,${k})),scale=${W}:${H}` : `fps=${DENSE_FPS},select=not(mod(n\\,${k})),scale=${W}:${H}`;
     return new Promise((ok, fail) => {
       const p = execFile(this.ffmpeg, ["-v", "error", "-i", file, "-vf", vf, "-fps_mode", "passthrough",
-        "-frames:v", String(isImage(file) ? 1 : this.maxFrames),
-        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: W * H * 3 * (this.maxFrames + 1) }, (err, out) => {
+        "-frames:v", String(isImage(file) ? 1 : this._max()),
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: W * H * 3 * (this._max() + 1) }, (err, out) => {
         if (err) { fail(err); return; }
         const n = Math.floor(out.length / (W * H * 3));
         ok(Array.from({ length: n }, (_v, i) => out.subarray(i * W * H * 3, (i + 1) * W * H * 3)));
       });
       try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    });
+  }
+
+  _max() { return Math.max(1, Number(this.scan && this.scan.max) || this.maxFrames); }
+
+  /** The clip's length in seconds (ffprobe beside ffmpeg) - only for Let's spread; null when it can't tell. */
+  duration(file) {
+    if (this._duration) return this._duration(file);
+    const probe = this.ffmpeg.replace(/ffmpeg$/, "ffprobe");
+    return new Promise((ok) => {
+      execFile(probe, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], { timeout: 5e3 }, (err, out) => {
+        const d = Number(String(out || "").trim());
+        ok(err || !(d > 0) ? null : d);
+      });
     });
   }
 
@@ -168,11 +194,14 @@ class Detector {
       return { labels: {}, frames: 0, ms: 0, skipped: "busy" };
     }
     const t0 = Date.now();
-    let frames;
-    try { frames = await this.frames(file); } catch (_e) { return { labels: {}, frames: 0, ms: Date.now() - t0, skipped: "error" }; }
+    let frames, step = 1;
+    try {
+      if (!isImage(file)) step = scanStep(this.scan, this.dense, this.scan && this.scan.spread ? await this.duration(file) : 0);
+      frames = await this.frames(file, step);
+    } catch (_e) { return { labels: {}, frames: 0, ms: Date.now() - t0, skipped: "error" }; }
     const hits = [];
     let timeout = false, inferMs = 0;
-    for (const rgb of frames.slice(0, this.maxFrames)) {
+    for (const rgb of frames.slice(0, this._max())) {
       if (Date.now() - t0 > this.limitMs) { timeout = true; break; }
       let r;
       try { r = await this._infer1(rgb); } catch (_e) { return { labels: {}, frames: hits.length, ms: Date.now() - t0, skipped: "error" }; }
@@ -198,7 +227,7 @@ class Detector {
     // each frame's second in the clip; the extra frames of the first seconds count for the labels and the crowd, while the
     // tracks below stay 1 a second (coming/going, the car that left read them so)
     const dense = isImage(file) ? 0 : this.dense;
-    const at = hits.map((_h, i) => frameTime(i, dense));
+    const at = hits.map((_h, i) => frameTime(i, dense, step));
     const whole = hits.filter((_h, i) => Number.isInteger(at[i]));
     // the person's size frame by frame (the largest box, null without one): growing = coming towards the camera
     const track = whole.map((h) => { const a = h.filter((x) => x.label === "person").map((x) => x.area); return a.length ? Math.round(Math.max(...a) * 10000) / 10000 : null; });
@@ -566,4 +595,4 @@ class Detector {
   stop() { if (this.child) { try { this.child.kill(); } catch (_e) { /* gone */ } this.child = null; } this._strongStop(); }
 }
 
-module.exports = { Detector, cpuBusy, W, H, frameTime, isImage, colourName, COLOURS, bodyCrop };
+module.exports = { Detector, cpuBusy, W, H, frameTime, scanStep, isImage, colourName, COLOURS, bodyCrop };
