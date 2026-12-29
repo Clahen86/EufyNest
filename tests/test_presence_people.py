@@ -158,6 +158,27 @@ async def test_quick_trip_with_the_rubbish(hass, addon):
     assert trackers(hass)["Anna"].state == "not_home"
 
 
+async def test_a_corrected_name_takes_back_what_the_visit_did(hass, addon):
+    """0.25.1: the face said Bo, the owner corrected it to Anna ("Ikke Bo?"): Bo goes back to away, Anna is home."""
+    await setup(hass)
+    await push(hass, addon, leaving(name="Bo", vid="early", at=-1200))
+    await later(hass, LEAVE_GRACE_S + 5)
+    assert trackers(hass)["Bo"].state == "not_home"
+    await push(hass, addon, arriving(name="Bo", vid="wrong"))
+    assert trackers(hass)["Bo"].state == "home"
+    v = arriving(name="Anna", vid="wrong")
+    await push(hass, addon, v)
+    t = trackers(hass)
+    assert t["Bo"].state == "not_home", "back to what Bo was before that visit"
+    assert all(c.get("visit") != "wrong" for c in t["Bo"].attributes["changes"])
+    assert t["Anna"].state == "home"
+    # a leaving that waits is dropped the same way
+    await push(hass, addon, leaving(name="Anna", vid="w2"))
+    await push(hass, addon, leaving(name="Cy", vid="w2"))
+    await later(hass, LEAVE_GRACE_S + 5)
+    assert trackers(hass)["Anna"].state == "home"
+
+
 async def test_the_phone_and_the_camera_newest_wins(hass, addon, freezer):
     hass.states.async_set("person.anna", "unknown", {"friendly_name": "Anna", "device_trackers": ["device_tracker.anna_phone"]})
     hass.states.async_set("device_tracker.anna_phone", "home", {"source_type": "gps"})

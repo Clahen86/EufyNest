@@ -121,6 +121,11 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
             save()
             sync_soon()
         done, skipped = changes(v, roles)
+        # a name corrected away from someone ("Ikke Bo?" -> Al): what this visit did to Bo is taken back
+        here = {p["name"] for p in v.get("people") or [] if p.get("name")}  # (still there as a "maybe": left as it is)
+        for name, t in known.items():
+            if name not in here and t.from_visit(v.get("id")):
+                t.retract(v.get("id"))
         for name, state, info in done:
             if name in known:
                 known[name].camera(state, info, v.get("id"))
@@ -230,10 +235,12 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
         self._phones: dict[str, dict[str, str]] = dict(saved.get("phones") or {})  # phone -> {state, at}: its last change seen
         self._source: str | None = saved.get("source")
         self._since: str | None = saved.get("since")
+        self._cam_before: dict[str, Any] | None = saved.get("camera_before")  # the camera's signal before the last visit's
         self._timer = None
 
     def dump(self) -> dict[str, Any]:
-        return {"camera": self._cam, "pending": self._pending, "phones": self._phones, "source": self._source, "since": self._since}
+        return {"camera": self._cam, "pending": self._pending, "phones": self._phones, "source": self._source, "since": self._since,
+                "camera_before": self._cam_before}
 
     @property
     def unique_id(self) -> str:
@@ -318,7 +325,7 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
             at = now
         if state == "home":
             self._cancel()
-            self._set_cam("home", at, info)
+            self._set_cam("home", at, info, visit)
             return
         if self._pending and self._pending.get("visit") == visit and visit:
             return  # (the same visit told again: its leaving already waits)
@@ -326,7 +333,7 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
         phone = self._phone(now)
         if self._home is False or (phone and phone["state"] == "not_home") or due <= now:
             self._cancel()
-            self._set_cam("not_home", at, info)
+            self._set_cam("not_home", at, info, visit)
             return
         self._cancel()
         self._pending = {"at": _iso(at), "due": _iso(due), "visit": visit, "info": self._slim(info)}
@@ -337,6 +344,26 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
     @staticmethod
     def _slim(info: dict[str, Any]) -> dict[str, Any]:
         return {k: info.get(k) for k in ("camera", "direction", "how", "confidence")}
+
+    def from_visit(self, visit: str | None) -> bool:
+        """Did this visit set (or start a waiting leaving for) this person's camera signal?"""
+        return bool(visit) and (self._cam or {}).get("visit") == visit or bool(self._pending and visit and self._pending.get("visit") == visit)
+
+    @callback
+    def retract(self, visit: str | None) -> None:
+        """The visit's name was corrected away from this person ("Ikke Bo?"): what it did to them is taken back - the
+        camera's signal from before it, its waiting leaving dropped, its change off the timeline."""
+        if not self.from_visit(visit):
+            return
+        if self._pending and self._pending.get("visit") == visit:
+            self._cancel()
+        if (self._cam or {}).get("visit") == visit:
+            self._cam, self._cam_before = self._cam_before, None
+            self._changes = [c for c in self._changes if c.get("visit") != visit]
+            self._home = None if not self._cam else self._home
+            self._info = {**self._info, "uncertain": None}
+        self._save()
+        self._update()
 
     def cancel_visit(self, visit: str | None) -> None:
         """A visit that said "leaving" says otherwise now (out and back): its waiting leaving is dropped."""
@@ -372,11 +399,13 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
         self._timer = None
         p, self._pending = self._pending, None
         if p:
-            self._set_cam("not_home", _dt(p["at"]) or datetime.now(UTC), p.get("info") or {})
+            self._set_cam("not_home", _dt(p["at"]) or datetime.now(UTC), p.get("info") or {}, p.get("visit"))
         self._save()
 
-    def _set_cam(self, state: str, at: datetime, info: dict[str, Any]) -> None:
-        self._cam = {"state": state, "at": _iso(at), **self._slim(info)}
+    def _set_cam(self, state: str, at: datetime, info: dict[str, Any], visit: str | None = None) -> None:
+        if visit and (self._cam or {}).get("visit") != visit:
+            self._cam_before = self._cam  # (a name corrected on this visit later puts it back: retract)
+        self._cam = {"state": state, "at": _iso(at), **self._slim(info), **({"visit": visit} if visit else {})}
         self._info = {"last_seen": info.get("camera"), "direction": info.get("direction"), "how": info.get("how"),
                       "confidence": info.get("confidence"), "when": _iso(at), "uncertain": None}
         self._save()
@@ -409,7 +438,9 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
             home = state == "home"
             if self._home != home:
                 cam = (self._cam or {}).get("camera") if source == "camera" else None
-                self._changes = (self._changes + [{"home": home, "when": _iso(at), "camera": cam, "source": source}])[-20:]
+                via = (self._cam or {}).get("visit") if source == "camera" else None
+                self._changes = (self._changes + [{"home": home, "when": _iso(at), "camera": cam, "source": source,
+                                                   **({"visit": via} if via else {})}])[-20:]
             if (self._home, self._source, self._since) != (home, source, _iso(at)):
                 self._home, self._source, self._since = home, source, _iso(at)
                 self._save()

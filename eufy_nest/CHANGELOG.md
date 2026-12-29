@@ -6,6 +6,10 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.25.1 – 2026-12-29
+- Correcting a name on a visit also takes back the home/away it gave the wrong person
+- The face thresholds under Advanced are number boxes again (they didn't show)
+
 ## 0.25.0 – 2026-12-29
 - Who is home: each person gets their own direction (one coming in while another goes out), walking out of the picture no longer counts as leaving
 - Home/away now combines the cameras and the phone – the newest wins, so a phone left at home doesn't keep you home

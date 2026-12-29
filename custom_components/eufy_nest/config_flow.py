@@ -14,6 +14,9 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -209,11 +212,11 @@ class EufyNestOptions(OptionsFlow):
             vol.Optional("faces", default=bool(o.get("faces"))): bool,
             vol.Optional("compreface_url", description={"suggested_value": o.get("compreface_url") or ""}): str,
             vol.Optional("compreface_key", description={"suggested_value": o.get("compreface_key") or ""}): str,
-            vol.Optional("face_threshold", default=float(o.get("face_threshold") or 0.85)): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=0.99)),
+            vol.Optional("face_threshold", default=float(o.get("face_threshold") or 0.85)): NumberSelector(NumberSelectorConfig(min=0.5, max=0.99, step=0.01, mode=NumberSelectorMode.BOX)),
             # which face engines: the built-in one (default), CompreFace, or both (the default once CompreFace is set)
             vol.Optional("face_engines", default=o.get("face_engines") or ("both" if o.get("compreface_url") else "builtin")): SelectSelector(
                 SelectSelectorConfig(options=["builtin", "compreface", "both"], mode=SelectSelectorMode.DROPDOWN, translation_key="face_engines")),
-            vol.Optional("builtin_threshold", default=float(o.get("builtin_threshold") or 0.4)): vol.All(vol.Coerce(float), vol.Range(min=0.2, max=0.9)),
+            vol.Optional("builtin_threshold", default=float(o.get("builtin_threshold") or 0.4)): NumberSelector(NumberSelectorConfig(min=0.2, max=0.9, step=0.01, mode=NumberSelectorMode.BOX)),
             # home/away per known person, from the cameras only (needs faces): off by default
             vol.Optional("presence", default=bool(o.get("presence"))): bool,
             # the household's names, typed once (and/or Home Assistant's people): the "Det er …" buttons on a notification
