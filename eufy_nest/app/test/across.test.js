@@ -98,3 +98,35 @@ test("an earlier visit with several people and no frames gets them once", async 
   assert.equal(runs, 1);
   visits.stop();
 });
+
+// ---- 0.24.1: people coming out one after another on one camera each count (tracks of the 4-a-second frames)
+const { clipPeople } = require("../src/across");
+const { personTracks } = require("../src/tracks");
+const box = (x) => [0.2, x, 0.9, x + 0.15];
+
+test("one clip: A then B at the door (never together) are two people; the same person lost for a moment is one", () => {
+  const tracks = [{ from: 0, to: 1, area: 0.3 }, { from: 2, to: 3, area: 0.2 }];
+  assert.equal(clipPeople(tracks, [e(0), e(1)]).n, 2);
+  assert.equal(clipPeople(tracks, [e(0), mix(0, 1, 0.95)]).n, 1);  // (close prints, one after the other: one person)
+  // no chaining: A~X and X~B close, A and B not - X joins one of them, the other stays
+  assert.equal(clipPeople([{ area: 0.3 }, { area: 0.2 }, { area: 0.1 }], [e(0), mix(0, 1, 0.5), e(1)]).n, 2);
+  assert.deepEqual(clipPeople([], null), { n: 0, looks: [] });
+});
+
+test("A and B one after another on the doorbell, A on the drive: 2 people, and the unknown stays beside one name", () => {
+  const door = clipPeople([{ from: 0, to: 1.5, area: 0.4 }, { from: 2, to: 4, area: 0.3 }], [e(0), e(1)]);
+  const drive = { sn: "B", n: 1, looks: [mix(0, 2, 0.8)] };  // (A from further off: a lower but clear likeness)
+  assert.equal(countAcross([{ sn: "A", ...door }, drive]), 2);
+  const [v, id] = visit();
+  v.crowdAcross(id, countAcross([{ sn: "A", ...door }, drive]));
+  v.people(id, [unknown, named("A")], { added: true });
+  assert.deepEqual(v.view(v.raw(id)).people.map((p) => p.name).sort(), ["A", null].sort());
+});
+
+test("personTracks: each person followed through the frames, a stray single box left out, largest first", () => {
+  const frames = [[box(0.1)], [box(0.12)], [box(0.14)], [], [box(0.6)], [box(0.62), box(0.3)]];
+  const at = [0, 0.25, 0.5, 0.75, 1, 2];
+  const t = personTracks(frames, at);
+  assert.equal(t.length, 2);
+  assert.deepEqual(t.map((x) => [x.from, x.to]).sort(), [[0, 0.5], [1, 2]]);
+});

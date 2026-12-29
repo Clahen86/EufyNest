@@ -116,7 +116,7 @@ class Runtime {
     const bank = this.faces && this.faces.bank;
     if (!bank || !bank.waiting || !bank.waiting() || !this.detectOn || !this.detector.faceprint) return null;
     const r = await bank.remake((f) => this.detector.faceprint(f, { strict: true }));
-    if (r) this.log(`learnt faces made again for the new face engine: ${r.made} kept, ${r.gone} without a usable picture${r.stopped ? " (stopped: the face engine failed - the rest waits)" : ""}`);
+    if (r) this.log(`learnt faces made again for the new face engine: ${r.made} made again, ${r.kept} kept as they were (no usable picture - not compared, teach that person again)${r.stopped ? " (stopped: the face engine failed - the rest waits)" : ""}`);
     return r;
   }
 

@@ -47,4 +47,33 @@ function countAcross(seen, same = SAME) {
   return Math.max(most, n);
 }
 
-module.exports = { countAcross, SAME };
+/**
+ * The different people of one clip from its tracks (tracks.personTracks) and a body print for each. One camera, one
+ * clip: on this household's clips the same person's tracks were 0.52-0.86 alike (front and back, a dog in the box at the
+ * low end), different people 0.37-0.58 - they overlap. So a track counts as someone else only when it is clearly unlike
+ * (below ONE_CLIP against one of a group's tracks); the frame with most persons stays the floor (pipeline) for people
+ * standing together. Time isn't trusted: a track can jump from one person to another (a child passing the adult).
+ * -> {n, looks} (a print per person: its largest track's)
+ */
+const ONE_CLIP = 0.45;
+function clipPeople(tracks, prints, same = ONE_CLIP) {
+  const list = (tracks || []).map((t, i) => ({ ...t, look: prints && prints[i] })).filter((t) => Array.isArray(t.look) && t.look.length);
+  if (!list.length) return { n: 0, looks: [] };
+  let groups = list.map((t) => [t]);
+  // the closest two groups join while all their pairs are alike enough (complete linkage: no chaining A~X~B into one)
+  for (;;) {
+    let best = null;
+    for (let a = 0; a < groups.length; a++) for (let b = a + 1; b < groups.length; b++) {
+      let low = 1;
+      for (const x of groups[a]) for (const y of groups[b]) low = Math.min(low, cosine(x.look, y.look));
+      if (low >= same && (!best || low > best[0])) best = [low, a, b];
+    }
+    if (!best) break;
+    groups[best[1]].push(...groups[best[2]]);
+    groups = groups.filter((_g, k) => k !== best[2]);
+  }
+  const people = groups.map((g) => g.reduce((m, t) => (t.area > m.area ? t : m)).look);
+  return { n: people.length, looks: people };
+}
+
+module.exports = { countAcross, clipPeople, SAME, ONE_CLIP };

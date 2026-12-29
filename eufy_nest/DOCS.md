@@ -59,7 +59,7 @@ pavement, the road or the neighbours.
 - **Built-in**: YuNet finds the face, SFace turns it into a print and compares it with the people you taught. 0.40 or more
   is the same person; just under it counts as "maybe". (Before 0.24 SFace got its picture on the wrong scale and faces
   looked too alike; the faces you taught are made again from their small pictures by themselves after the update – one
-  without a usable picture is let go, so teach that person once more.) Faces under 60 pixels are skipped. At night, when the
+  without a usable picture is kept but not used, so teach that person once more.) Faces under 60 pixels are skipped. At night, when the
   person detection finds nobody in a dark clip, the face is looked for in the clip's own frames.
 - **CompreFace** (optional): connect it under *Settings → Advanced*. It needs 2–4 GB of memory; the built-in engine is
   usually enough.

@@ -41,25 +41,34 @@ test("an old bank: its prints are never compared, the people stay known and thei
   assert.strictEqual(b.gallery("Person A").length, 2);
 });
 
-test("remake: each print made again from its small picture, the one without a picture goes", async () => {
+test("remake: each print made again from its small picture, the one without a picture is kept, not compared", async () => {
   const dir = oldBank(), b = new FaceBank(dir);
   const seen = [];
   const r = await b.remake(async (file) => { seen.push(path.basename(file)); return { print: vec(9) }; });
-  assert.deepStrictEqual(r, { made: 2, gone: 1 });
+  assert.deepStrictEqual(r, { made: 2, kept: 1 });
   assert.deepStrictEqual(seen.sort(), ["pa1aaaaa.jpg", "pa2aaaaa.jpg"]);
   assert.strictEqual(b.people["Person A"].length, 2);
-  assert.ok(!b.people["Person B"]);
+  assert.ok(!b.people["Person B"]);  // (never compared)
+  assert.ok("Person B" in b.names());  // (still known)
   const j = JSON.parse(fs.readFileSync(path.join(dir, "faceprints.json"), "utf8"));
   assert.strictEqual(j.model, FACE_MODEL);
-  assert.ok(!j.old);
-  assert.strictEqual(new FaceBank(dir).waiting(), 0);  // (a start after: nothing waits, nothing dropped)
-  assert.strictEqual(new FaceBank(dir).people["Person A"].length, 2);
+  assert.strictEqual(j.old.length, 1);
+  assert.deepStrictEqual(j.old[0].print, vec(2));  // (the old print itself is kept)
+  const again = new FaceBank(dir);
+  assert.strictEqual(again.waiting(), 0);  // (a start after: nothing to try again ...)
+  assert.strictEqual(again.stuck(), 1);    // (... and nothing dropped)
+  assert.strictEqual(again.people["Person A"].length, 2);
+  assert.strictEqual(await again.remake(async () => ({ print: vec(4) })), null);
 });
 
-test("remake: no face found in a picture lets that one go", async () => {
-  const b = new FaceBank(oldBank());
+test("remake: no face found in a picture never deletes it - print and picture stay", async () => {
+  const dir = oldBank(), b = new FaceBank(dir);
   const r = await b.remake(async (file) => (file.includes("pa1") ? { print: vec(3) } : null));
-  assert.deepStrictEqual(r, { made: 1, gone: 2 });
+  assert.deepStrictEqual(r, { made: 1, kept: 2 });
+  assert.ok(fs.existsSync(path.join(dir, "faces", "pa2aaaaa.jpg")));
+  assert.strictEqual(b.stuck(), 2);
+  assert.deepStrictEqual(b.gallery("Person A").map((g) => g.id).sort(), ["pa1aaaaa", "pa2aaaaa"]);
+  assert.ok(b.gallery("Person A").every((g) => g.picture));
 });
 
 test("remake: the engine failing stops it - nothing is lost, it waits for the next time", async () => {

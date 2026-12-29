@@ -8,7 +8,7 @@ const { debug } = require("./log");
 const fs = require("node:fs");
 const { aggregate, snapToSaved } = require("./plates");
 const { REID_MODEL } = require("./hints");
-const { countAcross } = require("./across");
+const { countAcross, clipPeople } = require("./across");
 
 const MAX_EVENT_MS = 60e3;
 const FRESH_SLACK_MS = 2e3;  // a snapshot this much before the visit's start still counts as its own (clocks, Eufy's timing)  // an event whose end Eufy never tells is taken as ended after this
@@ -307,7 +307,7 @@ class Pipeline {
       // several people at the door each get a face - the same person only once (faces.js)
       const hits = res.labels.person.file ? [res.labels.person] : [];
       const crowd = res.persons || [];
-      let crowdFile = null;
+      let crowdFile = null, clipN = crowd.length;
       if (crowd.length && this.store) {
         crowdFile = `${clip.id}-persons`;
         const out = this.store.file(crowdFile, "jpg");
@@ -317,7 +317,17 @@ class Pipeline {
         const looks = crowdFile && this.reidOn && this.reidOn() && this.detector.reidPrints
           ? await this.detector.reidPrints(this.store.file(crowdFile, "jpg"), crowd.slice(0, 4).map((p) => p.box)).catch(() => null) : null;
         if (crowdFile && crowd.length >= 2) await this._group(v, clip.sn, crowdFile, crowd, looks);
-        this._across(v, clip.sn, crowd.length, looks);
+        // people coming out one after another (never in one frame together): each followed person's own print, only
+        // when the clip has more than one - else the fullest frame says it all
+        let n = crowd.length, seenLooks = looks;
+        const tracks = res.people || [];
+        if (tracks.length > 1 && this.reidOn && this.reidOn() && this.detector.reidAt) {
+          const prints = await this.detector.reidAt(file, tracks).catch(() => null);
+          const p = prints ? clipPeople(tracks, prints) : null;
+          if (p && p.n > n) { n = p.n; seenLooks = p.looks; }
+        }
+        clipN = n;
+        this._across(v, clip.sn, n, seenLooks);
       }
       if (hits.length) {
         const people = await this.faces.clip(v.id, clip.sn, hits);
@@ -330,8 +340,8 @@ class Pipeline {
       }
       // (no names in the log)
       const fs_ = this.faces.facesOf ? this.faces.facesOf(v.id) : [];
-      console.log(`clip of visit ${v.id}: ${Math.max(crowd.length, hits.length ? 1 : 0)} persons, ${fs_.length} faces (${fs_.filter((f) => f.name).length} known)`);
-      this._persons.set(v.id, Math.max(this._persons.get(v.id) || 0, crowd.length, hits.length ? 1 : 0, v.crowd || 0));
+      console.log(`clip of visit ${v.id}: ${Math.max(clipN, hits.length ? 1 : 0)} persons, ${fs_.length} faces (${fs_.filter((f) => f.name).length} known)`);
+      this._persons.set(v.id, Math.max(this._persons.get(v.id) || 0, clipN, hits.length ? 1 : 0, v.crowd || 0));
       if (this._persons.size > 100) this._persons.delete(this._persons.keys().next().value);
       this._place(v.id);
     }

@@ -19,7 +19,8 @@ async function load(model, threads) {
 let ort = null;
 const faceModels = {};
 async function faceSession(name, file) {
-  if (!faceModels[name]) faceModels[name] = await ort.InferenceSession.create(fs.readFileSync(file));
+  // (logSeverityLevel 3: errors only - SFace and others print hundreds of harmless "initializer in graph inputs" warnings)
+  if (!faceModels[name]) faceModels[name] = await ort.InferenceSession.create(fs.readFileSync(file), { logSeverityLevel: 3 });
   return faceModels[name];
 }
 

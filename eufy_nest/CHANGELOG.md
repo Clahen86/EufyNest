@@ -6,6 +6,11 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.24.1 – 2026-12-29
+- People who come out one after another on the same camera are now counted each – not only the first
+- A learnt face that can't be made again is kept, never deleted
+- No more model warnings filling the log
+
 ## 0.24.0 – 2026-12-29
 - New person detector (NanoDet-Plus): finds people, cars and pets far better, also in the dark – lighter and faster than before
 - Looks closer at the first seconds of a clip, when people are usually in view

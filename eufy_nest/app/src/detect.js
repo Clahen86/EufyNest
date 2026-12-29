@@ -13,6 +13,7 @@ const os = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
 const { frameHits, best, THRESHOLDS } = require("./labels");
+const { personTracks } = require("./tracks");
 const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;
 const LOW_ANIMAL_MAX_AREA = 0.35;  // an animal under its usual threshold this big is a person close up, not a dog  // an animal read lower than its usual 0.65: two frames, or Eufy said "pet"
 const COLOURS = ["red", "blue", "yellow", "lime"];  // the frames round each person on a picture with several (markFrame)
@@ -195,7 +196,10 @@ class Detector {
     const carFrames = whole.map((h) => { const c = h.filter((x) => x.label === "car").sort((a, b) => b.area - a.area)[0]; return c ? c.box : null; });
     const labels = best(hits);
     for (const l of Object.values(labels)) l.frame = at[l.frame];  // (the second, for its picture)
-    return { labels, frames: hits.length, ms, timeout, track, persons, personFrames, carFrames };
+    // each person followed through every frame read (4 a second at first): people coming out one after another each get a
+    // track of their own, with the second and box where they are largest (tracks.js)
+    const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at);
+    return { labels, frames: hits.length, ms, timeout, track, persons, personFrames, carFrames, people };
   }
 
   /**
@@ -371,6 +375,32 @@ class Detector {
     for (const [y0, x0, y1, x1] of boxes.slice(0, 8)) {
       const rgb = await new Promise((ok) => {
         const p = execFile(this.ffmpeg, ["-v", "error", "-i", frameFile, "-frames:v", "1", "-vf",
+          `crop=iw*${f(x1 - x0)}:ih*${f(y1 - y0)}:iw*${f(x0)}:ih*${f(y0)},scale=${W}:${H}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+        { encoding: "buffer", maxBuffer: W * H * 3 + 64 }, (err, out) => ok(err || !out || out.length < W * H * 3 ? null : out));
+        try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+      });
+      if (!rgb) return null;
+      crops.push(rgb);
+    }
+    if (this._reidInfer) return this._reidInfer(crops);
+    await this._start();
+    const r = await this._ask({ cmd: "reid", rgb: Buffer.concat(crops).toString("base64"), n: crops.length, model: this.reidModel, threads: this.threads }, 60e3);
+    if (!r.ok) return null;
+    this.reidMs = r.ms;
+    return r.prints;
+  }
+
+  /**
+   * Body and clothes of persons at different moments of one clip: [{at (second), box}] -> a print each (or null: busy, no
+   * model, a crop failed). Up to 6, cut from the clip itself and read by the model at once.
+   */
+  async reidAt(clipFile, items) {
+    if (this.busy() || !items || !items.length || !fs.existsSync(this.reidModel)) return null;
+    const W = 128, H = 256, f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
+    const crops = [];
+    for (const { at, box: [y0, x0, y1, x1] } of items.slice(0, 6)) {
+      const rgb = await new Promise((ok) => {
+        const p = execFile(this.ffmpeg, ["-v", "error", ...(isImage(clipFile) ? [] : ["-ss", String(at || 0)]), "-i", clipFile, "-frames:v", "1", "-vf",
           `crop=iw*${f(x1 - x0)}:ih*${f(y1 - y0)}:iw*${f(x0)}:ih*${f(y0)},scale=${W}:${H}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
         { encoding: "buffer", maxBuffer: W * H * 3 + 64 }, (err, out) => ok(err || !out || out.length < W * H * 3 ? null : out));
         try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }

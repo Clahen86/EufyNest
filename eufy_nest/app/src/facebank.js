@@ -23,10 +23,11 @@ class FaceBank {
       this.old = Array.isArray(j.old) ? j.old : [];  // prints still to be made again (from their small pictures)
       if (j.model !== FACE_MODEL && Object.keys(this.people).length) {
         // a bank from before 0.24 (SFace given another input scale): none of its prints is compared any more - each is
-        // made again from its small picture (remake), and the ones without a usable picture go
+        // made again from its small picture (remake). The old print itself is kept beside it: one that can't be made
+        // again (no usable picture) stays, never compared and never deleted, so nothing is ever lost
         for (const [n, list] of Object.entries(this.people)) {
           const m = this.meta[n] || [];
-          list.forEach((_p, i) => this.old.push({ name: n, meta: m[i - (list.length - m.length)] || null }));
+          list.forEach((p, i) => this.old.push({ name: n, meta: m[i - (list.length - m.length)] || null, print: p }));
         }
         this.people = {};
         this.meta = {};
@@ -135,35 +136,41 @@ class FaceBank {
     return out;
   }
 
-  /** How many learnt pictures still wait to be made again. */
-  waiting() { return this.old.length; }
+  /** How many learnt pictures still wait to be made again (not those kept because they can't be). */
+  waiting() { return this.old.filter((o) => !o.stuck).length; }
+
+  /** Learnt pictures from before 0.24 that can't be made again: kept (print and picture), never compared. */
+  stuck() { return this.old.filter((o) => o.stuck).length; }
 
   /**
    * The prints from before 0.24 made again, each from its own small picture (96 px, the face and a margin): `printer`
-   * (file) -> {print} | null finds the face in it (throws when the engine itself fails). A picture without a face found (or none kept) is let go - its name stays
-   * for the others. -> {made, gone} (null: nothing waited)
+   * (file) -> {print} | null finds the face in it (throws when the engine itself fails). One without a face found (or
+   * no picture kept) is never deleted: it stays, marked stuck - its old print and picture kept, never compared (an
+   * old-scale print matched almost anyone), still in the person's gallery. -> {made, kept} (null: nothing waited)
    */
   async remake(printer) {
-    if (!this.old.length) return null;
-    let made = 0, gone = 0;
-    while (this.old.length) {
-      const o = this.old[0];
+    if (!this.waiting()) return null;
+    let made = 0, kept = 0;
+    for (;;) {
+      const i = this.old.findIndex((o) => !o.stuck);
+      if (i < 0) break;
+      const o = this.old[i];
       const file = o.meta && this.thumb(o.meta.id);
       let fp = null;
       // (the engine failing - not started, no model - throws: everything left waits for the next time, nothing is lost)
-      if (file && fs.existsSync(file)) { try { fp = await printer(file); } catch (_e) { return { made, gone, stopped: true }; } }
-      this.old.shift();
+      if (file && fs.existsSync(file)) { try { fp = await printer(file); } catch (_e) { return { made, kept, stopped: true }; } }
       if (fp && Array.isArray(fp.print) && fp.print.length === 128) {
+        this.old.splice(i, 1);
         (this.people[o.name] = this.people[o.name] || []).push(fp.print);
         (this.meta[o.name] = this.meta[o.name] || []).push({ ...o.meta, remade: true });
         made += 1;
       } else {
-        this._dropThumb(o.meta);
-        gone += 1;
+        o.stuck = true;
+        kept += 1;
       }
       this._save();
     }
-    return { made, gone };
+    return { made, kept };
   }
 }
 
