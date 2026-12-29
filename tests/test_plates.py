@@ -401,3 +401,7 @@ async def test_0190_who_drove_the_car(hass, addon):
     st = hass.states.get("sensor.eufynest_last_driver")
     assert st.state == "Bo" and st.attributes["car"] == "Familiebilen" and st.attributes["probably"] is False
     assert "AB12345" not in str(st.attributes), "never the plate"
+    # the name corrected on the visit ("Ikke Bo?" -> Al): the same drive changes, and the last driver with it
+    a.push("visit", {"visit": {**v, "drove": {**v["drove"], "names": ["Al"]}}})
+    await hass.async_block_till_done()
+    assert len(car["drives"]) == 1 and car["drives"][0]["names"] == ["Al"] and car["last_driver"]["names"] == ["Al"]

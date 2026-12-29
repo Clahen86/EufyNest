@@ -2,17 +2,21 @@
 /**
  * Recognition in three levels - Let, Normal, Høj - so a Raspberry Pi and a strong mini PC each get what they can carry.
  * A level only sets its parts; "Avanceret" can turn each on or off ("custom": the level then reads Tilpasset).
- *  - reid:      body and clothes as a whole-person print (OSNet-AIN re-ID) - else colours alone
+ *  - reid:      body and clothes as a whole-person print (OSNet-AIN re-ID, 9 MB, ~0.2 s a crop): "sandsynligvis" only, and
+ *               the people of a visit counted across cameras - on every level
+ *  - bodyplus:  the stronger body print (SigLIP2 person re-ID, int8, 107 MB, ~1.1 s a crop, +0.3 GB while loaded) - only
+ *               for a person without a recognised face, and on at most 2 sure visits a person a day to learn; may give a
+ *               sure name when its household layer is clear (hints.js body()). Never on Let.
  *  - allframes: more frames of a clip searched for a face, the clearest one kept
  * "auto" (the default) picks the level the machine can carry - the first time and after a move to other hardware.
  */
 const os = require("node:os");
 
-const PARTS = ["reid", "allframes"];  // (gait went in 0.24: it hardly told anyone apart at a door)
+const PARTS = ["reid", "bodyplus", "allframes"];  // (gait went in 0.24: it hardly told anyone apart at a door)
 const LEVELS = {
-  low: { reid: false, allframes: false },
-  normal: { reid: true, allframes: false },
-  high: { reid: true, allframes: true },
+  low: { reid: true, bodyplus: false, allframes: false },
+  normal: { reid: true, bodyplus: true, allframes: false },
+  high: { reid: true, bodyplus: true, allframes: true },
 };
 
 /** The level this machine can carry: cores and memory (an ARM board one step lower - its cores are slower; an x64 core is fast enough for Normal from 2 cores). */
@@ -24,7 +28,7 @@ function machineLevel({ cores = os.cpus().length, mem = os.totalmem(), arch = pr
   return "low";
 }
 
-/** The level in use ("auto" resolved) and its parts. -> {level, chosen, recommended, parts: {reid, allframes}} */
+/** The level in use ("auto" resolved) and its parts. -> {level, chosen, recommended, parts: {reid, bodyplus, allframes}} */
 function effective(s, machine = machineLevel()) {
   const chosen = s.recognition || "auto";
   if (chosen === "custom") {

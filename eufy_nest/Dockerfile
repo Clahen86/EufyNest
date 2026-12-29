@@ -1,4 +1,19 @@
 # syntax=docker/dockerfile:1.7
+# The stronger body print (recognition Normal/Høj): SigLIP2 person re-ID by occurra (Apache-2.0), its fp32 ONNX (378 MB,
+# pinned by commit and checksum) made int8 here by src/quantize.js - one scale per token, 7-bit weights; torch-free. Run on
+# the build machine itself (the same bytes for amd64 and aarch64), its prints checked against fp32 (cos >= 0.98, else the
+# build fails), and only the 107 MB int8 file goes on.
+FROM --platform=$BUILDPLATFORM docker.io/library/node:24-alpine AS siglip
+WORKDIR /q
+COPY app/package.json /tmp/app-package.json
+RUN v=$(node -p 'require("/tmp/app-package.json").dependencies["onnxruntime-web"]') \
+    && npm install --no-save --no-audit --no-fund "onnxruntime-web@$v" && npm cache clean --force
+ADD --checksum=sha256:1033cb4fa5e34b494c3e8eea9a21159d122ea264a9892d07042d39be30dc848d \
+    https://huggingface.co/occurra/person_reid_siglip2_naflex_512d/resolve/091dd2c8d8a92b0f030448887cc616a16e40462c/person_reid_siglip2_naflex_512d.onnx \
+    /q/fp32.onnx
+COPY app/src/quantize.js app/src/siglip.js ./src/
+RUN node src/quantize.js fp32.onnx siglip2_reid_int8.onnx --check && rm fp32.onnx
+
 FROM docker.io/library/node:24-alpine
 # ffmpeg wraps the camera's own video for Home Assistant (copied, never re-encoded) - and, with detection on, reads a few
 # small frames of a clip
@@ -41,6 +56,8 @@ ADD --checksum=sha256:c179f8f7f592449c4c1bca4cd124a7538021428c5ffb89afde9503935b
 ADD --checksum=sha256:f11a8fa82c3980f13f563210ddf197346bbd8d1bd0dca364c4ad6c4e39794116 \
     https://huggingface.co/mprib/osnet-ain-x1-0-msmt17-onnx/resolve/306c3dca7875c91a7cbffe48dadc673de73fbb1b/osnet_ain_x1_0_msmt17.onnx \
     /app/model/osnet_ain_x1_0.onnx
+# Body and clothes, the stronger one (Normal/Høj): SigLIP2 person re-ID, int8 (made in the stage above)
+COPY --from=siglip /q/siglip2_reid_int8.onnx /app/model/siglip2_reid_int8.onnx
 COPY app/package.json ./
 RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY app/src ./src

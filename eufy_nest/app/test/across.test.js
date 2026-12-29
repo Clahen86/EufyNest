@@ -130,3 +130,13 @@ test("personTracks: each person followed through the frames, a stray single box 
   assert.equal(t.length, 2);
   assert.deepEqual(t.map((x) => [x.from, x.to]).sort(), [[0, 0.5], [1, 2]]);
 });
+
+test("who drove follows a corrected name ('Ikke Bo?' -> Anna)", () => {
+  const [v, id] = visit();
+  v.people(id, [named("Bo")]);
+  v.drove(id, { plate: "AB12345", names: ["Bo"], maybe: false, at: 5 });
+  v.people(id, [named("Anna")]);
+  assert.deepEqual(v.view(v.raw(id)).drove.names, ["Anna"]);
+  assert.equal(v.view(v.raw(id)).drove.maybe, false);
+  v.stop();
+});

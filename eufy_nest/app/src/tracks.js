@@ -105,7 +105,7 @@ function carMotion(frames) {
 
 /**
  * The persons of a clip followed through all its frames (boxes per frame, `at`: each frame's second) -> one entry per track
- * seen in at least 2 frames, largest first, at most 6: {from, to, at, box, area} - `at`/`box` where the person is largest.
+ * seen in at least 2 frames, largest first, at most 6: {from, to, at, box, area, path} - `at`/`box` where the person is largest.
  * A person in a single frame only is left out (one stray box); the frame with most persons still counts them.
  */
 function personTracks(framesBoxes, at) {
@@ -114,7 +114,9 @@ function personTracks(framesBoxes, at) {
     if (t.boxes.length < 2) continue;
     const big = t.boxes.reduce((m, b) => (area(b.box) > area(m.box) ? b : m));
     const sec = (i) => (at && at[i] != null ? at[i] : i);
-    out.push({ from: sec(t.boxes[0].frame), to: sec(t.boxes[t.boxes.length - 1].frame), at: sec(big.frame), box: big.box, area: area(big.box) });
+    // (path: every box of the track with its second - which way the person went, presence.py in the integration)
+    out.push({ from: sec(t.boxes[0].frame), to: sec(t.boxes[t.boxes.length - 1].frame), at: sec(big.frame), box: big.box, area: area(big.box),
+               path: t.boxes.map((b) => ({ t: sec(b.frame), box: b.box })) });
   }
   return out.sort((a, b) => b.area - a.area).slice(0, 6);
 }

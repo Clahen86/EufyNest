@@ -119,6 +119,22 @@ process.on("message", async (msg) => {
       process.send({ id: msg.id, ok: true, prints, ms: Date.now() - t0 });
       return;
     }
+    if (msg.cmd === "siglip") {
+      // the stronger body print: SigLIP2 person re-ID (int8) - each person's crop at its own size and aspect -> 512 numbers
+      // (unit length in the model). Run in a process of its own (detect.js), so its ~0.3 GB go when it is let go.
+      const sg = require("./siglip");
+      if (!ort) { ort = require("onnxruntime-web"); ort.env.wasm.numThreads = msg.threads || 1; ort.env.logLevel = "error"; }
+      const t0 = Date.now();
+      const net = await faceSession("siglip", msg.model);
+      const crops = msg.crops.map((c) => ({ rgb: Buffer.from(c.rgb, "base64"), w: c.w, h: c.h }));
+      const prints = [];
+      for (const c of crops) {  // (one at a time: a batch of 256 patches each only adds memory)
+        const out = (await net.run(sg.inputs(ort, [c]))).embedding.data;
+        prints.push(Array.from(out, (a) => Math.round(a * 1000) / 1000));
+      }
+      process.send({ id: msg.id, ok: true, prints, ms: Date.now() - t0 });
+      return;
+    }
     if (msg.cmd === "load") {
       ort = await load(msg.model, msg.threads);
       process.send({ id: msg.id, ok: true });

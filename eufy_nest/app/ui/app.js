@@ -20,7 +20,7 @@ const T = {
     addCar: "Tilføj bil", addCarPlate: "Nummerplade", addCarName: "Navn", addCarNamePh: "Fx Familiebilen",
     addCarMissing: "Skriv både plade og navn", addCarBad: "Det ligner ikke en nummerplade",
     plateIsCar: "Det var {n}", plateFixed: "Pladen er rettet", fixPlateBad: "Pladen kunne ikke rettes",
-    home: "Hjemme", away: "Ude", homeSeen: "Hjemme · sidst set {t} ved {c}", learntShort: "{n} billeder · {nt} om natten",
+    home: "Hjemme", away: "Ude", homeSeen: "Hjemme · sidst set {t} ved {c}", presSrc: { camera: "kamera", phone: "telefon" }, learntShort: "{n} billeder · {nt} om natten",
     learntFaces: "Lærte ansigter", noFacesYet: "Ingen endnu – tilføj et billede eller navngiv et besøg.", lastVisits: "Seneste besøg",
     addPerson: "Tilføj person", removePerson: "Fjern", delVisitSheet: "Slet besøg",
     lookup2: { ok: "Fundet: {w}", no_key: "Ingen nøgle – skriv den under Indstillinger → Læs nummerplader",
@@ -65,17 +65,19 @@ const T = {
       unknownPet: "Besked om ukendte dyr", unknownPetTxt: "Et dyr, I ikke har givet navn, giver besked",
       quick: "Hurtige svar", quickTxt: "Når det ringer, får beskeden op til 3 knapper – tryk, og dørklokken siger svaret. Eufys egne svar er indtalt på engelsk; vil du have dem på dansk, så indtal dine egne under Hurtige svar i Eufy-appen – de kommer så med her.", quickMax: "Højst 3 hurtige svar", quickOff: "Ingen (slået fra)",
       lvl: { title: "Genkendelse", low: "Let", normal: "Normal", high: "Høj", custom: "Tilpasset", rec: "anbefalet",
-        txt: { low: "Til en lille maskine (Raspberry Pi 4, HA Green): ansigter og farver.", normal: "Til en almindelig mini-pc: også krop og tøj – kender folk bagfra.",
+        txt: { low: "Til en lille maskine (Raspberry Pi 4, HA Green): ansigter, farver og let krop og tøj.", normal: "Til en almindelig mini-pc: også stærk krop og tøj – kender folk bagfra.",
           high: "Til en stærk maskine: også flere billeder pr. klip – bedst genkendelse.", custom: "Du har selv valgt delene under Avanceret." },
         heavy: "Kan gøre din maskine langsom – den springer det tunge over, når den har travlt.", adv: "Avanceret",
-        parts: { reid: ["Krop og tøj", "Kender den samme person bagfra – især samme dag."],
+        parts: { reid: ["Krop og tøj", "Kender den samme person bagfra – højst \"sandsynligvis\"."],
+          bodyplus: ["Stærk krop og tøj", "En større model, kun når ansigtet mangler. Lærer af besøg med sikkert navn og kan selv give et sikkert navn."],
           allframes: ["Flere billeder pr. klip", "Leder efter ansigtet i flere billeder og tager det skarpeste."] },
-        cost: "Målt her: krop og tøj {r} ms pr. klip." },
+        cost: "Målt her: krop og tøj {r} ms pr. klip.", costStrong: "Stærk krop og tøj {r} ms pr. person." },
       recog: "Hvad skal appen gøre", clips: ["Hent klip efter bevægelse", "Optagelsen hentes fra HomeBase'en – kameraet vækkes ikke."],
       detect: ["Genkend personer, biler og dyr", "Færre falske beskeder: blade og skygger sorteres fra."],
       faces: ["Genkend ansigter", "\"Mor ved Fordør\" i stedet for \"Person\". Kun ansigter, du selv lærer den."],
       plates: ["Læs nummerplader", "Spørger én gang, om en ny bil skal gemmes – kun gemte biler huskes."],
       presence: ["Hvem er hjemme", "Ud fra hvilken vej folk går forbi kameraerne."],
+      presencePersons: ["Brug til HA's personer", "Personerne i Home Assistant følger kamera og telefon samlet. Slå fra, så får de deres egne trackere igen."],
       neededBy: "Bruges af: {x}", lockedBy: "{a} kan ikke slås fra, fordi {x} bruger dem.", turnsOn: "Slår også {x} til",
       cams: "Kameraer", alwaysLive: "Altid live", alwaysLiveTxt: "Kun for kameraer på fast strøm – et batteri ville tømmes.",
       role: "Ser", roles: { door: "Døren", outside_in: "Udenfor (kommer hjem mod kameraet)", outside_out: "Udenfor (går ud mod kameraet)", none: "Bruges ikke" },
@@ -83,7 +85,7 @@ const T = {
       guide: "Kør guiden igen", keyTitle: "Nøgle til bilopslag", keyHint: "Mærke, model og farve på gemte biler. Gratis nøgle på", keyPh: "Indsæt nøglen",
       keyOk: "Nøglen virker", keyBad: "Forkert nøgle", log: ["Logniveau", "Debug skriver også hvorfor ting sker i appens log (live, klip der ikke blev fundet). Normalt Info."], rtsp: ["Del kameraerne med Frigate", "Kameraer på fast strøm live, batterikameraer som klip efter hvert besøg."],
     },
-    names: { clips: "Hent klip", detect: "Genkend personer, biler og dyr", faces: "Genkend ansigter", plates: "Læs nummerplader", presence: "Hvem er hjemme" },
+    names: { clips: "Hent klip", detect: "Genkend personer, biler og dyr", faces: "Genkend ansigter", plates: "Læs nummerplader", presence: "Hvem er hjemme", presence_persons: "Brug til HA's personer" },
     st: {
       conn: "Forbindelse", connOk: "Forbundet til Eufy", connBad: "Ikke forbundet til Eufy", stationOk: "{n}: svarer", stationBad: "{n}: svarer ikke – prøver igen",
       use: "Appens forbrug", cpu: "Processor", ram: "Hukommelse", disk: "Plads tilbage", clips: "Klip",
@@ -148,7 +150,7 @@ const T = {
     addCar: "Add car", addCarPlate: "Number plate", addCarName: "Name", addCarNamePh: "E.g. Family car",
     addCarMissing: "Type both plate and name", addCarBad: "That doesn't look like a number plate",
     plateIsCar: "It was {n}", plateFixed: "The plate is corrected", fixPlateBad: "The plate couldn't be corrected",
-    home: "Home", away: "Away", homeSeen: "Home · last seen {t} at {c}", learntShort: "{n} pictures · {nt} at night",
+    home: "Home", away: "Away", homeSeen: "Home · last seen {t} at {c}", presSrc: { camera: "camera", phone: "phone" }, learntShort: "{n} pictures · {nt} at night",
     learntFaces: "Learnt faces", noFacesYet: "None yet – add a picture or name a visit.", lastVisits: "Last visits",
     addPerson: "Add person", removePerson: "Remove", delVisitSheet: "Delete visit",
     lookup2: { ok: "Found: {w}", no_key: "No key – enter it under Settings → Read number plates",
@@ -193,17 +195,19 @@ const T = {
       unknownPet: "Notify about unknown animals", unknownPetTxt: "An animal you haven't named sends a notification",
       quick: "Quick responses", quickTxt: "When someone rings, the notification gets up to 3 buttons – tap one and the doorbell says it. Eufy's own replies are recorded in English; record your own under Quick replies in the Eufy app and they show up here.", quickMax: "At most 3 quick responses", quickOff: "None (off)",
       lvl: { title: "Recognition", low: "Light", normal: "Normal", high: "High", custom: "Custom", rec: "recommended",
-        txt: { low: "For a small machine (Raspberry Pi 4, HA Green): faces and colours.", normal: "For an ordinary mini PC: body and clothes too – knows people from behind.",
+        txt: { low: "For a small machine (Raspberry Pi 4, HA Green): faces, colours and light body and clothes.", normal: "For an ordinary mini PC: strong body and clothes too – knows people from behind.",
           high: "For a strong machine: more frames per clip too – the best recognition.", custom: "You picked the parts yourself under Advanced." },
         heavy: "May make your machine slow – it skips the heavy parts when it's busy.", adv: "Advanced",
-        parts: { reid: ["Body and clothes", "Knows the same person from behind – especially the same day."],
+        parts: { reid: ["Body and clothes", "Knows the same person from behind – \"probably\" at most."],
+          bodyplus: ["Strong body and clothes", "A bigger model, only when the face is missing. Learns from visits with a sure name and can give a sure name itself."],
           allframes: ["More frames per clip", "Searches more frames for the face and keeps the clearest."] },
-        cost: "Measured here: body and clothes {r} ms per clip." },
+        cost: "Measured here: body and clothes {r} ms per clip.", costStrong: "Strong body and clothes {r} ms per person." },
       recog: "What the app does", clips: ["Fetch clips after motion", "The recording is fetched from the HomeBase – the camera isn't woken."],
       detect: ["Recognise people, cars and animals", "Fewer false notifications: leaves and shadows are left out."],
       faces: ["Recognise faces", "\"Mum at the front door\" instead of \"Person\". Only faces you teach it."],
       plates: ["Read number plates", "Asks once whether to save a new car – only saved cars are kept."],
       presence: ["Who is home", "From which way people pass the cameras."],
+      presencePersons: ["Use for HA's people", "Home Assistant's people follow camera and phone together. Turn off to give them their own trackers back."],
       neededBy: "Used by: {x}", lockedBy: "{a} stay on because {x} use them.", turnsOn: "Also turns on {x}",
       cams: "Cameras", alwaysLive: "Always live", alwaysLiveTxt: "Only for mains cameras – a battery would be emptied.",
       role: "Watches", roles: { door: "The door", outside_in: "Outside (coming home towards it)", outside_out: "Outside (going out towards it)", none: "Not used" },
@@ -211,7 +215,7 @@ const T = {
       guide: "Run the guide again", keyTitle: "Car lookup key", keyHint: "Make, model and colour of saved cars. A free key at", keyPh: "Paste the key",
       keyOk: "The key works", keyBad: "Wrong key", log: ["Log level", "Debug also writes why things happen in the app's log (live, clips that weren't found). Normally Info."], rtsp: ["Share the cameras with Frigate", "Mains cameras live, battery cameras as a clip after each visit."],
     },
-    names: { clips: "Fetch clips", detect: "Recognise people, cars and animals", faces: "Recognise faces", plates: "Read number plates", presence: "Who is home" },
+    names: { clips: "Fetch clips", detect: "Recognise people, cars and animals", faces: "Recognise faces", plates: "Read number plates", presence: "Who is home", presence_persons: "Use for HA's people" },
     st: {
       conn: "Connection", connOk: "Connected to Eufy", connBad: "Not connected to Eufy", stationOk: "{n}: answering", stationBad: "{n}: not answering – trying again",
       use: "The app's use", cpu: "Processor", ram: "Memory", disk: "Space left", clips: "Clips",
@@ -626,6 +630,11 @@ function personStats(n) {
 function presenceText(n) {
   const p = (S.presence || {})[n];
   if (!p || p.home === null || p.home === undefined) return "";
+  // camera and phone together (the integration's tracker): what said it last, and when - "Hjemme · kamera 10.42", "Ude · telefon"
+  if (p.source && t.presSrc[p.source]) {
+    const at = p.since ? Date.parse(p.since) : NaN;
+    return `${p.home ? t.home : t.away} · ${t.presSrc[p.source]}${Number.isFinite(at) ? ` ${hhmm(at)}` : ""}`;
+  }
   if (!p.home) return t.away;
   return p.when ? fmt(t.homeSeen, { t: hhmm(Date.parse(p.when)), c: p.camera || "" }).replace(/&amp;/g, "&").replace(/ ved $| at $/, "") : t.home;
 }
@@ -764,19 +773,20 @@ function levelRow() {
   const heavy = r.level !== "custom" && rank[r.level] > rank[r.recommended];
   const part = (k) => `<label class="switch"><div class="txt"><b>${L.parts[k][0]}</b><span class="muted small">${L.parts[k][1]}</span></div>
     <span class="tg"><input type="checkbox" data-part="${k}" ${r.parts[k] ? "checked" : ""}><span></span></span></label>`;
-  const cost = r.reid_ms ? `<div class="muted small">${fmt(L.cost, { r: r.reid_ms })}</div>` : "";
+  const cost = (r.reid_ms ? `<div class="muted small">${fmt(L.cost, { r: r.reid_ms })}</div>` : "") + (r.strong_ms ? `<div class="muted small">${fmt(L.costStrong, { r: r.strong_ms })}</div>` : "");
   return `<div class="switch mid" style="display:block"><div class="txt"><b>${L.title}${r.level === "custom" ? ` · ${L.custom}` : ""}</b>
     <span class="muted small">${L.txt[r.level]}</span></div>
     <div class="seg" style="margin-top:8px">${["low", "normal", "high"].map(btn).join("")}</div>
     ${heavy ? `<div class="why">${L.heavy}</div>` : ""}
-    <details id="lvladv" style="margin-top:8px" ${advOpen ? "open" : ""}><summary class="muted">${L.adv}</summary>${["reid", "allframes"].map(part).join("")}${cost}</details></div>`;
+    <details id="lvladv" style="margin-top:8px" ${advOpen ? "open" : ""}><summary class="muted">${L.adv}</summary>${["reid", "bodyplus", "allframes"].map(part).join("")}${cost}</details></div>`;
 }
 
 // what each switch needs; "level" = the recognition level's parts (body and clothes need detection, more frames need faces)
 function needs() {
   const p = (S.recognition && S.settings.detect && S.recognition.parts) || {};
   return { faces: ["detect", "clips"], plates: ["detect", "clips"], presence: ["faces", "detect", "clips"], detect: ["clips"],
-           level: p.allframes ? ["faces", "detect", "clips"] : p.reid ? ["detect", "clips"] : [] };
+           presence_persons: ["presence", "faces", "detect", "clips"],
+           level: p.allframes ? ["faces", "detect", "clips"] : p.reid || p.bodyplus ? ["detect", "clips"] : [] };
 }
 function usersOf(key) { const s = S.settings, N = needs(); return Object.keys(N).filter((k) => (k === "level" || s[k]) && N[k].includes(key)); }
 const nameOf = (k) => (k === "level" ? t.s.lvl.title : t.names[k]);
@@ -845,7 +855,7 @@ function pageSettings() {
       ${quickRows()}
     </div>
     <h2>${t.s.recog}</h2><div class="card">${lockedLine()}
-      ${toggle("clips", ...t.s.clips)}${toggle("detect", ...t.s.detect)}${toggle("faces", ...t.s.faces)}${toggle("plates", ...t.s.plates)}${plateKeyRow()}${toggle("presence", ...t.s.presence)}${levelRow()}
+      ${toggle("clips", ...t.s.clips)}${toggle("detect", ...t.s.detect)}${toggle("faces", ...t.s.faces)}${toggle("plates", ...t.s.plates)}${plateKeyRow()}${toggle("presence", ...t.s.presence)}${s.presence ? toggle("presence_persons", ...t.s.presencePersons) : ""}${levelRow()}
       <div class="switch mid"><div class="txt"><b>${t.s.keep}</b></div><select data-num="clip_hours" style="width:auto">${[6, 12, 24, 48, 72].map((h) => `<option value="${h}" ${s.clip_hours === h ? "selected" : ""}>${fmt(t.s.hours, { n: h })}</option>`).join("")}</select></div>
       <div class="switch mid"><div class="txt"><b>${t.s.maxMb}</b></div><select data-num="clip_max_mb" style="width:auto">${[250, 500, 1000, 2000].map((m) => `<option value="${m}" ${s.clip_max_mb === m ? "selected" : ""}>${m >= 1000 ? `${m / 1000} GB` : `${m} MB`}</option>`).join("")}</select></div>
     </div>

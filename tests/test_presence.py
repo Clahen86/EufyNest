@@ -1,10 +1,14 @@
 """Home/away from the cameras only: direction by order, by size, by a ring; no change on a maybe or an unclear direction;
 a tracker per known name, made by itself; the options for each camera's role; off by default."""
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from datetime import timedelta
+
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+
+from homeassistant.util import dt as dt_util
 
 from custom_components.eufy_nest.const import DOMAIN
-from custom_components.eufy_nest.presence import changes, infer, track_direction
+from custom_components.eufy_nest.presence import LEAVE_GRACE_S, changes, infer, track_direction
 
 from .conftest import BELL, CAM, MAINS
 
@@ -87,7 +91,12 @@ async def test_a_tracker_per_known_name_made_by_itself(hass, addon):
     assert trackers(hass)["Alpha"].state == "home", "a maybe doesn't change it"
     a.push("visit", {"visit": v([BELL, CAM], people=(("Alpha", False),))})
     await hass.async_block_till_done()
-    assert trackers(hass)["Alpha"].state == "not_home", "away only after a confirmed leaving"
+    t = trackers(hass)["Alpha"]
+    assert t.state == "home" and t.attributes["leaving_pending"], "leaving waits 10 minutes (out with the rubbish)"
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=LEAVE_GRACE_S + 5))
+    await hass.async_block_till_done()
+    assert trackers(hass)["Alpha"].state == "not_home", "away only after a confirmed leaving, and not seen arriving again"
+    assert trackers(hass)["Alpha"].attributes["source"] == "camera"
 
 
 async def test_options_camera_roles(hass, addon):

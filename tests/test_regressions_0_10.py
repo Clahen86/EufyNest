@@ -30,14 +30,14 @@ async def setup(hass, **options):
     return entry
 
 
-OPTS = {"notify": ["mobile_app_claus"], "notify_on": ["person", "ring"], "faces": True, "face_engines": "builtin", "plates": True,
-        "frigate_findings": True, "household": ["Claus"]}
+OPTS = {"notify": ["mobile_app_bo"], "notify_on": ["person", "ring"], "faces": True, "face_engines": "builtin", "plates": True,
+        "frigate_findings": True, "household": ["Bo"]}
 
 
 async def test_first_notification_comes_at_once_though_events_keep_coming(hass, addon):
     """19:58: a person in front of the camera kept sending events - each one restarted the wait, the notification came 2 min late."""
     addon.capabilities = NO_FACES
-    calls = async_mock_service(hass, "notify", "mobile_app_claus")
+    calls = async_mock_service(hass, "notify", "mobile_app_bo")
     with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
         await setup(hass, **OPTS)
         a = addon.instances[-1]
@@ -53,7 +53,7 @@ async def test_first_notification_comes_at_once_though_events_keep_coming(hass, 
 
 async def test_no_older_picture_waits_for_its_own_then_updates(hass, addon):
     """20:02: the son's visit showed the father's picture from 19:58."""
-    calls = async_mock_service(hass, "notify", "mobile_app_claus")
+    calls = async_mock_service(hass, "notify", "mobile_app_bo")
     with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
         await setup(hass, **{**OPTS, "faces": False})
         a = addon.instances[-1]
@@ -75,7 +75,7 @@ async def test_no_older_picture_waits_for_its_own_then_updates(hass, addon):
 
 async def test_no_teach_buttons_when_the_addon_cant_teach_and_a_hint(hass, addon):
     addon.capabilities = NO_FACES
-    calls = async_mock_service(hass, "notify", "mobile_app_claus")
+    calls = async_mock_service(hass, "notify", "mobile_app_bo")
     with patch("custom_components.eufy_nest.visits.get_url", return_value="https://home.example"):
         entry = await setup(hass, **OPTS)
         a = addon.instances[-1]
@@ -84,7 +84,7 @@ async def test_no_teach_buttons_when_the_addon_cant_teach_and_a_hint(hass, addon
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
         await hass.async_block_till_done()
         assert calls and "actions" not in calls[-1].data["data"]
-        assert await entry.runtime_data.teacher.teach(v["id"], "Claus") is False
+        assert await entry.runtime_data.teacher.teach(v["id"], "Bo") is False
         assert not any(c == "teach_face" for c, _ in a.calls)
         note = hass.states.get("persistent_notification.eufy_nest_teach")
         assert note is None or True  # (HA keeps persistent notifications outside states in newer versions)

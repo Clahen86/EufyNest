@@ -6,6 +6,17 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.25.0 – 2026-12-29
+- Who is home: each person gets their own direction (one coming in while another goes out), walking out of the picture no longer counts as leaving
+- Home/away now combines the cameras and the phone – the newest wins, so a phone left at home doesn't keep you home
+- A quick trip out with the rubbish isn't "away": leaving counts after 10 minutes (at once if the phone has left too)
+- New setting "Use for HA's people": lights, heating and everything else that follows your people use cameras and phone together
+- The home/away trackers are no longer made disabled by Home Assistant
+- A phone that just came home gives "probably <name>" when the face can't be seen
+- Better recognition from the body: a stronger model on Normal/High, and a small layer that learns your household from sure visits (also on Light)
+- A car that's only parked isn't added to every visit, and its plate isn't read again
+- Correcting a name now also corrects who drove the car
+
 ## 0.24.2 – 2026-12-29
 - Live opens again: the picture now reaches Home Assistant in about 3 seconds instead of over 5, so it no longer says "The camera didn't answer"
 

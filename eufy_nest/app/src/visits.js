@@ -32,6 +32,45 @@ function dedupePeople(people) {
  * "Ukendt person" beside names: Eufy's own unknown and the names given since are mostly the same person. Once anybody on
  * the visit has a name, unknowns stay only for the people seen beyond the named ones (the most in one frame, any camera).
  */
+/** Eufy's own flags for the visit - without "vehicle" when we saw that the car only stood parked. */
+function kindsSeen(v) {
+  const k = v.kinds || [];
+  return v.parked && !(v.best && v.best.car) ? k.filter((x) => x !== "vehicle") : k;
+}
+
+const r4 = (x) => Math.round(x * 1e4) / 1e4;
+const EDGE = 0.02;  // a box this close to the picture's border is cut off there (the person walks in or out of the picture)
+const atEdge = (b) => b[0] < EDGE || b[1] < EDGE || b[2] > 1 - EDGE || b[3] > 1 - EDGE;
+function boxIou(a, b) {
+  const iy = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])), ix = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  const u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - iy * ix;
+  return u > 0 ? (iy * ix) / u : 0;
+}
+
+/**
+ * The visit's person tracks as told to Home Assistant: per clip and track, the size and centre (and feet: the box's bottom)
+ * per frame, whether the box touches the picture's border per frame, the clock times it was first and last seen, and the
+ * name of the face found on it (the face's person box is one of the track's boxes: same clip, same second, overlapping).
+ * A name once tied stays on the track (the faces are in memory only - after a restart the visit keeps it).
+ */
+function personTracksView(v, spots) {
+  const out = [];
+  for (const c of v.ptracks || []) {
+    for (const t of c.tracks) {
+      const hit = (spots || []).find((s) => s.file && s.file.startsWith(`${c.clip}-`) &&
+        t.path.some((p) => Math.abs(p.t - s.t) < 0.13 && boxIou(p.box, s.box) > 0.5));
+      if (hit) t.name = hit.name;
+      const p = t.path, at = (x) => Math.round(c.start + x * 1000);
+      out.push({ sn: c.sn, clip: c.clip, name: t.name || null, first: at(p[0].t), last: at(p[p.length - 1].t),
+                 t: p.map((x) => x.t), areas: p.map((x) => r4((x.box[2] - x.box[0]) * (x.box[3] - x.box[1]))),
+                 centers: p.map((x) => [r4((x.box[1] + x.box[3]) / 2), r4((x.box[0] + x.box[2]) / 2)]),
+                 bottoms: p.map((x) => r4(x.box[2])), edges: p.map((x) => atEdge(x.box)),
+                 edge_start: atEdge(p[0].box), edge_end: atEdge(p[p.length - 1].box) });
+    }
+  }
+  return out.sort((a, b) => a.first - b.first);
+}
+
 function trimUnknown(people, crowd) {
   if (!Array.isArray(people)) return people;
   const named = people.filter((p) => p && p.name).length;
@@ -124,10 +163,18 @@ class Visits extends EventEmitter {
    * The detection on one of the visit's clips: its labels and best frame per label ({label: {score, area, frame, file}}).
    * The largest box per label wins over the visit's clips; a big enough one's frame becomes the visit's picture.
    */
-  detected(visitId, sn, result) {
+  detected(visitId, sn, result, clip = null) {
     const v = this.recent.find((x) => x.id === visitId);
     if (!v) return null;
     v.detected += 1;
+    // each person followed through the clip (tracks.personTracks): where and when, for home/away per person (presence.py).
+    // `clip`: {id, start} - start is when the recording began, so the seconds become clock times across cameras
+    if (clip && Array.isArray(result.people) && result.people.some((t) => t.path && t.path.length > 1)) {
+      v.ptracks = (v.ptracks || []).filter((c) => c.clip !== clip.id);
+      v.ptracks.push({ sn, clip: clip.id, start: clip.start || v.start,
+                       tracks: result.people.filter((t) => t.path && t.path.length > 1).map((t) => ({ path: t.path.map((p) => ({ t: p.t, box: p.box.map(r4) })) })) });
+      v.ptracks = v.ptracks.slice(-8);
+    }
     v.detect_ms += result.ms || 0;
     if (result.labels && result.labels.person && result.labels.person.file) v.personHits.push({ ...result.labels.person, sn });
     if (Array.isArray(result.track) && result.track.some((a) => a)) v.tracks.push({ sn, areas: result.track });
@@ -199,13 +246,20 @@ class Visits extends EventEmitter {
     const v = this.recent.find((x) => x.id === visitId);
     if (!v || !people) return;
     v.people = trimUnknown(dedupePeople(people), v.crowd);
-    // never more people than were seen at once (the most in one frame, any camera): Eufy's "Lucas" beside a face
-    // matched as "Dennis" made one person two. The surest stay (a person's own answer, then sure, then a guess); a
+    // never more people than were seen at once (the most in one frame, any camera): Eufy's "Bo" beside a face
+    // matched as "Anna" made one person two. The surest stay (a person's own answer, then sure, then a guess); a
     // name the owner adds by hand is always kept.
     if (!added && v.crowd > 0 && v.people.length > v.crowd) {
       const rank = (p) => (!p || !p.name ? 0 : (p.source === "manual" ? 3 : p.maybe ? 1 : 2) * 10 + (p.confidence || 0));
       const keep = new Set(v.people.map((p, i) => [rank(p), -i]).sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, v.crowd).map(([, i]) => -i));
       v.people = v.people.filter((_p, i) => keep.has(i));
+    }
+    // who drove follows the names: "Ikke Bo?" -> Anna gave "Bo kørte" before
+    if (v.drove) {
+      const sure = [...new Set(v.people.filter((p) => p && p.name && !p.maybe).map((p) => p.name))];
+      const guess = [...new Set(v.people.filter((p) => p && p.name && p.maybe).map((p) => p.name))];
+      if (sure.length) v.drove = { ...v.drove, names: sure.slice(0, 3), maybe: false };
+      else if (guess.length) v.drove = { ...v.drove, names: guess.slice(0, 3), maybe: true };
     }
     this.emit("visit", this.view(v));
   }
@@ -266,6 +320,12 @@ class Visits extends EventEmitter {
 
   raw(visitId) { return this.recent.find((x) => x.id === visitId) || null; }
 
+  /** Only a parked car was seen (pipeline._parkedCar): Eufy's own "vehicle" flag doesn't make it a car visit either. */
+  parked(visitId) {
+    const v = this.raw(visitId);
+    if (v) v.parked = true;
+  }
+
   /** A saved car left during the visit, and who drove it: {plate, names, maybe, at}. */
   drove(visitId, d) {
     const v = this.raw(visitId);
@@ -308,13 +368,15 @@ class Visits extends EventEmitter {
              clips: v.clips.map((c) => ({ ...c })),
              // what was seen: our detection, plus Eufy's own person/pet/vehicle flags. "none" (ingen): the detection ran on
              // every clip so far and found nothing, and Eufy said no person and nobody rang - likely a false alarm
-             labels: labelsOf(v.best || {}, v.kinds),
+             labels: labelsOf(v.best || {}, kindsSeen(v)),
              detected: v.detected || 0,
-             none: (v.detected || 0) > 0 && !labelsOf(v.best || {}, v.kinds).length && !v.rang,
+             none: (v.detected || 0) > 0 && !labelsOf(v.best || {}, kindsSeen(v)).length && !v.rang,
              best: Object.fromEntries(Object.entries(v.best || {}).map(([l, h]) => [l, { sn: h.sn, score: Math.round(h.score * 100) / 100 }])),
              detect_ms: v.detect_ms || 0,
              people: v.people ? trimUnknown(v.people, v.crowd).map((p) => ({ ...p })) : null,  // (older visits kept both)
              tracks: (v.tracks || []).map((t) => ({ sn: t.sn, areas: [...t.areas] })),
+             // every person followed on every clip, with the name its face got (null: none tied to it) - home/away per person
+             person_tracks: personTracksView(v, this.faceSpots ? this.faceSpots(v.id) : []),
              crowd: v.crowd || 0,
              // several persons in one frame, a coloured frame round each (red, blue, yellow, green): who is who
              group: v.group ? { n: v.group.boxes.length, names: [...v.group.names], sn: v.group.sn } : null,

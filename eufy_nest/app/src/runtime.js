@@ -59,10 +59,12 @@ class Runtime {
     const recog = require("./recognition");
     this.recognition = () => recog.effective(this.s);
     this.pipeline.reidOn = () => !!(this.detectOn && this.recognition().parts.reid);
+    this.pipeline.strongOn = () => !!(this.detectOn && this.recognition().parts.bodyplus);  // (SigLIP2: Normal/Høj)
     Object.defineProperty(this.detector, "faceFrames", { configurable: true, get: () => recog.faceFrames(this.recognition().parts) });
     this.visits.animalsOf = (id) => this.animals.of(id);
     this.pipeline.detectOn = () => this.detectOn;
     this.visits.faceNames = (id) => (this.faces.facesOf ? this.faces.facesOf(id).map((f) => f.name || null) : []);
+    this.visits.faceSpots = (id) => (this.faces.spotsOf ? this.faces.spotsOf(id) : []);  // (names on the visit's tracks)
     const { Hints } = require("./hints");
     this.pipeline.hints = new Hints({ file: dataDir ? require("node:path").join(dataDir, "hints.json") : null });
     // Eufy's own recognised faces on an event (its event list): known people teach the built-in engine (best effort)

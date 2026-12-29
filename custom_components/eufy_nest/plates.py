@@ -341,12 +341,21 @@ class Plates:
         if not car or not d.get("names"):
             return False
         drives = car.setdefault("drives", [])
-        if any(x.get("visit") == visit.get("id") for x in drives):
-            return False
+        names, maybe = list(d["names"])[:3], bool(d.get("maybe"))
+        was = next((x for x in drives if x.get("visit") == visit.get("id")), None)
+        if was is not None:
+            # the same drive again: only a corrected name changes it ("Ikke Bo?" -> Anna) - and the last driver with it
+            if was.get("names") == names and bool(was.get("maybe")) == maybe:
+                return False
+            was["names"], was["maybe"] = names, maybe
+            if drives and drives[-1] is was:
+                car["last_driver"] = {"names": names, "maybe": maybe, "at": was.get("at")}
+            self._save()
+            return True
         at = dt_util.utc_from_timestamp((d.get("at") or visit.get("start") or 0) / 1000).isoformat(timespec="seconds")
-        drives.append({"visit": visit.get("id"), "names": list(d["names"])[:3], "maybe": bool(d.get("maybe")), "at": at})
+        drives.append({"visit": visit.get("id"), "names": names, "maybe": maybe, "at": at})
         del drives[:-10]
-        car["last_driver"] = {"names": list(d["names"])[:3], "maybe": bool(d.get("maybe")), "at": at}
+        car["last_driver"] = {"names": names, "maybe": maybe, "at": at}
         self._save()
         return True
 

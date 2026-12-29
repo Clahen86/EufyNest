@@ -4,6 +4,9 @@
  * persons in its fullest frame (all different - they stood there at once) and, with body and clothes on, a re-ID print for each. A person on another
  * clip whose print is close enough is the same person (one at most per clip); the rest are someone else.
  * Without prints for every clip: the most persons in one frame on any camera (one person on two cameras is one person).
+ * The prints are OSNet-AIN's on every level, not SigLIP2's: up to 6 crops a clip, on every clip with people - 0.2 s a crop
+ * against SigLIP2's 1.1 s, and Let has no SigLIP2. Counting only needs "clearly someone else", which OSNet's tuned
+ * thresholds below already give; SigLIP2 is kept for naming a person without a face (hints.js).
  */
 const { cosine, LOOK } = require("./hints");
 

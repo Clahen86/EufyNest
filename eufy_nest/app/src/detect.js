@@ -55,6 +55,26 @@ function cpuBusy(share = 0.8) {
 }
 
 const ANIMAL_SIZE = 168;  // the animal crop's side for DINOv2 (a multiple of its 14 px patches)
+const STRONG_IDLE_MS = 10 * 60e3;  // SigLIP2's own process is let go after 10 minutes without use (its ~0.3 GB with it)
+const EDGE = 0.01;                 // a box this close to the picture's edge is cut off by it
+
+/**
+ * The person's best crop for the stronger body print: the largest box that doesn't touch the picture's edge - unless it
+ * is much smaller than the largest (a doorbell's close-up always touches the bottom). -> {at, box, area} | null
+ */
+function bodyCrop(hits, at) {
+  let big = null, free = null;
+  hits.forEach((h, i) => {
+    for (const x of h) {
+      if (x.label !== "person" || !x.box) continue;
+      const [y0, x0, y1, x1] = x.box;
+      const c = { at: at[i], box: x.box, area: x.area != null ? x.area : (y1 - y0) * (x1 - x0) };
+      if (!big || c.area > big.area) big = c;
+      if (y0 > EDGE && x0 > EDGE && y1 < 1 - EDGE && x1 < 1 - EDGE && (!free || c.area > free.area)) free = c;
+    }
+  });
+  return free && big && free.area >= big.area * 0.5 ? free : big;
+}
 
 class Detector {
   /**
@@ -65,8 +85,11 @@ class Detector {
                 yunet = "/app/model/face_detection_yunet_2023mar.onnx", sface = "/app/model/face_recognition_sface_2021dec.onnx",
                 plateDet = "/app/model/yolo_v9_t_384_plates.onnx", plateOcr = "/app/model/cct_s_v2_global.onnx",
                 animalModel = "/app/model/dinov2_small_q.onnx",
-                reidModel = "/app/model/osnet_ain_x1_0.onnx" } = {}) {
-    Object.assign(this, { model, ffmpeg, threads, maxFrames, dense, limitMs, thresholds, busy, yunet, sface, plateDet, plateOcr, animalModel, reidModel });
+                reidModel = "/app/model/osnet_ain_x1_0.onnx", strongModel = "/app/model/siglip2_reid_int8.onnx", strongIdleMs = STRONG_IDLE_MS } = {}) {
+    Object.assign(this, { model, ffmpeg, threads, maxFrames, dense, limitMs, thresholds, busy, yunet, sface, plateDet, plateOcr, animalModel, reidModel,
+                          strongModel, strongIdleMs });
+    this.strong = null;  // SigLIP2's own process: started on first need, let go when idle (_strongAsk)
+    this.strongWait = new Map();
     this.faceFrames = { fps: 1, frames: 6 };  // where a clip is searched for a face ("alle billeder": more, recognition.js)
     this._infer = infer;
     this._frames = frames;  // (tests: async (file) -> [Buffer rgb])
@@ -199,7 +222,7 @@ class Detector {
     // each person followed through every frame read (4 a second at first): people coming out one after another each get a
     // track of their own, with the second and box where they are largest (tracks.js)
     const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at);
-    return { labels, frames: hits.length, ms, timeout, track, persons, personFrames, carFrames, people };
+    return { labels, frames: hits.length, ms, timeout, track, persons, personFrames, carFrames, people, body: bodyCrop(hits, at) };
   }
 
   /**
@@ -416,6 +439,61 @@ class Detector {
     return r.prints;
   }
 
+  /**
+   * The stronger body print (SigLIP2 person re-ID, int8): one person's crop {at (second), box} cut from the clip at full
+   * size, at its own aspect ratio -> 512 numbers, or null (busy, no model, the crop failed). About 1 s on one thread, in a
+   * process of its own at the lowest priority; never asked for on Let (pipeline).
+   */
+  async strongPrint(clipFile, { at = 0, box } = {}) {
+    if (this.busy() || !box || !fs.existsSync(this.strongModel)) return null;
+    const { parsePpm } = require("./siglip");
+    const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
+    const [y0, x0, y1, x1] = box;
+    const crop = await new Promise((ok) => {
+      // (at most 768 high: the model reads 256 patches of 16 px - a bigger crop is only scaled down again)
+      const p = execFile(this.ffmpeg, ["-v", "error", ...(isImage(clipFile) ? [] : ["-ss", String(at || 0)]), "-i", clipFile, "-frames:v", "1", "-vf",
+        `crop=iw*${f(x1 - x0)}:ih*${f(y1 - y0)}:iw*${f(x0)}:ih*${f(y0)},scale=-2:'min(768,ih)'`, "-f", "image2pipe", "-c:v", "ppm", "pipe:1"],
+      { encoding: "buffer", maxBuffer: 8 * 1024 * 1024 }, (err, out) => ok(err ? null : parsePpm(out)));
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    });
+    if (!crop) return null;
+    if (this._strongInfer) return this._strongInfer(crop);
+    const r = await this._strongAsk({ cmd: "siglip", crops: [{ rgb: Buffer.from(crop.rgb).toString("base64"), w: crop.w, h: crop.h }], model: this.strongModel, threads: this.threads }, 60e3);
+    if (!r.ok) return null;
+    this.strongMs = r.ms;
+    return r.prints[0] || null;
+  }
+
+  /** SigLIP2's process: started when needed, let go after strongIdleMs without a question (so its memory goes too). */
+  _strongAsk(msg, ms) {
+    if (!this.strong) {
+      this.strong = fork(path.join(__dirname, "detect-worker.js"), [], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+      try { os.setPriority(this.strong.pid, 19); } catch (_e) { /* still one thread */ }
+      const child = this.strong;
+      child.on("message", (m) => { const w = this.strongWait.get(m.id); if (w) { this.strongWait.delete(m.id); w(m); } });
+      child.on("exit", () => {
+        if (this.strong === child) this.strong = null;
+        for (const w of this.strongWait.values()) w({ ok: false, error: "the model stopped" });
+        this.strongWait.clear();
+      });
+    }
+    clearTimeout(this._strongIdle);
+    return new Promise((ok) => {
+      const id = ++this.ids;
+      const t = setTimeout(() => { this.strongWait.delete(id); this._strongStop(); ok({ ok: false, error: "timeout" }); }, ms);  // (stuck: let go)
+      this.strongWait.set(id, (m) => {
+        clearTimeout(t);
+        clearTimeout(this._strongIdle);
+        this._strongIdle = setTimeout(() => this._strongStop(), this.strongIdleMs);
+        if (this._strongIdle.unref) this._strongIdle.unref();
+        ok(m);
+      });
+      this.strong.send({ ...msg, id });
+    });
+  }
+
+  _strongStop() { clearTimeout(this._strongIdle); if (this.strong) { try { this.strong.kill(); } catch (_e) { /* gone */ } this.strong = null; } }
+
   /** A copy of a frame with a coloured frame round each person (red, blue, yellow, green) - "Hvem er i den røde ramme?". */
   markFrame(file, boxes, out) {
     const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
@@ -455,7 +533,7 @@ class Detector {
     });
   }
 
-  stop() { if (this.child) { try { this.child.kill(); } catch (_e) { /* gone */ } this.child = null; } }
+  stop() { if (this.child) { try { this.child.kill(); } catch (_e) { /* gone */ } this.child = null; } this._strongStop(); }
 }
 
-module.exports = { Detector, cpuBusy, W, H, frameTime, isImage, colourName, COLOURS };
+module.exports = { Detector, cpuBusy, W, H, frameTime, isImage, colourName, COLOURS, bodyCrop };

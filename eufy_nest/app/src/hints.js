@@ -6,20 +6,35 @@
  *  - clothes: a light colour histogram of the person's body, kept for the same day only (forgotten the next)
  *  - habits: which camera, time of day and weekday each person usually comes
  *  - car: a saved car that just arrived, and who usually comes with it
- *  - look (re-ID, recognition Normal/Høj): a print of the whole person, body and clothes - strong the same day, some help after
+ *  - look (re-ID): a print of the whole person, body and clothes, read through the household layer (household.js) learnt
+ *    from the sure visits' prints. OSNet-AIN (every level) only says "sandsynligvis"; SigLIP2 (Normal/Høj, only when the
+ *    face is missing) may give a sure name when its two views agree (body())
  *  - presence: someone already home is less likely to be the one arriving
  * Each sure visit's clues are logged by visit, so a correction ("Ikke Bo?") takes all of them back.
  * Everything is computed on what was fetched anyway (the clip's best person frame) - no extra camera wakes. Kept in /data.
  */
 const fs = require("node:fs");
 
+const { Layer } = require("./household");
+
 const MAX_HEIGHTS = 20, MAX_CLOTHES = 6, NEAR_AREA = 0.04, MAX_LOOK = 30;
-// the re-ID model the body prints come from: a print from another model (ViT-Tiny before 0.24) can't be compared - dropped
+// the re-ID models the body prints come from: a print from another model (ViT-Tiny before 0.24) can't be compared - dropped
 const REID_MODEL = "osnet_ain_x1_0";
-// OSNet-AIN cosine on this household's clips (43 crops, 7 clips): different persons mostly 0.3-0.55 (99 % under 0.63, max
-// 0.69); the same person in one clip mostly 0.6-0.9, across visits never under 0.55. So: sure above 0.72 (no different pair
-// got there), likely above 0.65 (0.6 % of different pairs), another day only above 0.75 (other clothes), unlike under 0.4
-const LOOK = { sure: 0.72, likely: 0.65, anyDay: 0.75, unlike: 0.4 };
+const STRONG_MODEL = require("./siglip").MODEL_ID;  // SigLIP2 person re-ID, int8 (quantize.js) - a new quantiser = a new id
+// prints kept per person and day: newest first, at most 30 a person; a few a day, so one long day can't fill it - and
+// SigLIP2 (1 s a crop) runs on at most 2 sure visits a person a day just to learn
+const PER_DAY = { [REID_MODEL]: 3, [STRONG_MODEL]: 2 };
+// Fixed cosine thresholds are gone (0.24's 0.72/0.65/0.75 for OSNet were too high: test 3, 2026-12-29 - different people
+// at most ~0.68, the same person on another visit median 0.50-0.55 - so they almost never spoke). The household layer's
+// threshold comes from the household's own prints (household.js); these are only its floors, in the layer's space:
+//  - floor: the likeness never needed below 0.1 (different people sit around 0 once centred and whitened)
+//  - minLead: ahead of the next person by at least 0.05
+//  - minPairs: at least 10 likenesses between prints of different people (2 persons, a few visits) before it says anything
+// A sure name (SigLIP2 only) also needs: the plain and the "nuisance-free" view agree (test 3: nuis5 18 right / 0 wrong / 6
+// none of 24), the person's prints from 2+ visits, and the plain cosine >= 0.5 (test 2's fixed 0.50/0.10: 15/1/8).
+// OSNet's layer names a person only with prints from 2+ of their visits (1 visit: no better than raw, test 3).
+const LOOK = { floor: 0.1, minLead: 0.05, minPairs: 10, sureRaw: 0.5, sureVisits: 2, osnetVisits: 2,
+               unlike: 0.4 };  // (unlike: across.js - the same person on another camera, see there)
 
 function median(a) { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; }
 function day(ms) { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
@@ -43,10 +58,12 @@ class Hints {
   constructor({ file = null, now = Date.now } = {}) {
     this.file = file;
     this.now = now;
-    this.d = { height: {}, clothes: { day: null, by: {} }, habits: {}, cars: {}, look: {}, byVisit: {} };
+    this.d = { height: {}, clothes: { day: null, by: {} }, habits: {}, cars: {}, look: {}, strong: {}, byVisit: {} };
     if (file) { try { this.d = { ...this.d, ...JSON.parse(fs.readFileSync(file, "utf8")) }; } catch (_e) { /* first start */ } }
     delete this.d.gait;  // (gait was taken out in 0.24: what it learnt is let go)
     this.d.look = this.d.look || {};
+    this.d.strong = this.d.strong || {};
+    this._layers = {};  // the household layers (look, strong), fitted again when their prints change
     this._lookModel();
     this.d.byVisit = this.d.byVisit || {};
   }
@@ -54,14 +71,70 @@ class Hints {
   /** Body prints from another re-ID model taken out (and their visits' "learnt" marks, so they can be learnt again). */
   _lookModel() {
     let gone = false;
-    for (const name of Object.keys(this.d.look)) {
-      const keep = (this.d.look[name] || []).filter((l) => l && l.m === REID_MODEL);
-      if (keep.length !== (this.d.look[name] || []).length) gone = true;
-      if (keep.length) this.d.look[name] = keep; else delete this.d.look[name];
+    for (const [kind, model] of [["look", REID_MODEL], ["strong", STRONG_MODEL]]) {
+      let lost = false;
+      for (const name of Object.keys(this.d[kind])) {
+        const keep = (this.d[kind][name] || []).filter((l) => l && l.m === model);
+        if (keep.length !== (this.d[kind][name] || []).length) lost = true;
+        if (keep.length) this.d[kind][name] = keep; else delete this.d[kind][name];
+      }
+      if (!lost) continue;
+      gone = true;
+      for (const log of Object.values(this.d.byVisit || {})) for (const mine of Object.values(log || {})) if (mine && mine[kind]) delete mine[kind];
     }
-    if (!gone) return;
-    for (const log of Object.values(this.d.byVisit || {})) for (const mine of Object.values(log || {})) if (mine && mine.look) delete mine.look;
-    this._save();
+    if (gone) this._save();
+  }
+
+  /** The household layer of one kind of print ("look" OSNet, "strong" SigLIP2), fitted when its prints changed. */
+  _layer(kind) {
+    if (!this._layers[kind]) {
+      const items = [];
+      for (const [name, list] of Object.entries(this.d[kind] || {})) for (const l of list || []) items.push({ name, p: l.p, visit: l.visit || l.day });
+      this._layers[kind] = new Layer(items, { floor: LOOK.floor, minLead: LOOK.minLead, minPairs: LOOK.minPairs });
+    }
+    return this._layers[kind];
+  }
+
+  /** How many different visits (or days) a person's prints of one kind come from. */
+  _visits(kind, name) { return new Set((this.d[kind][name] || []).map((l) => l.visit || l.day)).size; }
+
+  /** Room today for one more SigLIP2 print of this person (at most 2 a day): only then is it worth reading for learning. */
+  wantsStrong(name, at = null) {
+    const today = day(at || this.now());
+    return !!name && (this.d.strong[name] || []).filter((l) => l.day === today).length < PER_DAY[STRONG_MODEL];
+  }
+
+  /** A body print kept for a name (newest first, capped a day and in all). -> true when kept */
+  _keep(kind, model, name, p, at, visit) {
+    const l = (this.d[kind][name] = this.d[kind][name] || []);
+    const today = day(at || this.now());
+    if (l.filter((x) => x.day === today).length >= PER_DAY[model]) return false;
+    l.push({ p, day: today, visit, m: model });
+    while (l.length > MAX_LOOK) l.shift();
+    delete this._layers[kind];
+    return true;
+  }
+
+  /**
+   * Who the body prints say it is, through the household layer: SigLIP2 first (when there is one), else OSNet.
+   * -> {name, sure, model, sim} | null. Only names in `names` (someone else learnt: nobody of these).
+   */
+  body(names, { look = null, strong = null } = {}) {
+    if (strong && strong.length) {
+      const L = this._layer("strong");
+      const d = L.decide(strong, "wccn");
+      if (d) {
+        if (!names.includes(d.name)) return null;
+        const n = L.decide(strong, "nuis");
+        const sure = !!(n && n.name === d.name && this._visits("strong", d.name) >= LOOK.sureVisits && L.rawBest(strong, d.name) >= LOOK.sureRaw);
+        return { name: d.name, sure, model: STRONG_MODEL, sim: d.sim };
+      }
+    }
+    if (look && look.length) {
+      const d = this._layer("look").decide(look, "wccn");
+      if (d && names.includes(d.name) && this._visits("look", d.name) >= LOOK.osnetVisits) return { name: d.name, sure: false, model: REID_MODEL, sim: d.sim };
+    }
+    return null;
   }
 
   _save() {
@@ -79,10 +152,10 @@ class Hints {
    * A visit whose name is sure (a face, Eufy's name, or a person's own answer): its clues learnt for that name. With
    * `visit`, what was learnt is logged under it (once per visit and name) - unlearn() takes it back.
    */
-  learn(name, { sn, at, box = null, hist = null, plates = [], look = null, visit = null } = {}) {
+  learn(name, { sn, at, box = null, hist = null, plates = [], look = null, strong = null, visit = null } = {}) {
     if (!name) return;
     const log = visit ? (this.d.byVisit[visit] = this.d.byVisit[visit] || {}) : null;
-    if (log && log[name] && !(look && !log[name].look)) return;  // (this visit's clues are in already)
+    if (log && log[name] && !(look && !log[name].look) && !(strong && !log[name].strong)) return;  // (this visit's clues are in already)
     const mine = log ? (log[name] = log[name] || {}) : {};
     if (!mine.done) {
       if (sn && box && (box[2] - box[0]) * (box[3] - box[1]) >= NEAR_AREA) {
@@ -98,17 +171,23 @@ class Hints {
       if ((plates || []).length) mine.plates = [...plates];
       mine.done = true;
     }
-    if (look && !mine.look) {
-      const l = (this.d.look[name] = this.d.look[name] || []);
-      l.push({ p: look, day: day(at || this.now()), visit, m: REID_MODEL });
-      while (l.length > MAX_LOOK) l.shift();
-      mine.look = true;
-    }
+    if (look && !mine.look && this._keep("look", REID_MODEL, name, look, at, visit)) mine.look = true;
+    if (strong && !mine.strong && this._keep("strong", STRONG_MODEL, name, strong, at, visit)) mine.strong = true;
     if (log) {
       const keys = Object.keys(this.d.byVisit);
       for (const k of keys.slice(0, Math.max(0, keys.length - 300))) delete this.d.byVisit[k];
     }
     this._save();
+  }
+
+  /** The stronger body print of a visit already learnt as `name` (it is read after): kept unless that was taken back. */
+  learnStrong(visit, name, p, at = null) {
+    const mine = (this.d.byVisit[visit] || {})[name];
+    if (!mine || mine.strong || !p) return false;
+    if (!this._keep("strong", STRONG_MODEL, name, p, at, visit)) return false;
+    mine.strong = true;
+    this._save();
+    return true;
   }
 
   /** "Ikke Bo?": every clue this visit taught Bo is taken back (height, clothes today, habit, car, body). */
@@ -123,7 +202,12 @@ class Hints {
     if (mine.clothes) { const c = this._today()[name]; if (c && c.length) c.pop(); }
     if (mine.habit) { const hb = this.d.habits[name] || {}; if (hb[mine.habit] > 1) hb[mine.habit] -= 1; else delete hb[mine.habit]; }
     for (const p of mine.plates || []) { const c = this.d.cars[p] || {}; if (c[name] > 1) c[name] -= 1; else delete c[name]; }
-    if (mine.look) this.d.look[name] = (this.d.look[name] || []).filter((l) => l.visit !== visit);
+    for (const kind of ["look", "strong"]) {
+      if (!mine[kind]) continue;
+      this.d[kind][name] = (this.d[kind][name] || []).filter((l) => l.visit !== visit);
+      if (!this.d[kind][name].length) delete this.d[kind][name];
+      delete this._layers[kind];  // (the household layer learnt again without them)
+    }
     delete this.d.byVisit[visit][name];
     this._save();
     return true;
@@ -137,15 +221,15 @@ class Hints {
     const scores = this.scores(names, clues);
     const [a, b] = scores;
     if (!a || a.score < 1.5 || (b && a.score - b.score < 0.7)) return null;
-    return a;
+    return a.sure ? a : { name: a.name, score: a.score, why: a.why };
   }
 
   /**
    * One scored vote per name over every clue: height, clothes today, habits, the car that just arrived, body and clothes,
    * and who is already home. -> [{name, score, why}] best first. `why` lists the clues that spoke for the name.
    */
-  scores(names, { sn, at, box = null, hist = null, plates = [], look = null, home = [] } = {}) {
-    const thisDay = day(at || this.now());
+  scores(names, { sn, at, box = null, hist = null, plates = [], look = null, strong = null, home = [] } = {}) {
+    const b = (look || strong) ? this.body(names, { look, strong }) : null;
     return names.map((name) => {
       let s = 0;
       const why = [];
@@ -170,18 +254,13 @@ class Hints {
         const all = Object.values(c).reduce((a, b) => a + b, 0);
         if (all >= 2 && c[name]) { s += c[name] / all; if (c[name] / all > 0.5) why.push("car"); }
       }
-      const looks = (this.d.look[name] || []).filter((l) => l.m === REID_MODEL);
-      if (look && looks.length) {
-        // the whole person, body and clothes: the same day it's nearly as good as a face; after that, build and style
-        const same = Math.max(-1, ...looks.filter((l) => l.day === thisDay).map((l) => cosine(l.p, look)));
-        const any = Math.max(-1, ...looks.map((l) => cosine(l.p, look)));
-        if (same > LOOK.sure) { s += 2; why.push("look"); } else if (same > LOOK.likely) { s += 1; why.push("look"); }
-        else if (any > LOOK.anyDay) { s += 0.8; why.push("look"); } else if (any > -1 && any < LOOK.unlike) s -= 0.4;
-      }
+      // the whole person, body and clothes, through the household layer: SigLIP2 alone is enough for "sandsynligvis",
+      // OSNet alone too (1.5); a sure SigLIP2 answer outweighs the rest
+      if (b && b.name === name) { s += b.sure ? 3 : b.model === STRONG_MODEL ? 2 : 1.5; why.push("look"); }
       if ((home || []).includes(name)) s -= 0.5;  // already home: less likely the one arriving
-      return { name, score: Math.round(s * 100) / 100, why };
+      return { name, score: Math.round(s * 100) / 100, why, ...(b && b.sure && b.name === name ? { sure: true } : {}) };
     }).sort((a, b) => b.score - a.score);
   }
 }
 
-module.exports = { Hints, histogram, overlap, median, cosine, REID_MODEL, LOOK };
+module.exports = { Hints, histogram, overlap, median, cosine, REID_MODEL, STRONG_MODEL, PER_DAY, LOOK };

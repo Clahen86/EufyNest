@@ -152,7 +152,7 @@ class Faces {
   }
 
   /** A face found on the visit: its crop and (built-in) print kept together - so the one tapped is the one taught. */
-  _push(v, crop, print, front = false, size = 0, matched = null, score = 0) {
+  _push(v, crop, print, front = false, size = 0, matched = null, score = 0, spot = null) {
     if (v.faces.some((f) => f.crop === crop)) return false;
     // the same person seen twice (two clips, the person box and the whole frame): one face - the larger kept
     if (print) {
@@ -160,10 +160,12 @@ class Faces {
       if (same) {
         if (size > (same.size || 0)) { same.crop = crop; same.print = print; same.size = size; same.score = score || same.score || 0; }
         if (matched && !same.matched) same.matched = matched;
+        if (spot) same.spots = [...(same.spots || []), spot].slice(-8);
         return false;
       }
     }
-    const f = { crop, print: print || null, size: size || 0, matched: matched || null, score: score || 0, eufy: null };
+    // spots: where this face's person box was ({clip file, t: the second, box}) - ties the name to its track (spotsOf)
+    const f = { crop, print: print || null, size: size || 0, matched: matched || null, score: score || 0, eufy: null, spots: spot ? [spot] : [] };
     if (front) { v.faces.unshift(f); v.crops.unshift(crop); if (print) v.prints.unshift(print); }
     else { v.faces.push(f); v.crops.push(crop); if (print) v.prints.push(print); }
     return true;
@@ -197,6 +199,16 @@ class Faces {
   /** The visit's usable faces (at most 3): one thumbnail each on "Who is it?" - tap one, then the name. */
   facesOf(visit) { return this._usable(this.byVisit.get(visit)).slice(0, MAX_FACES).map((f, i) => ({ i, crop: f.crop, name: f.name || f.matched || f.eufy || null })); }
 
+  /**
+   * Where each named face's person was: [{file, t, box, name}] - the visit's tracks get their names from these (visits.view,
+   * per-person home/away). The name is the face's own (taught, matched, or Eufy's placed on it); none: left out.
+   */
+  spotsOf(visit) {
+    const v = this.byVisit.get(visit);
+    if (!v) return [];
+    return v.faces.flatMap((f) => { const name = f.name || f.matched || f.eufy || f.cf; return name ? (f.spots || []).map((x) => ({ ...x, name })) : []; });
+  }
+
   /** A face's name on this visit (the one taught to it, or corrected): set, or cleared with null. */
   nameFace(visit, faceIndex, name) {
     const f = this._usable(this.byVisit.get(visit))[Number(faceIndex) || 0];
@@ -212,8 +224,8 @@ class Faces {
     const faces = this.facesOf(visit);
     const named = [...new Set(faces.filter((f) => f.name).map((f) => f.name))];
     const out = named.map((name) => ({ name, source: "manual", confidence: 1, maybe: false }));
-    // never more names than people seen at once (crowd: the most in one frame): one person with a face named "Dennis"
-    // kept the name the visit had before too - "Dennis og Lucas" for Lucas alone
+    // never more names than people seen at once (crowd: the most in one frame): one person with a face named "Anna"
+    // kept the name the visit had before too - "Anna og Bo" for Bo alone
     const cap = crowd > 0 ? Math.max(crowd, named.length) : Infinity;
     for (const p of before || []) if (out.length < cap && p && p.name && !p.maybe && !named.includes(p.name)) out.push(p);
     const unnamed = faces.filter((f) => !f.name).length;
@@ -254,10 +266,15 @@ class Faces {
           r.builtin = matchPrint(fp.print, this.bank.people, this.cfg.builtin_threshold);
         }
       }
-      if (!this._push(v, name, print, false, size, r.builtin && !r.builtin.maybe ? r.builtin.name : null, score) && print) {
+      const spot = h.box && h.frame != null ? { file: h.file, t: h.frame, box: [...h.box] } : null;
+      if (!this._push(v, name, print, false, size, r.builtin && !r.builtin.maybe ? r.builtin.name : null, score, spot) && print) {
         continue;  // (the same person as a face already on this visit: not counted twice)
       }
       if (this.useCf()) r.cf = await this.recognize(out);
+      if (r.cf && r.cf.name && !r.cf.maybe) {
+        const fc = v.faces.find((f) => f.crop === name);
+        if (fc) fc.cf = r.cf.name;  // (CompreFace's sure name: only for tying the face to its track - spotsOf)
+      }
       if (r.builtin !== undefined || r.cf !== undefined) v.matches.push(r);
     }
     return this.people(visit);

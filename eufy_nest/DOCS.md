@@ -101,7 +101,9 @@ into Frigate's config.yml. `eufy_nest.frigate_config` gives the same YAML in Hom
 
 - Detection: **NanoDet-Plus-m 416** (RangiLyu, Apache-2.0), run with **onnxruntime-web** (MIT).
 - Faces: **YuNet** (MIT) and **SFace** (Apache-2.0), from OpenCV Zoo.
-- Body and clothes: **OSNet-AIN x1.0** (Kaiyang Zhou's torchreid, MIT; ONNX by mprib/osnet-ain-x1-0-msmt17-onnx).
+- Body and clothes: **SigLIP2 person re-ID** (occurra/person_reid_siglip2_naflex_512d, Apache-2.0; made int8 at build) on Normal/Høj,
+  **OSNet-AIN x1.0** (Kaiyang Zhou's torchreid, MIT; ONNX by mprib/osnet-ain-x1-0-msmt17-onnx) on Let. A household layer learns
+  from visits with a sure name.
 - Animals: **DINOv2-small** (Meta, Apache-2.0).
 - Number plates: **YOLOv9-t 384 plate detector** (open-image-models, MIT) and **fast-plate-ocr cct-s-v2-global** (MIT).
 - Live on the page: **hls.js** (Apache-2.0), only for a camera without WebRTC.

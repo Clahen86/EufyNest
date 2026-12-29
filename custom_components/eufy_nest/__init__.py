@@ -45,6 +45,10 @@ class Runtime:
     last_by: str | None = None  # who changed the settings last: "addon" (its page) or "integration" (the form)
     last_at: float | None = None
     post: object | None = None  # PostGuess: when the post usually comes
+    persons: object | None = None  # PersonLinks: names <-> Home Assistant's people, their phones, "Brug til HA's personer"
+    presence: dict | None = None  # name -> its home/away tracker (device_tracker.py)
+    sync_persons: object | None = None  # () -> the people follow the trackers (or get theirs back), soon
+    hints_sent: dict | None = None  # the phone hints the page heard last
 
 
 type EufyNestConfigEntry = ConfigEntry[Runtime]
@@ -296,6 +300,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         post.observe(v)  # (the add-on's last visits, at a start)
     entry.runtime_data = Runtime(client, client.listen(changed), notifier, teacher, plates, frigate)
     entry.runtime_data.post = post
+    from .persons import PersonLinks
+
+    entry.runtime_data.persons = PersonLinks(hass, entry)
+    await entry.runtime_data.persons.load()
     # Assist: "Hvem var ved døren i dag?" … (its sentences once the conversation integration is there)
     from .assist import register as assist_register
 
@@ -489,8 +497,8 @@ async def mirror(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
     phones = []
     for svc in sorted(s for s in (hass.services.async_services().get("notify") or {}) if s.startswith("mobile_app_")):
         name = svc.removeprefix("mobile_app_").replace("_", " ").title()
-        for d in reg.devices.values():
-            if d.name and svc == f"mobile_app_{_slug(d.name_by_user or d.name)}":
+        for d in (x if not isinstance(x, str) else reg.async_get(x) for x in reg.devices):  # (iterating gives entries from HA 2026.x; ids before)
+            if d and d.name and svc == f"mobile_app_{_slug(d.name_by_user or d.name)}":
                 name = d.name_by_user or d.name
         phones.append({"service": svc, "name": name})
     from .plates import CAR_FIELDS, next_inspection
@@ -500,18 +508,25 @@ async def mirror(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
     cars = [{"plate": p, "name": c.get("name"), "aliases": c.get("aliases"), **{k: c.get(k) for k in CAR_FIELDS},
              "drives": [{k: d.get(k) for k in ("names", "maybe", "at")} for d in c.get("drives") or []],
              "next_inspection": next_inspection(c, country)} for p, c in (rt.plates.saved if rt.plates else {}).items()]
-    # who is home, from the cameras (the presence trackers): for the People cards on the app's page
+    # who is home, camera and phone together (the presence trackers): for the People cards on the app's page
     presence = {}
     for st in hass.states.async_all("device_tracker"):
         who = st.attributes.get("person")
         if who and "(EufyNest)" in str(st.attributes.get("friendly_name") or ""):
             presence[who] = {"home": st.state == "home" if st.state in ("home", "not_home") else None,
                              "when": st.attributes.get("when"), "camera": st.attributes.get("last_seen"),
+                             "source": st.attributes.get("source"), "since": st.attributes.get("last_change"),
+                             "camera_state": st.attributes.get("camera_state"), "phone_state": st.attributes.get("phone_state"),
                              "changes": list(st.attributes.get("changes") or [])[-20:]}
+    from .device_tracker import phone_hints
+
+    hints = phone_hints(hass, entry)  # ("Telefonen kom lige hjem": a visit's "sandsynligvis" name)
+    rt.hints_sent = hints
     try:
         await rt.client.call("mirror", data={
             "post": rt.post.text(hass.config.language) if rt.post else None,
             "phones": phones, "cars": cars, "taught": dict(rt.teacher.counts if rt.teacher else {}), "presence": presence,
+            "phone_hints": hints,
             "language": hass.config.language, "country": str(hass.config.country or "").upper() or None,
             "frigate": "frigate" in hass.config.components, "host": host_of(hass)})
     except AddonError:
@@ -628,9 +643,22 @@ async def _options_changed(hass: HomeAssistant, entry: EufyNestConfigEntry) -> N
     await send_plates(entry)
     entry.runtime_data.notifier.skip_known = bool(entry.options.get("notify_skip_known"))
     entry.runtime_data.notifier.unknown_animal = bool(entry.options.get("animals_notify_unknown"))
+    if entry.runtime_data.sync_persons:
+        entry.runtime_data.sync_persons()  # ("Brug til HA's personer" on or off: the people follow, or get theirs back)
     entry.runtime_data.notifier.targets = [t.removeprefix("notify.") for t in entry.options.get("notify") or []]
     if entry.options.get("notify_on"):
         entry.runtime_data.notifier.on_kinds = list(entry.options["notify_on"])
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> None:
+    """The integration removed: every person EufyNest took over gets their own trackers back."""
+    from .persons import PersonLinks
+
+    links = PersonLinks(hass, entry)
+    await links.load()
+    if links.originals:
+        await links.restore()
+    await links.store.async_remove()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> bool:

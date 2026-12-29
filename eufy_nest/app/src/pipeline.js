@@ -37,7 +37,9 @@ class Pipeline {
     this._persons = new Map();    // visit -> the most persons seen at once on any of its clips
     this._seen = new Map();       // visit -> [{sn, n, looks}]: the persons of each clip's fullest frame (across.js)
     this._placed = new Map();     // visit -> how Eufy's name was placed (logged once per change)
+    this._spots = new Map();      // camera -> [{box, at}]: where a car stands parked (memory only, a day)
     this.reidOn = null;           // () -> body and clothes (re-ID) on (recognition level)
+    this.strongOn = null;         // () -> the stronger body print (SigLIP2) on (recognition Normal/Høj, never Let)
     this.detectOn = () => !!this.detector;  // (the runtime says when detection is on)
     bridge.on("snapshot", (sn) => { this.visits.picture(sn); this._keepPicture(); });
     visits.on("visit", (v) => { if (v.open) this._keepPicture(v); });
@@ -46,7 +48,7 @@ class Pipeline {
   }
 
   /** The person's clues on this visit (height, clothes); a sure name teaches them, no usable face asks them. */
-  async _clues(v, sn, person) {
+  async _clues(v, sn, person, { clip = null, body = null } = {}) {
     if (!this.hints) return;
     let hist = null;
     const file = person.file && this.store ? this.store.file(person.file, "jpg") : null;
@@ -56,8 +58,12 @@ class Pipeline {
     if (file && this.reidOn && this.reidOn() && this.detector.reidPrints && (!was || (person.area || 0) >= (was.area || 0))) {
       look = ((await this.detector.reidPrints(file, [person.box]).catch(() => null)) || [])[0] || null;
     }
-    if (!was || (person.area || 0) >= (was.area || 0)) this._clue.set(v.id, { sn, box: person.box, hist: hist || (was && was.hist), look: look || (was && was.look), area: person.area || 0 });
+    if (!was || (person.area || 0) >= (was.area || 0)) this._clue.set(v.id, { sn, box: person.box, hist: hist || (was && was.hist), look: look || (was && was.look), area: person.area || 0,
+                                                                     body: was && was.body, strong: was && was.strong, strongP: was && was.strongP });
     if (this._clue.size > 100) this._clue.delete(this._clue.keys().next().value);
+    // the person's best crop of the visit's clips, for the stronger body print (read only when needed: _strong)
+    const cl = this._clue.get(v.id);
+    if (cl && clip && body && (!cl.body || (body.area || 0) > (cl.body.area || 0))) { cl.body = { clip, at: body.at, box: body.box, area: body.area || 0 }; cl.strong = null; cl.strongP = null; }
     const sure = (v.people || []).filter((p) => p.name && !p.maybe && p.source !== "hints");
     if (sure.length === 1) { this.learnHints(v.id, sure[0].name); return; }
     if (sure.length || (this.faces && this.faces.teachable(v.id))) return;  // (the face decides)
@@ -65,9 +71,48 @@ class Pipeline {
     const names = ctx.household || [];
     if (!names.length) return;
     const c = this._clue.get(v.id);
-    const s = this.hints.suggest(names, { sn: c.sn, at: v.start, box: c.box, hist: c.hist, look: c.look, plates: this._plates(v, ctx), home: ctx.home || [] });
-    debug(`clues on visit ${v.id}: ${s ? `${s.name} (${s.why.join(", ") || "habit"}, ${s.score})` : "not clear enough"}`);
-    if (s) this.visits.people(v.id, [{ name: s.name, maybe: true, source: "hints", confidence: 0, why: s.why }]);
+    const strong = (v.crowd || 0) <= 1 && this.strongOn && this.strongOn() ? await this._strong(v.id) : null;  // (no face: the stronger print)
+    const s = this.hints.suggest(names, { sn: c.sn, at: v.start, box: c.box, hist: c.hist, look: c.look, strong, plates: this._plates(v, ctx), home: ctx.home || [] });
+    debug(`clues on visit ${v.id}: ${s ? `${s.name} (${s.why.join(", ") || "habit"}, ${s.score}${s.sure ? ", sure by body" : ""})` : "not clear enough"}`);
+    // (a sure name from the body print is never learnt from: source "hints" - only faces and people's answers teach)
+    if (s) this.visits.people(v.id, [{ name: s.name, maybe: !s.sure, source: "hints", confidence: 0, why: s.why }]);
+  }
+
+  /** The visit's stronger body print (SigLIP2), read once from its best crop while the clip is still kept. -> print | null */
+  async _strong(visitId) {
+    const c = this._clue.get(visitId);
+    if (!c || !c.body || !this.detector.strongPrint) return c ? c.strong || null : null;
+    if (c.strong) return c.strong;
+    if (!fs.existsSync(c.body.clip)) return null;
+    if (!c.strongP) c.strongP = this.detector.strongPrint(c.body.clip, c.body).catch(() => null);  // (asked once, also when learning at the same time)
+    const p = await c.strongP;
+    if (c.strongP) c.strong = p;
+    return p;
+  }
+
+  /**
+   * A car that only stands parked: it stood still the whole clip, or it stands where a car stood parked before on this
+   * camera (a picture, or a clip too short to tell). Not the visit's car, and its plate isn't read again - someone walking
+   * past the drive gave "Bo / Familiebilen" every time. A car that drives in or out still counts (and frees its spot).
+   */
+  _parkedCar(sn, res, still) {
+    const car = res && res.labels && res.labels.car;
+    if (!car || !car.box) return false;
+    const { carMotion, iou } = require("./tracks");
+    const now = this.now();
+    const spots = (this._spots.get(sn) || []).filter((x) => now - x.at < 24 * 3600e3);
+    const here = spots.find((x) => iou(x.box, car.box) > 0.6);
+    const motion = still ? null : carMotion(res.carFrames);
+    if (motion === "left" || motion === "arrived") {
+      this._spots.set(sn, spots.filter((x) => x !== here));
+      return false;
+    }
+    const parked = motion === "parked" || (!motion && !!here);
+    if (parked) {
+      if (here) here.at = now; else spots.push({ box: [...car.box], at: now });
+      this._spots.set(sn, spots.slice(-4));
+    }
+    return parked;
   }
 
   /**
@@ -175,6 +220,10 @@ class Pipeline {
     this.hints.learn(name, { sn: c.sn || (v.cameras || [])[0], at: v.start, box: many ? null : c.box || null, hist: many ? null : c.hist || null,
                              look: many ? null : c.look || null,
                              plates: this._plates(v, ctx), visit: visitId });
+    // the stronger body print learnt too - at most 2 sure visits a person a day (SigLIP2 takes ~1 s a crop)
+    if (!many && this.strongOn && this.strongOn() && this.hints.wantsStrong(name, v.start)) {
+      this._strong(visitId).then((p) => { if (p) this.hints.learnStrong(visitId, name, p, v.start); }).catch(() => {});
+    }
   }
 
   /** One person of a group named (the red one …): what that visit taught the name is taken back, then its own person's. */
@@ -288,11 +337,15 @@ class Pipeline {
   async _detect(clip, file) {
     const raw = clip.visit && this.visits.raw ? this.visits.raw(clip.visit) : null;
     const res = await this.detector.detect(file, { pet: !!(raw && (raw.kinds || []).includes("pet")) });
+    if (this._parkedCar(clip.sn, res, false)) {
+      delete res.labels.car;  // (only parked: not on the visit, no plate read)
+      if (clip.visit && this.visits.parked) this.visits.parked(clip.visit);
+    }
     for (const [label, hit] of Object.entries(res.labels || {})) {
       const out = this.store && this.store.file(`${clip.id}-${label}`, "jpg");
       if (out && await this.detector.saveFrame(file, hit.frame, out)) hit.file = `${clip.id}-${label}`;
     }
-    const v = clip.visit ? this.visits.detected(clip.visit, clip.sn, res) : null;
+    const v = clip.visit ? this.visits.detected(clip.visit, clip.sn, res, { id: clip.id, start: clip.rec_start || clip.start }) : null;
     if (v && this.plates && res.labels && res.labels.car) await this._plate(v, clip.sn, file, res.labels.car, false);
     if (v && this.animals && res.labels && res.labels.animal && res.labels.animal.file) {
       // the household's animals: "Felix" instead of "Dyr" (unknown: the page asks "Hvilket dyr?")
@@ -356,7 +409,7 @@ class Pipeline {
       }
       this.visits.teachable(v.id, this.faces.teachable(v.id));
     }
-    if (v && res.labels && res.labels.person) await this._clues(v, clip.sn, res.labels.person);
+    if (v && res.labels && res.labels.person) await this._clues(v, clip.sn, res.labels.person, { clip: file, body: res.body });
     if (v && (res.carFrames || []).some(Boolean)) this._drove(v, clip, res);
     if (v && v.picture_frame) this._copy(this.store.file(v.picture_frame, "jpg"), this.store.file(v.id, "jpg"));
     this.bridge.emit("detected", { sn: clip.sn, visit: clip.visit, labels: Object.keys(res.labels || {}), ms: res.ms, skipped: res.skipped || null,
@@ -403,6 +456,10 @@ class Pipeline {
     if (this._picDetect.size > 100) this._picDetect.delete(this._picDetect.values().next().value);
     let res;
     try { res = await this.detector.detect(file); } catch (_e) { return; }
+    if (this._parkedCar(sn, res, true)) {
+      delete res.labels.car;
+      if (this.visits.parked) this.visits.parked(v.id);
+    }
     const labels = Object.keys((res && res.labels) || {});
     debug(`picture of visit ${v.id}: ${labels.length ? labels.join(", ") : "nothing found"}${res && res.skipped ? ` (skipped: ${res.skipped})` : ""}`);
     if (!labels.length) return;

@@ -49,9 +49,12 @@ const SPEC = {
   household_persons: [[], isList(isStr(80), 20)],
   // home / away
   presence: [false, isBool],
+  // home/away also for Home Assistant's people: each linked person follows EufyNest's tracker (camera + phone) - off by default
+  presence_persons: [false, isBool],
   // recognition level (recognition.js): auto picks what the machine can carry; custom = the parts set by hand
   recognition: ["auto", isOneOf("auto", "low", "normal", "high", "custom")],
   reid: [false, isBool],
+  bodyplus: [false, isBool],  // (the stronger body print, SigLIP2 - recognition.js)
   allframes: [false, isBool],
   camera_roles: [{}, (v) => v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every(isOneOf("none", "door", "outside_in", "outside_out"))],
   // plates
@@ -73,7 +76,9 @@ const NEEDS = {
   faces: ["detect", "clips"],
   plates: ["detect", "clips"],
   presence: ["faces", "detect", "clips"],
+  presence_persons: ["presence", "faces", "detect", "clips"],
   reid: ["detect", "clips"],
+  bodyplus: ["detect", "clips"],
   allframes: ["faces", "detect", "clips"],
   detect: ["clips"],
 };

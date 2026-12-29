@@ -17,9 +17,10 @@ test("the machine picks the level: a Pi 4 light, an N100 normal, an i5 high", ()
 });
 
 test("auto, a level, and custom", () => {
-  assert.deepEqual(effective({ recognition: "auto" }, "normal"), { level: "normal", chosen: "auto", recommended: "normal", parts: { reid: true, allframes: false } });
+  assert.deepEqual(effective({ recognition: "auto" }, "normal"), { level: "normal", chosen: "auto", recommended: "normal", parts: { reid: true, bodyplus: true, allframes: false } });
   assert.equal(effective({ recognition: "high" }, "low").parts.allframes, true);  // (a higher level than the machine: allowed)
-  assert.deepEqual(effective({ recognition: "custom", reid: false, gait: true, allframes: true }, "high").parts, { reid: false, allframes: true });
+  assert.deepEqual(effective({ recognition: "custom", reid: false, gait: true, allframes: true }, "high").parts, { reid: false, bodyplus: false, allframes: true });
+  assert.deepEqual(effective({ recognition: "custom", bodyplus: true }, "low").parts, { reid: false, bodyplus: true, allframes: false });
   assert.deepEqual(faceFrames({ allframes: true }), { fps: 3, frames: 30 });
 });
 
@@ -34,18 +35,26 @@ test("gait is gone (0.24): a saved gait setting is let go, nothing else changes"
   assert.equal(s.faces, true);
 });
 
-test("look: the same person's print the same day speaks for the name, and a correction takes it back", () => {
-  let now = new Date(2026, 11, 28, 16, 0).getTime();
+test("levels: Let has OSNet only (never SigLIP2), Normal and Høj both", () => {
+  assert.deepEqual(effective({ recognition: "low" }, "high").parts, { reid: true, bodyplus: false, allframes: false });
+  assert.equal(effective({ recognition: "auto" }, "low").parts.bodyplus, false);
+  assert.equal(effective({ recognition: "normal" }, "low").parts.bodyplus, true);
+  assert.equal(effective({ recognition: "high" }, "low").parts.bodyplus, true);
+});
+
+test("look: the household layer names the person, and a correction takes the visit's prints back", () => {
+  const { household } = require("./household-fake");
+  const now = new Date(2026, 11, 28, 16, 0).getTime();
   const h = new Hints({ now: () => now });
-  const a = Array.from({ length: 512 }, (_v, i) => (i % 2 ? 1 : 0) / Math.sqrt(256));
-  const b = Array.from({ length: 512 }, (_v, i) => (i % 2 ? 0 : 1) / Math.sqrt(256));
-  h.learn("Person C", { sn: "A", at: now, look: a, visit: "v1" });
-  h.learn("Person B", { sn: "A", at: now, look: b, visit: "v2" });
-  const [first] = h.scores(["Person C", "Person B"], { sn: "A", at: now, look: a });
-  assert.equal(first.name, "Person C");
+  const hh = household(3);
+  hh.teach(h, ["Anna", "Bo", "Cy"], { visits: 3, at: now, kind: "look" });
+  const [first] = h.scores(["Anna", "Bo", "Cy"], { sn: "A", at: now, look: hh.sample("Anna") });
+  assert.equal(first.name, "Anna");
   assert.ok(first.why.includes("look"));
-  h.unlearn("v1", "Person C");
-  assert.ok(!h.scores(["Person C"], { sn: "A", at: now, look: a })[0].why.includes("look"));
+  assert.ok(!first.sure);  // (OSNet: never sure)
+  for (let v = 0; v < 3; v++) h.unlearn(`Anna-${v}`, "Anna");
+  assert.equal(h.d.look.Anna, undefined);
+  assert.ok(!h.scores(["Anna", "Bo", "Cy"], { sn: "A", at: now, look: hh.sample("Anna") }).find((x) => x.name === "Anna").why.includes("look"));
 });
 
 test("look: prints from another re-ID model are dropped on start, so the household is learnt again (faces untouched)", () => {
@@ -65,15 +74,15 @@ test("look: prints from another re-ID model are dropped on start, so the househo
   assert.equal(h.d.look.Bo[0].m, M);                // (learnt again, from this model)
 });
 
-test("look: OSNet-AIN's levels - a different person at 0.62 gives no look, the same person at 0.75 does", () => {
+test("look: no fixed OSNet thresholds any more - one print each of two people says nothing (too few to set a threshold)", () => {
   const { Hints: H, LOOK } = require("../src/hints");
   const now = new Date(2026, 11, 28, 16, 0).getTime();
   const unit = (v) => { const n = Math.hypot(...v); return v.map((x) => x / n); };
   const base = unit(Array.from({ length: 512 }, (_v, i) => (i < 256 ? 1 : 0)));
-  const at = (c) => unit(base.map((x, i) => (i < 256 ? x * c : (Math.sqrt(1 - c * c) / Math.sqrt(256)))));  // cosine c with base
+  const other = unit(Array.from({ length: 512 }, (_v, i) => (i >= 256 ? 1 : 0)));
   const h = new H({ now: () => now });
   h.learn("Bo", { sn: "A", at: now, look: base, visit: "v1" });
-  assert.ok(LOOK.likely > 0.63 && LOOK.sure > LOOK.likely);
-  assert.ok(!h.scores(["Bo"], { sn: "B", at: now, look: at(0.62) })[0].why.includes("look"));
-  assert.ok(h.scores(["Bo"], { sn: "B", at: now, look: at(0.75) })[0].why.includes("look"));
+  h.learn("Ida", { sn: "A", at: now, look: other, visit: "v2" });
+  assert.equal(LOOK.sure, undefined);
+  assert.ok(!h.scores(["Bo", "Ida"], { sn: "B", at: now, look: base })[0].why.includes("look"));  // (even the very same print)
 });

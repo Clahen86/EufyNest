@@ -181,6 +181,8 @@ class EufyNestOptions(OptionsFlow):
                     "frigate_findings": bool(user_input.get("frigate_findings"))}
                 if keyname:
                     self._opts[keyname] = plate_key
+                if not self._opts["presence"]:
+                    self._opts["presence_persons"] = False  # (HA's people follow EufyNest only with home/away on: off with it)
                 # the app's own settings (two groups), sent to the add-on when saved
                 app = {**(user_input.get("app") or {}), **(user_input.get("live") or {})}
                 for k, default in ADDON_SETTINGS.items():

@@ -306,6 +306,7 @@ class Api {
       case "mirror":
         // the integration's own data, for the add-on's page (phones, saved cars, counts, whether Frigate is in Home Assistant)
         this.mirror = { ...this.mirror, ...(msg.data || {}), at: Date.now() };
+        if (this.visits && msg.data && msg.data.phone_hints) require("./phonehint").applyPhoneHints(this.visits, msg.data.phone_hints);
         if (this.mirrorFile) {
           try { const fs_ = require("node:fs"); fs_.writeFileSync(`${this.mirrorFile}.tmp`, JSON.stringify(this.mirror), { mode: 0o600 }); fs_.renameSync(`${this.mirrorFile}.tmp`, this.mirrorFile); } catch (_e) { /* memory */ }
         }

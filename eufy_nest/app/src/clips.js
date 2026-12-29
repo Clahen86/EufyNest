@@ -12,6 +12,7 @@
 const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const path = require("node:path");
+const { toMs } = require("./fetch");
 
 const RETRY_MS = [15e3, 30e3, 60e3, 120e3, 300e3, 600e3, 900e3];  // not found yet: asked again after these (over ~34 min - a HomeBase busy or dropping out answers later)
 const SETTLE_MS = 10e3;  // after the event ended, before the first ask
@@ -176,7 +177,11 @@ class ClipQueue extends EventEmitter {
     try {
       const got = await this.fetcher.save(job.sn, row, file);
       this.store.prune();
-      const clip = { id, sn: job.sn, visit: job.visit, start: job.start, end: job.end, bytes: got.bytes, seconds: got.seconds };
+      // rec_start: when the HomeBase's recording began (the row's own time) - a battery camera's event comes seconds late,
+      // so who was seen first on which camera is told by this (presence), not by the event's time
+      const rs = toMs(row.start_time);
+      const clip = { id, sn: job.sn, visit: job.visit, start: job.start, end: job.end, bytes: got.bytes, seconds: got.seconds,
+                     rec_start: rs && Math.abs(rs - job.start) < 120e3 ? rs : job.start };
       this.emit("clip", clip);
       if (this.afterSave) {
         try { await this.afterSave(clip, file); } catch (e) { this.emit("after_failed", clip, e); }
