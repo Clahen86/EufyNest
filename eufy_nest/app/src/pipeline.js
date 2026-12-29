@@ -73,6 +73,12 @@ class Pipeline {
     const c = this._clue.get(v.id);
     const strong = (v.crowd || 0) <= 1 && this.strongOn && this.strongOn() ? await this._strong(v.id) : null;  // (no face: the stronger print)
     const s = this.hints.suggest(names, { sn: c.sn, at: v.start, box: c.box, hist: c.hist, look: c.look, strong, plates: this._plates(v, ctx), home: ctx.home || [] });
+    if (strong || c.look) {
+      // the body's own say, in the log (one line): which model, who it points at and how alike - or that it found no one
+      const b = this.hints.body(names, { look: c.look, strong });
+      const nm = (n) => `${n[0]}.`;  // (an initial only: the log can be shared in an issue)
+      console.log(`body on visit ${v.id}: ${strong ? "SigLIP2" : "OSNet"} - ${b ? `${b.sure ? "sure" : "probably"} ${nm(b.name)} (${b.sim.toFixed(2)})` : "no one clear"}`);
+    }
     debug(`clues on visit ${v.id}: ${s ? `${s.name} (${s.why.join(", ") || "habit"}, ${s.score}${s.sure ? ", sure by body" : ""})` : "not clear enough"}`);
     // (a sure name from the body print is never learnt from: source "hints" - only faces and people's answers teach)
     if (s) this.visits.people(v.id, [{ name: s.name, maybe: !s.sure, source: "hints", confidence: 0, why: s.why }]);
@@ -85,7 +91,9 @@ class Pipeline {
     if (c.strong) return c.strong;
     if (!fs.existsSync(c.body.clip)) return null;
     if (!c.strongP) c.strongP = this.detector.strongPrint(c.body.clip, c.body).catch(() => null);  // (asked once, also when learning at the same time)
+    const t0 = Date.now();
     const p = await c.strongP;
+    if (c.strongP && !c.strong && p) console.log(`body print (SigLIP2) of visit ${visitId}: ${Date.now() - t0} ms`);
     if (c.strongP) c.strong = p;
     return p;
   }
@@ -222,7 +230,9 @@ class Pipeline {
                              plates: this._plates(v, ctx), visit: visitId });
     // the stronger body print learnt too - at most 2 sure visits a person a day (SigLIP2 takes ~1 s a crop)
     if (!many && this.strongOn && this.strongOn() && this.hints.wantsStrong(name, v.start)) {
-      this._strong(visitId).then((p) => { if (p) this.hints.learnStrong(visitId, name, p, v.start); }).catch(() => {});
+      this._strong(visitId).then((p) => {
+        if (p && this.hints.learnStrong(visitId, name, p, v.start)) console.log(`body learnt (SigLIP2) on visit ${visitId}: ${name[0]}.`);
+      }).catch(() => {});
     }
   }
 

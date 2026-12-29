@@ -6,6 +6,9 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.25.2 – 2026-12-29
+- The log now says when the body recognition runs, learns, and who it points at
+
 ## 0.25.1 – 2026-12-29
 - Correcting a name on a visit also takes back the home/away it gave the wrong person
 - The face thresholds under Advanced are number boxes again (they didn't show)
