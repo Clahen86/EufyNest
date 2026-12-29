@@ -179,6 +179,17 @@ async def test_a_corrected_name_takes_back_what_the_visit_did(hass, addon):
     assert trackers(hass)["Anna"].state == "home"
 
 
+async def test_an_older_visit_named_later_doesnt_undo_a_newer_one(hass, addon):
+    """0.25.4: Anna went out at 20.59 and came back at 21.13; the owner named the 21.13 visit first, then the 20.59 one -
+    the older leaving put her out again."""
+    await setup(hass)
+    await push(hass, addon, arriving(name="Anna", vid="back", at=-60))
+    assert trackers(hass)["Anna"].state == "home"
+    await push(hass, addon, leaving(name="Anna", vid="out", at=-900))
+    await later(hass, LEAVE_GRACE_S + 5)
+    assert trackers(hass)["Anna"].state == "home", "the newer arrival stays"
+
+
 async def test_the_phone_and_the_camera_newest_wins(hass, addon, freezer):
     hass.states.async_set("person.anna", "unknown", {"friendly_name": "Anna", "device_trackers": ["device_tracker.anna_phone"]})
     hass.states.async_set("device_tracker.anna_phone", "home", {"source_type": "gps"})

@@ -8,6 +8,7 @@ Newest first. Each version lists what changed since the one before.
 
 ## 0.25.4 – 2026-12-29
 - People who come one after another in the same visit are all counted – a recognised face is no longer pushed out when you name the others by hand
+- Home/away: naming an older visit after a newer one no longer undoes it – someone who went out and came back stayed "away"
 
 ## 0.25.3 – 2026-12-29
 - The whole clip is now read for people, not just its first 8 seconds – someone walking in behind the first person is no longer missed. Let spreads its frames over the clip (no extra work), Normal and High read 2 frames a second

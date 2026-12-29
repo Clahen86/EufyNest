@@ -323,6 +323,11 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
         at = _dt(info.get("at")) or now
         if at > now:
             at = now
+        # an older visit named later (the evening's leaving at 20.59 named after the 21.13 arrival): what is newer stays -
+        # it put her back out after she came home
+        cur = _dt((self._cam or {}).get("at"))
+        if cur and at < cur and (self._cam or {}).get("visit") != visit:
+            return
         if state == "home":
             self._cancel()
             self._set_cam("home", at, info, visit)
