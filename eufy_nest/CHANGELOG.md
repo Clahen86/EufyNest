@@ -6,6 +6,9 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.24.2 – 2026-12-29
+- Live opens again: the picture now reaches Home Assistant in about 3 seconds instead of over 5, so it no longer says "The camera didn't answer"
+
 ## 0.24.1 – 2026-12-29
 - People who come out one after another on the same camera are now counted each – not only the first
 - A learnt face that can't be made again is kept, never deleted

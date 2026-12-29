@@ -132,10 +132,13 @@ class Live {
     debug(`live ${sn.slice(-4)}: the camera's stream began after ${run.asked ? ((this.now() - run.asked) / 1000).toFixed(1) : "?"} s (${meta && meta.videoCodec === 1 ? "H.265" : "H.264"})`);
     const vfmt = meta && meta.videoCodec === 1 ? "hevc" : "h264";
     const withAudio = audio && meta && meta.audioCodec > 0;
-    const args = ["-hide_banner", "-loglevel", "error", "-fflags", "+genpts", "-f", vfmt, "-r", String((meta && meta.videoFPS) || 15),
+    // a short look at each input (0.5 s, not ffmpeg's 5 s): its first bytes went out ~2.8 s after the camera's and
+    // Home Assistant's player (go2rtc) gives up after ~5 s - with the camera's wake that was too late ("didn't answer")
+    const quick = ["-probesize", "32768", "-analyzeduration", "500000"];
+    const args = ["-hide_banner", "-loglevel", "error", "-fflags", "+genpts", ...quick, "-f", vfmt, "-r", String((meta && meta.videoFPS) || 15),
       "-i", "pipe:3"];
-    if (withAudio) args.push("-f", "aac", "-i", "pipe:4");
-    args.push("-map", "0:v", ...(withAudio ? ["-map", "1:a"] : []), "-c", "copy", "-f", "mpegts", "pipe:1");
+    if (withAudio) args.push(...quick, "-f", "aac", "-i", "pipe:4");
+    args.push("-map", "0:v", ...(withAudio ? ["-map", "1:a"] : []), "-c", "copy", "-flush_packets", "1", "-muxdelay", "0", "-f", "mpegts", "pipe:1");
     const proc = this.spawn(this.ffmpeg, args, { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"] });
     run.proc = proc;
     run.started = Date.now();
