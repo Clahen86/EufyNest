@@ -111,6 +111,27 @@ function crowdOf(v) {
   return Math.max(0, ((v && v.crowd) || 0) + groupDelta(v));
 }
 
+const FACE_SOURCES = new Set(["builtin", "compreface", "builtin+compreface"]);
+
+/** The names a visit's person tracks carry (from their faces) - per clip: {clip -> Set(name)}. */
+function trackNames(v) {
+  const out = new Map();
+  for (const c of (v && v.ptracks) || []) for (const t of c.tracks || []) if (t.name) out.set(c.clip, (out.get(c.clip) || new Set()).add(t.name));
+  return out;
+}
+
+/**
+ * How many persons the visit's names may cover: the most seen at once, or more when people came one after another - each
+ * sure face on a track of its own (Dennis alone in the first clip, two others in a later one: 3, not 2). Names the owner
+ * gave count too. Eufy's names and guesses don't (Eufy's "Bo" beside a face matched "Anna" is one person).
+ */
+function roomFor(v, people, crowd) {
+  const onTracks = new Set([...trackNames(v).values()].flatMap((x) => [...x]));
+  const sure = new Set((people || []).filter((p) => p && p.name && !p.maybe &&
+    (p.source === "manual" || (FACE_SOURCES.has(p.source) && onTracks.has(p.name)))).map((p) => p.name));
+  return Math.max(crowd, sure.size);
+}
+
 function trimUnknown(people, crowd) {
   if (!Array.isArray(people)) return people;
   const named = people.filter((p) => p && p.name).length;
@@ -287,14 +308,16 @@ class Visits extends EventEmitter {
     if (!v || !people) return;
     const crowd = crowdOf(v);
     v.people = trimUnknown(dedupePeople(people), crowd);
+    if (this.faceSpots) personTracksView(v, this.faceSpots(v.id));  // (ties the faces' names to their tracks first)
+    const room = roomFor(v, v.people, crowd);
     // never more people than were seen at once (the most in one frame, any camera): Eufy's "Bo" beside a face
     // matched as "Anna" made one person two. The surest stay (a person's own answer, then sure, then a guess); a
     // name the owner adds by hand is always kept.
     if (!added && crowd === 0 && groupDelta(v) < 0) {
       v.people = v.people.filter((p) => p && p.name);  // (the only "person" was the dog: no unknown person left)
-    } else if (!added && crowd > 0 && v.people.length > crowd) {
+    } else if (!added && crowd > 0 && v.people.length > room) {
       const rank = (p) => (!p || !p.name ? 0 : (p.source === "manual" ? 3 : p.maybe ? 1 : 2) * 10 + (p.confidence || 0));
-      const keep = new Set(v.people.map((p, i) => [rank(p), -i]).sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, crowd).map(([, i]) => -i));
+      const keep = new Set(v.people.map((p, i) => [rank(p), -i]).sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, room).map(([, i]) => -i));
       v.people = v.people.filter((_p, i) => keep.has(i));
     }
     // who drove follows the names: "Ikke Bo?" -> Anna gave "Bo kørte" before
@@ -356,7 +379,11 @@ class Visits extends EventEmitter {
     const mine = g.names.filter((n, i) => n && kindAt(g, i) === "person");
     // (an animal picked or a pick undone: the unknown persons stay too - as many as there are persons left, people() trims)
     const keepUnknown = !name || kind === "animal";
-    const rest = (v.people || []).filter((p) => p && (p.name ? !all.has(p.name) && p.name !== was && !(p.maybe && p.source === "hints") : keepUnknown));
+    // (a face's name on a track of the group's own clip was one of the boxes just named - the owner's pick replaces it)
+    if (this.faceSpots) personTracksView(v, this.faceSpots(v.id));
+    const inFrame = trackNames(v).get(String(g.file || "").replace(/-persons$/, "")) || new Set();
+    const rest = (v.people || []).filter((p) => p && (p.name ? !all.has(p.name) && p.name !== was && !(p.maybe && p.source === "hints")
+      && !(FACE_SOURCES.has(p.source) && inFrame.has(p.name)) : keepUnknown));
     this.people(visitId, [...mine.map((n) => ({ name: n, source: "manual", confidence: 1, maybe: false })), ...rest]);
     if (this.file) this._saveSoon();
     const next = g.names.findIndex((n, i) => !n && kindAt(g, i) === "person");
