@@ -27,7 +27,7 @@ function setup(seeds, { taught = {} } = {}) {
   seeds.forEach((sd, i) => {
     fs.writeFileSync(store.file(`c1-face-${i}`, "jpg"), "jpg");
     const m = Object.entries(taught).find(([, x]) => x === sd);
-    faces._push(v, `c1-face-${i}`, print(sd, 0.02), false, 120, m ? m[0] : null, 0.95);
+    faces._push(v, `c1-face-${i}`, print(sd, 0.02), false, 120, m ? m[0] : null, 0.95, null, 9);
   });
   return { dir, store, bank, faces, v };
 }
@@ -75,7 +75,7 @@ test("a single person named by Eufy: learnt automatically (marked Eufy's), once 
   // another visit the same day: not again
   const v2 = s.faces._v("v2");
   fs.writeFileSync(s.store.file("c2-face", "jpg"), "jpg");
-  s.faces._push(v2, "c2-face", print(31, 0.03), false, 120, null, 0.95);
+  s.faces._push(v2, "c2-face", print(31, 0.03), false, 120, null, 0.95, null, 9);
   s.faces.eufy("v2", null, "Bo");
   assert.deepEqual(s.faces.autoTeach("v2", s.faces.place("v2", { persons: 1 }).teach), [], "at most once a day");
   assert.equal(s.bank.removeFrom("v1", "Bo"), 1, "'Ikke Bo?' takes it back like any teach");
@@ -85,7 +85,7 @@ test("never learnt automatically: a small or blurred face, or two persons on the
   for (const [size, score, persons] of [[40, 0.95, 1], [120, 0.6, 1], [120, 0.95, 2]]) {
     const s = setup([]);
     fs.writeFileSync(s.store.file("c1-face", "jpg"), "jpg");
-    s.faces._push(s.v, "c1-face", print(31), false, size, null, score);
+    s.faces._push(s.v, "c1-face", print(31), false, size, null, score, null, 9);
     s.faces.eufy("v1", null, "Bo");
     const r = s.faces.place("v1", { persons });
     assert.deepEqual(s.faces.autoTeach("v1", r.teach), [], `size ${size}, score ${score}, ${persons} persons`);

@@ -38,6 +38,21 @@ function kindsSeen(v) {
   return v.parked && !(v.best && v.best.car) ? k.filter((x) => x !== "vehicle") : k;
 }
 
+/**
+ * The visit's labels, with the owner's picks in its group: an animal named there makes it an animal visit; when the only
+ * "person" was the dog (no person left, nobody named), it is no person visit either.
+ */
+function labelsSaid(v) {
+  const l = labelsOf(v.best || {}, kindsSeen(v));
+  const g = v.group;
+  if (!g || !g.as) return l;
+  const out = new Set(l);
+  if (g.boxes.some((_b, i) => kindAt(g, i) === "animal" && g.names[i])) out.add("animal");
+  if (g.boxes.some((_b, i) => kindAt(g, i) === "person" && g.names[i])) out.add("person");
+  else if (groupDelta(v) < 0 && crowdOf(v) === 0 && !(v.people || []).some((p) => p && p.name)) out.delete("person");
+  return ORDER.filter((x) => out.has(x));
+}
+
 const r4 = (x) => Math.round(x * 1e4) / 1e4;
 const EDGE = 0.02;  // a box this close to the picture's border is cut off there (the person walks in or out of the picture)
 const atEdge = (b) => b[0] < EDGE || b[1] < EDGE || b[2] > 1 - EDGE || b[3] > 1 - EDGE;
@@ -69,6 +84,31 @@ function personTracksView(v, spots) {
     }
   }
   return out.sort((a, b) => a.first - b.first);
+}
+
+/**
+ * A group's box: a person or an animal - what the owner picked for it ("Rex" for the red one: an animal), else what the
+ * detection saw. Groups saved before 0.26 have no kinds: all persons.
+ */
+function kindAt(g, i) {
+  return (g && g.as && g.as[i]) || (g && g.kinds && g.kinds[i]) || "person";
+}
+
+/** How the owner's picks change the count of persons: a "person" that was the dog -1, an "animal" that was a child +1. */
+function groupDelta(v) {
+  const g = v && v.group;
+  if (!g || !g.as) return 0;
+  let d = 0;
+  g.boxes.forEach((_b, i) => {
+    const seen = (g.kinds && g.kinds[i]) || "person", said = g.as[i];
+    if (said && said !== seen) d += said === "person" ? 1 : -1;
+  });
+  return d;
+}
+
+/** The persons of a visit: the most seen at once, with the owner's picks in its group (the dog taken out). */
+function crowdOf(v) {
+  return Math.max(0, ((v && v.crowd) || 0) + groupDelta(v));
 }
 
 function trimUnknown(people, crowd) {
@@ -245,13 +285,16 @@ class Visits extends EventEmitter {
   people(visitId, people, { added = false } = {}) {
     const v = this.recent.find((x) => x.id === visitId);
     if (!v || !people) return;
-    v.people = trimUnknown(dedupePeople(people), v.crowd);
+    const crowd = crowdOf(v);
+    v.people = trimUnknown(dedupePeople(people), crowd);
     // never more people than were seen at once (the most in one frame, any camera): Eufy's "Bo" beside a face
     // matched as "Anna" made one person two. The surest stay (a person's own answer, then sure, then a guess); a
     // name the owner adds by hand is always kept.
-    if (!added && v.crowd > 0 && v.people.length > v.crowd) {
+    if (!added && crowd === 0 && groupDelta(v) < 0) {
+      v.people = v.people.filter((p) => p && p.name);  // (the only "person" was the dog: no unknown person left)
+    } else if (!added && crowd > 0 && v.people.length > crowd) {
       const rank = (p) => (!p || !p.name ? 0 : (p.source === "manual" ? 3 : p.maybe ? 1 : 2) * 10 + (p.confidence || 0));
-      const keep = new Set(v.people.map((p, i) => [rank(p), -i]).sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, v.crowd).map(([, i]) => -i));
+      const keep = new Set(v.people.map((p, i) => [rank(p), -i]).sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, crowd).map(([, i]) => -i));
       v.people = v.people.filter((_p, i) => keep.has(i));
     }
     // who drove follows the names: "Ikke Bo?" -> Anna gave "Bo kørte" before
@@ -265,39 +308,58 @@ class Visits extends EventEmitter {
   }
 
   /**
-   * Several persons in one frame, each in its own coloured frame (detect.markFrame): {file, marked, sn, boxes, hists}.
-   * The frame with the most persons wins; names already given to it stay. -> true when it was kept.
+   * Several persons in one frame, each in its own coloured frame (detect.markFrame) - and the animals in that frame too:
+   * {file, marked, sn, boxes, kinds ("person" | "animal" per box, persons first), hists, looks (persons), aprints, crops
+   * (animals: their DINOv2 print and crop, animals.js)}. The frame with the most persons wins (then the most boxes); names
+   * already given to it stay. -> true when it was kept.
    */
   group(visitId, g) {
     const v = this.raw(visitId);
     if (!v || !g || !Array.isArray(g.boxes) || g.boxes.length < 2) return false;
-    if (v.group && v.group.boxes.length >= g.boxes.length) return false;
-    const names = (v.group && v.group.names) || [];
-    v.group = { file: g.file, marked: g.marked, sn: g.sn, boxes: g.boxes.map((b) => [...b]), hists: (g.hists || []).slice(0, g.boxes.length),
-                looks: (g.looks || []).slice(0, g.boxes.length), looksModel: (g.looks || []).length ? g.looksModel || null : null,
-                names: g.boxes.map((_b, i) => names[i] || null) };
+    const kinds = g.boxes.map((_b, i) => ((g.kinds || [])[i] === "animal" ? "animal" : "person"));
+    if (!kinds.includes("person")) return false;
+    if (v.group) {
+      const persons = (x) => x.boxes.filter((_b, i) => ((x.kinds || [])[i] || "person") === "person").length;
+      const was = persons(v.group), now = kinds.filter((k) => k === "person").length;
+      if (was > now || (was === now && v.group.boxes.length >= g.boxes.length)) return false;
+    }
+    const names = (v.group && v.group.names) || [], as = (v.group && v.group.as) || [];
+    const n = g.boxes.length, cut = (a) => (a || []).slice(0, n);
+    v.group = { file: g.file, marked: g.marked, sn: g.sn, boxes: g.boxes.map((b) => [...b]), kinds, hists: cut(g.hists),
+                looks: cut(g.looks), looksModel: (g.looks || []).length ? g.looksModel || null : null,
+                aprints: cut(g.aprints), crops: cut(g.crops), species: cut(g.species),
+                names: g.boxes.map((_b, i) => names[i] || null), as: g.boxes.map((_b, i) => (names[i] && as[i]) || null) };
     if (this.file) this._saveSoon();
     this.emit("visit", this.view(v));
     return true;
   }
 
   /**
-   * A name for one person of the group (the red one, the blue one …): the visit gets the name (beside the others), the
-   * same name on another person moves here. -> the next person without a name (its number), or null when all have one.
+   * A name for one box of the group (the red one, the blue one …): a person of the household, or one of its animals
+   * (kind "animal": that box is no person - out of the visit's people and its count of persons). The same name on another
+   * box moves here; no name ("") takes the pick back. -> the next person without a name (its number), or null.
    */
-  nameInGroup(visitId, index, name) {
+  nameInGroup(visitId, index, name, { kind = "person" } = {}) {
     const v = this.raw(visitId);
     const g = v && v.group;
     name = String(name || "").trim().slice(0, 60);
-    if (!g || !name || !(index >= 0 && index < g.boxes.length)) return null;
+    kind = kind === "animal" ? "animal" : "person";
+    if (!g || !(index >= 0 && index < g.boxes.length)) return null;
     const was = g.names[index];
-    g.names = g.names.map((n, i) => (i === index ? name : n === name ? null : n));
-    // the visit's names: the group's own, then the rest as they were (a name taken back off this person goes)
-    const mine = new Set(g.names.filter(Boolean));
-    const rest = (v.people || []).filter((p) => p && p.name && !mine.has(p.name) && p.name !== was && !(p.maybe && p.source === "hints"));
-    this.people(visitId, [...g.names.filter(Boolean).map((n) => ({ name: n, source: "manual", confidence: 1, maybe: false })), ...rest]);
+    if (!g.as) g.as = g.boxes.map(() => null);
+    const moved = g.names.map((n, i) => i !== index && !!name && n === name);
+    g.names = g.names.map((n, i) => (i === index ? name || null : moved[i] ? null : n));
+    g.as = g.as.map((a, i) => (i === index ? (name ? kind : null) : moved[i] ? null : a));
+    // the visit's names: the group's persons, then the rest as they were (a name taken back off this box goes; an animal's
+    // name never is a person)
+    const all = new Set(g.names.filter(Boolean));
+    const mine = g.names.filter((n, i) => n && kindAt(g, i) === "person");
+    // (an animal picked or a pick undone: the unknown persons stay too - as many as there are persons left, people() trims)
+    const keepUnknown = !name || kind === "animal";
+    const rest = (v.people || []).filter((p) => p && (p.name ? !all.has(p.name) && p.name !== was && !(p.maybe && p.source === "hints") : keepUnknown));
+    this.people(visitId, [...mine.map((n) => ({ name: n, source: "manual", confidence: 1, maybe: false })), ...rest]);
     if (this.file) this._saveSoon();
-    const next = g.names.findIndex((n) => !n);
+    const next = g.names.findIndex((n, i) => !n && kindAt(g, i) === "person");
     return next >= 0 ? next : null;
   }
 
@@ -368,18 +430,20 @@ class Visits extends EventEmitter {
              clips: v.clips.map((c) => ({ ...c })),
              // what was seen: our detection, plus Eufy's own person/pet/vehicle flags. "none" (ingen): the detection ran on
              // every clip so far and found nothing, and Eufy said no person and nobody rang - likely a false alarm
-             labels: labelsOf(v.best || {}, kindsSeen(v)),
+             labels: labelsSaid(v),
              detected: v.detected || 0,
-             none: (v.detected || 0) > 0 && !labelsOf(v.best || {}, kindsSeen(v)).length && !v.rang,
+             none: (v.detected || 0) > 0 && !labelsSaid(v).length && !v.rang,
              best: Object.fromEntries(Object.entries(v.best || {}).map(([l, h]) => [l, { sn: h.sn, score: Math.round(h.score * 100) / 100 }])),
              detect_ms: v.detect_ms || 0,
-             people: v.people ? trimUnknown(v.people, v.crowd).map((p) => ({ ...p })) : null,  // (older visits kept both)
+             people: v.people ? trimUnknown(v.people, crowdOf(v)).map((p) => ({ ...p })) : null,  // (older visits kept both)
              tracks: (v.tracks || []).map((t) => ({ sn: t.sn, areas: [...t.areas] })),
              // every person followed on every clip, with the name its face got (null: none tied to it) - home/away per person
              person_tracks: personTracksView(v, this.faceSpots ? this.faceSpots(v.id) : []),
-             crowd: v.crowd || 0,
-             // several persons in one frame, a coloured frame round each (red, blue, yellow, green): who is who
-             group: v.group ? { n: v.group.boxes.length, names: [...v.group.names], sn: v.group.sn } : null,
+             crowd: crowdOf(v),
+             // several persons in one frame (and the animals beside them), a coloured frame round each (red, blue, yellow,
+             // green): who is who. kinds: what each box is now (the owner's pick, else the detection's)
+             group: v.group ? { n: v.group.boxes.length, names: [...v.group.names], sn: v.group.sn,
+                                kinds: v.group.boxes.map((_b, i) => kindAt(v.group, i)) } : null,
              cars: (v.cars || []).map((c) => ({ ...c })),
              teachable: !!v.teachable, deleted: !!v.deleted,
              // which face got which name (the faces in order: a name, or null) - for the chips' face pictures and the card
@@ -398,4 +462,4 @@ class Visits extends EventEmitter {
   stop() { if (this.timer) this.clearTimer(this.timer); if (this._saveT) clearTimeout(this._saveT); }
 }
 
-module.exports = { Visits, dedupePeople, trimUnknown };
+module.exports = { Visits, dedupePeople, trimUnknown, kindAt, crowdOf };

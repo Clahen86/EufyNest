@@ -19,7 +19,7 @@ function visit() {
 test("a group: one name per colour, the next one asked, the same name moves", () => {
   const [v, id] = visit();
   assert.equal(v.group(id, { file: "f", marked: "m", sn: "A", boxes: BOXES, hists: [[1], [2], [3]] }), true);
-  assert.deepEqual(v.view(v.raw(id)).group, { n: 3, names: [null, null, null], sn: "A" });
+  assert.deepEqual(v.view(v.raw(id)).group, { n: 3, names: [null, null, null], sn: "A", kinds: ["person", "person", "person"] });
   assert.equal(v.nameInGroup(id, 0, "Person C"), 1);
   assert.equal(v.nameInGroup(id, 1, "Person B"), 2);
   assert.deepEqual(v.view(v.raw(id)).names, ["Person C", "Person B"]);

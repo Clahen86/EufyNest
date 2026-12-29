@@ -30,7 +30,7 @@ test("the bank keeps numbers only, per person; one person can be deleted", () =>
 });
 
 test("matching: over SFace's threshold sure, just under it maybe, further under nothing", () => {
-  const bank = { Alpha: [print(1)], Beta: [print(2)] };
+  const bank = { Alpha: [print(1), print(1, 0.3)], Beta: [print(2), print(2, 0.3)] };  // (two pictures each: one alone is only "maybe")
   const sure = matchPrint(print(1, 0.05), bank);
   assert.equal(sure.name, "Alpha");
   assert.equal(sure.maybe, false);
@@ -71,7 +71,7 @@ function setup({ cf = false, printer, clipFace = null } = {}) {
   const sent = [];
   const fetchFn = async (url, opts) => { sent.push({ url, opts }); return { status: 200, json: async () => ({ result: [{ subjects: [] }] }) }; };
   const bank = new FaceBank(dir);
-  const faces = new Faces({ store, fetchFn, bank, printer: printer || (async () => ({ print: print(1), score: 0.9, size: 100 })),
+  const faces = new Faces({ store, fetchFn, bank, printer: printer || (async () => ({ print: print(1), score: 0.9, norm: 9, size: 100 })),
                             cropFn: async (_f, _b, out) => { fs.writeFileSync(out, "crop"); return true; }, clipFace });
   faces.configure({ enabled: true, ...(cf ? { url: "http://cf:8000", key: "k" } : {}) });
   return { dir, store, faces, bank, sent };
@@ -104,7 +104,7 @@ test("teach goes to both when CompreFace is set", async () => {
 });
 
 test("a face too small (far away, blurred at night) is neither matched nor taught", async () => {
-  const s = setup({ printer: async () => ({ print: print(1), score: 0.9, size: 30 }) });
+  const s = setup({ printer: async () => ({ print: print(1), score: 0.9, norm: 9, size: 30 }) });
   s.bank.add("Alpha", print(1));
   const people = await s.faces.clip("v1", "CAM1", [HIT]);
   assert.deepEqual(people, [], "no clear face: nobody");
@@ -135,7 +135,7 @@ test("forget a person: their prints are gone", () => {
 
 test("regression 0.13.0: no person crop (night) - teaching finds the face in the clip's whole frames", async () => {
   const asked = [];
-  const s = setup({ clipFace: async (clip, out) => { asked.push(clip); fs.writeFileSync(out, "face"); return { print: print(4), size: 90, score: 0.8 }; } });
+  const s = setup({ clipFace: async (clip, out) => { asked.push(clip); fs.writeFileSync(out, "face"); return { print: print(4), size: 90, score: 0.9, norm: 9 }; } });
   assert.equal(s.faces.teachable("v1"), false, "nothing yet: no buttons");
   const clip = s.store.file("v1-0002-1");
   const r = await s.faces.teach("v1", "Alpha", [], [{ id: "v1-0002-1", file: clip }]);
@@ -166,7 +166,7 @@ test("teach buttons only with a usable face: after the fallback found one, the v
 test("several faces: each face teaches only its own name, the visit stays teachable until all are named", async () => {
   const prints = [print(11), print(22)];
   let k = 0;
-  const s = setup({ printer: async () => ({ print: prints[k++ % 2], score: 0.9, size: 100 }) });
+  const s = setup({ printer: async () => ({ print: prints[k++ % 2], score: 0.9, norm: 9, size: 100 }) });
   fs.writeFileSync(s.store.file("v1-0003-1-person", "jpg"), "jpg");
   await s.faces.clip("v1", "CAM1", [HIT, { ...HIT, area: 0.03, file: "v1-0003-1-person" }]);
   assert.equal(s.faces.facesOf("v1").length, 2);
@@ -192,12 +192,14 @@ test("regression 0.17.1: two people in one frame give two faces and two names", 
   const prints = { left: print(31), right: print(77) };  // (two different people: their prints far apart)
   const s = setup();
   s.bank.add("Anna", prints.left);
+  s.bank.add("Anna", print(31, 0.3));
   s.bank.add("Bo", prints.right);
+  s.bank.add("Bo", print(77, 0.3));
   fs.writeFileSync(s.store.file("v1-0002-1-persons", "jpg"), "frame");
   // the frame where most people are: both boxes (0.17.0 sent only the largest)
   const both = [{ area: 0.05, box: [0.2, 0.05, 0.9, 0.3], file: "v1-0002-1-persons" }, { area: 0.04, box: [0.2, 0.6, 0.9, 0.85], file: "v1-0002-1-persons" }];
   let k = 0;
-  s.faces.printer = async () => ({ print: k++ === 0 ? prints.left : prints.right, score: 0.9, size: 90 });
+  s.faces.printer = async () => ({ print: k++ === 0 ? prints.left : prints.right, score: 0.9, norm: 9, size: 90 });
   const people = await s.faces.clip("v1", "CAM1", both);
   assert.equal(s.faces.facesOf("v1").length, 2, "two faces");
   assert.deepEqual(people.map((p) => p.name).sort(), ["Anna", "Bo"], "two names");
@@ -206,10 +208,10 @@ test("regression 0.17.1: two people in one frame give two faces and two names", 
 
 test("the same person on two clips (doorbell and front door) is one face; the whole frame adds a face at the edge", async () => {
   const anna = print(31), edge = print(77);
-  const s = setup({ printer: async () => ({ print: anna, score: 0.9, size: 80 }) });
+  const s = setup({ printer: async () => ({ print: anna, score: 0.9, norm: 9, size: 80 }) });
   await s.faces.clip("v1", "CAM1", [HIT]);
   fs.writeFileSync(s.store.file("v1-0003-1-person", "jpg"), "jpg");
-  s.faces.printer = async () => ({ print: normalize(anna.map((x, i) => x + (i % 7 === 0 ? 0.02 : 0))), score: 0.9, size: 120 });
+  s.faces.printer = async () => ({ print: normalize(anna.map((x, i) => x + (i % 7 === 0 ? 0.02 : 0))), score: 0.9, norm: 9, size: 120 });
   await s.faces.clip("v1", "CAM2", [{ ...HIT, file: "v1-0003-1-person" }]);
   assert.equal(s.faces.facesOf("v1").length, 1, "one face, not two");
   // the whole best frame: the person at the edge whose box was cut off

@@ -87,11 +87,13 @@ def panel_uri(hass: HomeAssistant, slug: str | None, vid: str) -> str | None:
 
 
 def group_next(visit: dict[str, Any]) -> int | None:
-    """Several persons in one frame and no face found: the first one (red, blue …) without a name, else None."""
+    """Several persons in one frame and no face found: the first person (red, blue …) without a name, else None. A box the
+    add-on saw as an animal (kinds, from 0.26; none: all persons) is never asked here - animals are named on the page."""
     g = visit.get("group") or {}
     if (g.get("n") or 0) < 2 or visit.get("face_names"):
         return None
-    return next((i for i, n in enumerate(g.get("names") or []) if not n), None)
+    kinds = g.get("kinds") or []
+    return next((i for i, n in enumerate(g.get("names") or []) if not n and (kinds[i] if i < len(kinds) else "person") == "person"), None)
 
 
 def ask_text(visit: dict[str, Any], lang: str | None) -> str:
@@ -188,7 +190,8 @@ class Teacher:
         notifier = self.entry.runtime_data.notifier
         lang = self.hass.config.language
         if res.get("next") is not None:
-            visit = {**(client.visits.get(vid) or {"id": vid}), "id": vid, "face_names": [], "group": {"n": len(names), "names": names}}
+            group = {"n": len(names), "names": names, "kinds": list(res.get("kinds") or [])}
+            visit = {**(client.visits.get(vid) or {"id": vid}), "id": vid, "face_names": [], "group": group}
             acts = actions(visit, self.household(), self.counts, lang, panel_uri(self.hass, client.slug, vid))
             await notifier.ask(vid, ask_text(visit, lang), acts)
         else:

@@ -354,11 +354,15 @@ class Api {
         // one person of several (the red one …): the visit gets the name, and that person's height and clothes are learnt
         const raw = this.visits && this.visits.raw(String(msg.visit || ""));
         if (!raw || !raw.group) throw new Error("no such visit");
+        // kind "animal": the box is one of the household's animals (the dog taken for a person); no name + clear: undone
         const i = Number(msg.index), name = String(msg.name || "").trim().slice(0, 60);
-        if (!name || !(i >= 0 && i < raw.group.boxes.length)) throw new Error("bad person");
-        const next = this.visits.nameInGroup(raw.id, i, name);
-        if (this.pipeline && this.pipeline.learnPerson) this.pipeline.learnPerson(raw.id, i, name);
-        return { next, names: [...raw.group.names] };
+        const kind = msg.kind === "animal" ? "animal" : "person";
+        if ((!name && !msg.clear) || !(i >= 0 && i < raw.group.boxes.length)) throw new Error("bad person");
+        let next;
+        if (this.pipeline && this.pipeline.pickInGroup) next = await this.pipeline.pickInGroup(raw.id, i, name, kind);
+        else next = this.visits.nameInGroup(raw.id, i, name, { kind });
+        const view = this.visits.view(raw).group || {};
+        return { next, names: [...raw.group.names], kinds: view.kinds || [] };
       }
       case "set_property": {
         // a camera or HomeBase setting from Home Assistant (its switches, choices, numbers)

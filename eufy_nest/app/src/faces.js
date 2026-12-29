@@ -13,7 +13,7 @@
  * (Eufy's counts as 0.9). A match just under the threshold (within 0.1) is "maybe <name>". No name: unknown person.
  */
 const { spawn } = require("node:child_process");
-const { matchPrint, cosine, SAME, OLD_SAME } = require("./faceprint");
+const { matchPrint, cosine, SAME, OLD_SAME, learnable, poorWhy, fullCrop } = require("./faceprint");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -22,7 +22,8 @@ const EUFY_CONFIDENCE = 0.9;
 const MAX_CROPS = 5;  // faces per visit (0.16.0: 5 - several people at the door, each named)
 const MAX_FACES = 5;
 const EUFY_PIC_SURE = 0.5;  // Eufy's picture this close to a face: safe to learn from (SFace: the same person is mostly far above)
-const SHARP_SCORE = 0.85;   // YuNet's score: a face this clear (not blurred, not half turned) may be learnt automatically
+// (a face is learnt only when clear: faceprint.learnable - YuNet >= 0.85 and SFace's raw norm >= 7, face test 2)
+const THUMB = 160;  // px: a learnt face's picture (the gallery, and a print made again from it); 96 before 0.25 - still read
 const MAYBE_BAND = 0.1;
 const MIN_FACE = 60;  // px wide in the 640 picture: smaller (far away, blurred at night) isn't recognised nor taught
 
@@ -109,8 +110,12 @@ class Faces {
   /**
    * @param {object} opts  store (ClipStore), ffmpeg, fetchFn (tests), cropFn (tests: (frameFile, box, out) -> bool)
    */
-  constructor({ store, ffmpeg = "ffmpeg", fetchFn = fetch, cropFn = null, printer = null, bank = null, clipFace = null, dataDir = null, allFaces = null } = {}) {
+  constructor({ store, ffmpeg = "ffmpeg", fetchFn = fetch, cropFn = null, printer = null, bank = null, clipFace = null, dataDir = null, allFaces = null,
+                learnPrinter = null } = {}) {
     this.store = store;
+    // (file) -> {print, score, norm, box} | null: a face about to be learnt printed again from its full-resolution crop -
+    // not skipped when busy (the printer above may skip)
+    this.learnPrinter = learnPrinter;
     this.allFaces = allFaces;  // (picture, cropPath(i)) -> [{print, size, crop}] every face in a picture (YuNet + SFace)
     this.clipFace = clipFace;  // (clip file, crop out) -> {print, size} | null: a face from the clip's whole frames (the fallback)
     this.printer = printer;  // crop file -> {print, score, size} | null (the built-in engine: YuNet + SFace)
@@ -152,22 +157,40 @@ class Faces {
   }
 
   /** A face found on the visit: its crop and (built-in) print kept together - so the one tapped is the one taught. */
-  _push(v, crop, print, front = false, size = 0, matched = null, score = 0, spot = null) {
+  _push(v, crop, print, front = false, size = 0, matched = null, score = 0, spot = null, norm = 0) {
     if (v.faces.some((f) => f.crop === crop)) return false;
     // the same person seen twice (two clips, the person box and the whole frame): one face - the larger kept
     if (print) {
       const same = v.faces.find((f) => f.print && cosine(f.print, print) >= this.cfg.builtin_threshold);
       if (same) {
-        if (size > (same.size || 0)) { same.crop = crop; same.print = print; same.size = size; same.score = score || same.score || 0; }
+        if (size > (same.size || 0)) { same.crop = crop; same.print = print; same.size = size; same.score = score || same.score || 0; same.norm = norm || same.norm || 0; }
         if (matched && !same.matched) same.matched = matched;
         if (spot) same.spots = [...(same.spots || []), spot].slice(-8);
         return false;
       }
     }
     // spots: where this face's person box was ({clip file, t: the second, box}) - ties the name to its track (spotsOf)
-    const f = { crop, print: print || null, size: size || 0, matched: matched || null, score: score || 0, eufy: null, spots: spot ? [spot] : [] };
+    const f = { crop, print: print || null, size: size || 0, matched: matched || null, score: score || 0, norm: norm || 0, eufy: null, spots: spot ? [spot] : [] };
     if (front) { v.faces.unshift(f); v.crops.unshift(crop); if (print) v.prints.unshift(print); }
     else { v.faces.push(f); v.crops.push(crop); if (print) v.prints.push(print); }
+    return true;
+  }
+
+  /** A print against the taught people, its face's YuNet score included (under 0.85: at most "maybe"). */
+  _match(print, score) { return matchPrint(print, this.bank.people, this.cfg.builtin_threshold, undefined, { score: score || 0 }); }
+
+  /** The sure name of a match on this visit - none when the body said it is someone else (veto). */
+  _sure(v, m) { return m && !m.maybe && !((v && v.veto) || []).includes(m.name) ? m.name : null; }
+
+  /**
+   * The body's sure print names someone else than the face's sure name (one person on the visit): the face's name becomes
+   * "maybe" on this visit, and its face can be named again. -> whether the visit is known
+   */
+  veto(visit, name) {
+    const v = this.byVisit.get(visit);
+    if (!v || !name) return false;
+    v.veto = [...new Set([...(v.veto || []), name])];
+    for (const f of v.faces) if (f.matched === name) f.matched = null;
     return true;
   }
 
@@ -183,8 +206,8 @@ class Faces {
     let n = 0;
     for (const f of found || []) {
       if (f.size < MIN_FACE) { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } continue; }
-      const m = matchPrint(f.print, this.bank.people, this.cfg.builtin_threshold);
-      if (this._push(v, path.basename(f.crop, ".jpg"), f.print, false, f.size, m && !m.maybe ? m.name : null, f.score || 0)) {
+      const m = this._match(f.print, f.score);
+      if (this._push(v, path.basename(f.crop, ".jpg"), f.print, false, f.size, this._sure(v, m), f.score || 0, null, f.norm || 0)) {
         v.matches.push({ builtin: m });
         n += 1;
       } else { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } }
@@ -256,18 +279,19 @@ class Faces {
       if (!out || !(await this.crop(this.store.file(h.file, "jpg"), h.box, out))) continue;
       v.sent += 1;
       const r = {};
-      let print = null, size = 0, score = 0;
+      let print = null, size = 0, score = 0, norm = 0;
       if (this.useBuiltin()) {
         const fp = await this.printer(out);
         if (fp && fp.size >= MIN_FACE) {
           print = fp.print;  // (memory only - written to the bank only if someone names it: teach)
           size = fp.size;
           score = fp.score || 0;
-          r.builtin = matchPrint(fp.print, this.bank.people, this.cfg.builtin_threshold);
+          norm = fp.norm || 0;
+          r.builtin = this._match(fp.print, score);
         }
       }
       const spot = h.box && h.frame != null ? { file: h.file, t: h.frame, box: [...h.box] } : null;
-      if (!this._push(v, name, print, false, size, r.builtin && !r.builtin.maybe ? r.builtin.name : null, score, spot) && print) {
+      if (!this._push(v, name, print, false, size, this._sure(v, r.builtin), score, spot, norm) && print) {
         continue;  // (the same person as a face already on this visit: not counted twice)
       }
       if (this.useCf()) r.cf = await this.recognize(out);
@@ -309,8 +333,8 @@ class Faces {
     if (fp.size < MIN_FACE) { why("too small", fp.size); return false; }
     if (!out || !fs.existsSync(out)) { why("found, but its picture couldn't be kept", fp.size); return false; }
     const v = this._v(visit);
-    this._push(v, name, fp.print, true, fp.size, null, fp.score || 0);
-    if (this.useBuiltin()) v.matches.push({ builtin: matchPrint(fp.print, this.bank.people, this.cfg.builtin_threshold) });
+    this._push(v, name, fp.print, true, fp.size, null, fp.score || 0, null, fp.norm || 0);
+    if (this.useBuiltin()) v.matches.push({ builtin: this._match(fp.print, fp.score) });
     why("found", fp.size);
     return true;
   }
@@ -322,11 +346,11 @@ class Faces {
   async learnFromEufy(name, imageFile, { max = 10 } = {}) {
     if (!name || !this.cfg.enabled || !this.useBuiltin() || !imageFile || !fs.existsSync(imageFile)) return false;
     const fp = await this.printer(imageFile);
-    if (!fp || fp.size < MIN_FACE) return false;
+    if (!fp || fp.size < MIN_FACE || !learnable(fp)) return false;  // (only a clear face: the quality gate)
     const mine = this.bank.people[name] || [];
     if (mine.length >= max) return false;
     if (mine.some((p) => cosine(p, fp.print) > 0.95)) return false;  // (the same picture again)
-    this.bank.add(name, fp.print);
+    this.bank.add(name, fp.print, { source: "eufy", score: fp.score, norm: fp.norm, full: true });
     return true;
   }
 
@@ -337,6 +361,8 @@ class Faces {
     const v = this.byVisit.get(visit);
     if (!v) return [];
     const out = combine(v.eufy, v.matches);
+    // the body said someone else (veto): the face's own name is only "maybe" on this visit
+    for (const p of out) if (p.name && p.source === "builtin" && (v.veto || []).includes(p.name)) { p.maybe = true; p.vetoed = true; p.confidence = Math.min(p.confidence, 0.49); }
     // Eufy named someone, but not which of several faces: shown as "Eufy: Bo – hvilket ansigt?", the faces still open
     for (const p of out) if (p.name && (v.openEufy || []).includes(p.name)) p.open = true;
     if ((v.openEufy || []).length) {
@@ -414,19 +440,51 @@ class Faces {
     if (!this.bank || !this.useBuiltin()) return [];
     const day = new Date(now).toDateString();
     this._auto = this._auto || this._loadAuto();
-    const out = [];
+    const out = [], refine = [];
     for (const { name, face } of list || []) {
-      if (!face || !face.print || (face.size || 0) < MIN_FACE || (face.score || 0) < SHARP_SCORE) continue;
+      if (!face || !face.print || (face.size || 0) < MIN_FACE || !learnable(face)) continue;
       if (this._auto[name] === day) continue;
       if ((this.bank.meta[name] || []).some((m) => m.visit === visit)) continue;
-      const id = this.bank.add(name, face.print, { visit, source: "eufy" });
-      this._thumb(this.store.file(face.crop, "jpg"), this.bank.thumb(id)).catch(() => {});
+      const id = this.bank.add(name, face.print, { visit, source: "eufy", score: face.score, norm: face.norm, full: false });
+      // then made again from its full-resolution crop (in the background): that print replaces it - or, when the full
+      // picture shows a poor face after all, it is taken out again
+      refine.push(this._refine(name, id, this.store.file(face.crop, "jpg")));
       face.name = name;
       this._auto[name] = day;
       out.push(name);
     }
     if (out.length) this._saveAuto();
+    this.refining = Promise.all(refine);  // (tests wait for it)
     return out;
+  }
+
+  /**
+   * The print a face is learnt from: made again from its full-resolution crop (`file`) by the learn printer - a face
+   * found there that isn't clear enough is not learnt; none found there (or no learn printer): the face's own print, when
+   * the face itself was clear. -> {ok, print, score, norm, box, full} | {ok: false, why}
+   */
+  async _learnPrint(seen, file) {
+    if (!seen || !seen.print || !learnable(seen)) return { ok: false, why: poorWhy(seen) };
+    let lp = null;
+    if (this.learnPrinter && file && fs.existsSync(file)) { try { lp = await this.learnPrinter(file); } catch (_e) { lp = null; } }
+    if (lp && Array.isArray(lp.print) && lp.print.length === 128) {
+      if (!learnable(lp)) return { ok: false, why: poorWhy(lp), full: true };
+      return { ok: true, print: lp.print, score: lp.score, norm: lp.norm, box: lp.box || null, full: true };
+    }
+    return { ok: true, print: seen.print, score: seen.score, norm: seen.norm, box: null, full: false };
+  }
+
+  /** An auto-learnt print made again from its full-resolution crop (see _learnPrint), and its learnt picture made. */
+  async _refine(name, id, file) {
+    try {
+      const lp = this.learnPrinter && file && fs.existsSync(file) ? await Promise.resolve(this.learnPrinter(file)).catch(() => null) : null;
+      if (lp && Array.isArray(lp.print) && lp.print.length === 128) {
+        if (!learnable(lp)) { this.bank.removeId(name, id); console.log(`a face auto-learnt from Eufy's name for ${name[0]}. taken out again: its full picture isn't clear (${poorWhy(lp)})`); return false; }
+        this.bank.update(name, id, lp.print, { score: lp.score, norm: lp.norm, full: true });
+      }
+      await this._thumb(file, this.bank.thumb(id), lp && lp.box);
+      return true;
+    } catch (_e) { return false; }
   }
 
   _loadAuto() {
@@ -504,13 +562,20 @@ class Faces {
     if (!subject) throw new Error("no name");
     const taught = { subject, builtin: false, compreface: false };
     if (builtin && face.print) {
-      const id = this.bank.add(subject, face.print, { visit });
-      taught.builtin = true;
-      taught.id = id;
-      await this._thumb(file, this.bank.thumb(id));
+      // the quality gate: a poor face (turned, blurred - or no face at all) names the visit but is never learnt
+      const lp = await this._learnPrint(face, file);
+      if (lp.ok) {
+        const id = this.bank.add(subject, lp.print, { visit, score: lp.score, norm: lp.norm, full: lp.full });
+        taught.builtin = true;
+        taught.id = id;
+        await this._thumb(file, this.bank.thumb(id), lp.box);
+      } else {
+        taught.poor = lp.why;
+        taught.named = true;  // ("Set to <name> - the face couldn't be learnt from this visit")
+      }
     }
     if (!cf) {
-      if (!taught.builtin) throw new Error("no clear face in this visit");
+      if (!taught.builtin && !taught.poor) throw new Error("no clear face in this visit");
       return taught;
     }
     await this._post("/api/v1/recognition/subjects", JSON.stringify({ subject }), { "content-type": "application/json" });  // (exists: fine)
@@ -549,9 +614,11 @@ class Faces {
     if (!subject || !face || !face.print || (face.size || 0) < MIN_FACE) throw Object.assign(new Error("no clear face in the picture"), { code: "no_face" });
     const taught = { subject, builtin: false, compreface: false };
     if (this.bank) {
-      taught.id = this.bank.add(subject, face.print, { photo: true });
+      const lp = await this._learnPrint(face, face.crop);  // (its crop: from the photo at full resolution)
+      if (!lp.ok) throw Object.assign(new Error("the face in the picture isn't clear enough"), { code: "poor_face", why: lp.why });
+      taught.id = this.bank.add(subject, lp.print, { photo: true, score: lp.score, norm: lp.norm, full: lp.full });
       taught.builtin = true;
-      await this._thumb(face.crop, this.bank.thumb(taught.id));
+      await this._thumb(face.crop, this.bank.thumb(taught.id), lp.box);
     }
     if (this.cfg.url && this.cfg.key && this.cfg.engines !== "builtin" && face.crop && fs.existsSync(face.crop)) {
       try {
@@ -564,17 +631,22 @@ class Faces {
     return taught;
   }
 
-  /** A small picture of a learnt face (96 px) for the person's gallery - best effort. */
-  _thumb(src, dst) {
-    if (this._mkThumb) return this._mkThumb(src, dst);
+  /**
+   * A learnt face's picture (THUMB px square) for the person's gallery and for making its print again later - best effort.
+   * box: where the face is in the 640 picture `src` was fitted into (the learn printer's): the face and a margin cut from
+   * `src` at its full resolution; without it the whole of `src`.
+   */
+  _thumb(src, dst, box = null) {
+    if (this._mkThumb) return this._mkThumb(src, dst, box);
     if (!src || !dst || !fs.existsSync(src)) return Promise.resolve(false);
     try { fs.mkdirSync(path.dirname(dst), { recursive: true }); } catch (_e) { /* exists */ }
+    const vf = `${Array.isArray(box) && box.length === 4 ? `${fullCrop(box, 0.35)},` : ""}scale=${THUMB}:${THUMB}:force_original_aspect_ratio=increase,crop=${THUMB}:${THUMB}`;
     return new Promise((ok) => {
-      const p = spawn(this.ffmpeg, ["-v", "error", "-y", "-i", src, "-vf", "scale=96:96:force_original_aspect_ratio=increase,crop=96:96", "-q:v", "4", dst], { stdio: "ignore" });
+      const p = spawn(this.ffmpeg, ["-v", "error", "-y", "-i", src, "-vf", vf, "-q:v", "3", dst], { stdio: "ignore" });
       p.on("exit", (code) => ok(code === 0));
       p.on("error", () => ok(false));
     });
   }
 }
 
-module.exports = { Faces, builtinThreshold, combine, cropResult, cfMatch, eufyName, pickCrops, EUFY_CONFIDENCE, MAX_CROPS, MAX_FACES, MIN_FACE };
+module.exports = { Faces, builtinThreshold, combine, cropResult, cfMatch, eufyName, pickCrops, EUFY_CONFIDENCE, MAX_CROPS, MAX_FACES, MIN_FACE, THUMB };

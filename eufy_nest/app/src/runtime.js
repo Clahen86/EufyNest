@@ -47,7 +47,9 @@ class Runtime {
     this.detector = makeDetector ? makeDetector() : new Detector({ model: process.env.MODEL || "/app/model/nanodet-plus-m_416.onnx" });
     this.faces = new Faces({ dataDir, store: this.store, printer: (f) => (this.detectOn ? this.detector.faceprint(f) : null), bank: new FaceBank(dataDir),
       clipFace: (clip, out) => (this.detectOn && this.detector.faceFromClip ? this.detector.faceFromClip(clip, out) : null),
-      allFaces: (pic, cropPath) => (this.detectOn && this.detector.facesInImage ? this.detector.facesInImage(pic, cropPath) : null) });
+      allFaces: (pic, cropPath) => (this.detectOn && this.detector.facesInImage ? this.detector.facesInImage(pic, cropPath) : null),
+      // a face about to be learnt, printed again from its full-resolution crop (not skipped when busy)
+      learnPrinter: (f) => (this.detectOn ? this.detector.faceprint(f, { learn: true }) : null) });
     const { Animals } = require("./animals");
     this.animals = new Animals({ dataDir, store: this.store,
       printer: (frame, box, out) => (this.detectOn && this.detector.animalPrint ? this.detector.animalPrint(frame, box, out) : null) });
@@ -120,6 +122,17 @@ class Runtime {
     const r = await bank.remake((f) => this.detector.faceprint(f, { strict: true }));
     if (r) this.log(`learnt faces made again for the new face engine: ${r.made} made again, ${r.kept} kept as they were (no usable picture - not compared, teach that person again)${r.stopped ? " (stopped: the face engine failed - the rest waits)" : ""}`);
     return r;
+  }
+
+  /**
+   * The learnt pictures that aren't clear enough (facebank.poor): read-only - each can be deleted with delete_print.
+   * Older prints without their own numbers are checked from their learnt picture (with the detection on).
+   */
+  async poorFaces() {
+    const bank = this.faces && this.faces.bank;
+    if (!bank || !bank.poor) return { poor: [], checked: 0, unchecked: 0 };
+    const printer = this.detectOn && this.detector.faceprint ? (f) => this.detector.faceprint(f, { strict: true }) : null;
+    return bank.poor(printer);
   }
 
   /** After a start: the last day's visits with several people at once but no coloured frames get them (one at a time). */

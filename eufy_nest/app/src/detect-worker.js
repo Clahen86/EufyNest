@@ -61,7 +61,7 @@ process.on("message", async (msg) => {
       const sface = await faceSession("sface", msg.sface);
       const emb = await sface.run({ data: new ort.Tensor("float32", fp.alignToSface(rgb, fp.SIZE, fp.SIZE, face.points), [1, 3, 112, 112]) });
       process.send({ id: msg.id, ok: true, faces: faces.length, score: face.score, size: Math.round(face.box[2]), box: face.box.map((n) => Math.round(n)),
-                     print: fp.normalize(emb.fc1.data),
+                     print: fp.normalize(emb.fc1.data), norm: fp.rawNorm(emb.fc1.data),  // (the raw length: the quality gate)
                      ms: Date.now() - t0 });
       return;
     }
@@ -78,7 +78,7 @@ process.on("message", async (msg) => {
       const res = [];
       for (const face of faces) {
         const emb = await sface.run({ data: new ort.Tensor("float32", fp.alignToSface(rgb, fp.SIZE, fp.SIZE, face.points), [1, 3, 112, 112]) });
-        res.push({ score: face.score, size: Math.round(face.box[2]), box: face.box.map((n) => Math.round(n)), print: fp.normalize(emb.fc1.data) });
+        res.push({ score: face.score, size: Math.round(face.box[2]), box: face.box.map((n) => Math.round(n)), print: fp.normalize(emb.fc1.data), norm: fp.rawNorm(emb.fc1.data) });
       }
       process.send({ id: msg.id, ok: true, faces: res });
       return;

@@ -3,7 +3,8 @@
 
 const T = {
   da: {
-    grp: { title: "Hvem er hvem?", colours: ["🟥 Rød", "🟦 Blå", "🟨 Gul", "🟩 Grøn"], pick: "Vælg…", saved: "Gemt: {n}" },
+    grp: { title: "Hvem er hvem?", colours: ["🟥 Rød", "🟦 Blå", "🟨 Gul", "🟩 Grøn"], pick: "Vælg…", saved: "Gemt: {n}",
+           people: "Personer", animals: "🐾 Dyr", undo: "Fortryd valget", undone: "Valget er fortrudt", seenAnimal: "dyr?" },
     tabs: { cams: "Kameraer", visits: "Besøg", people: "Personer", cars: "Biler", settings: "Indstillinger", status: "Status" },
     battery: "Batteri", solar: "Sol", mains: "Fast strøm", charging: "lader", offline: "Offline", lowOff: "Offline – lavt batteri",
     signal: ["Intet signal", "Svagt signal", "Godt signal", "Stærkt signal", "Fuldt signal"],
@@ -29,7 +30,7 @@ const T = {
     colours: { white: "hvid", black: "sort", grey: "grå", red: "rød", blue: "blå", green: "grøn", yellow: "gul", brown: "brun", orange: "orange" },
     person: "Person", car: "Bil", bicycle: "Cykel", motorcycle: "Motorcykel", animal: "Dyr", rang: "ringede på", motion: "Bevægelse", unknown: "Ukendt person", maybe: "måske",
     itsWho: "Hvem er det?", itsX: "Det er {n}", taught: "Lært: {n} ✓", newPerson: "Ny person…", noFace: "Kunne ikke finde et ansigt i klippet.",
-    addPhoto: "Tilføj billede", photoBusy: "Lærer billede {i} af {n} …", photoDone: "{k} af {n} lært", photoNone: "Intet tydeligt ansigt i billedet",
+    addPhoto: "Tilføj billede", photoBusy: "Lærer billede {i} af {n} …", photoDone: "{k} af {n} lært", photoNone: "Intet tydeligt ansigt i billedet", photoPoor: "Ansigtet er for utydeligt til at lære (drejet, sløret eller mørkt)",
     photoWhich: "Hvilket ansigt?", photoNoneOf: "Ingen af dem", photoBig: "Billedet er for stort (højst 10 MB)", photoBad: "Filen kunne ikke læses som et billede",
     an: { title: "Dyr", which: "Hvilket dyr?", notX: "Ikke {n}?", namePh: "Navn, fx Felix", kinds: { cat: "Kat", dog: "Hund", other: "Andet" },
           unknown: "Ukendt dyr", saved: "Gemt: {n}", unset: "Sat til ukendt", pics: "{n} billeder", learnt: "Lærte billeder",
@@ -133,7 +134,8 @@ const T = {
     ago: { s: "lige nu", m: "{n} min. siden", h: "{n} t. siden", d: "{n} d. siden" },
   },
   en: {
-    grp: { title: "Who is who?", colours: ["🟥 Red", "🟦 Blue", "🟨 Yellow", "🟩 Green"], pick: "Choose…", saved: "Saved: {n}" },
+    grp: { title: "Who is who?", colours: ["🟥 Red", "🟦 Blue", "🟨 Yellow", "🟩 Green"], pick: "Choose…", saved: "Saved: {n}",
+           people: "People", animals: "🐾 Animals", undo: "Undo the choice", undone: "Choice undone", seenAnimal: "animal?" },
     tabs: { cams: "Cameras", visits: "Visits", people: "People", cars: "Cars", settings: "Settings", status: "Status" },
     battery: "Battery", solar: "Solar", mains: "Mains", charging: "charging", offline: "Offline", lowOff: "Offline – low battery",
     signal: ["No signal", "Weak signal", "Good signal", "Strong signal", "Full signal"],
@@ -159,7 +161,7 @@ const T = {
     colours: { white: "white", black: "black", grey: "grey", red: "red", blue: "blue", green: "green", yellow: "yellow", brown: "brown", orange: "orange" },
     person: "Person", car: "Car", bicycle: "Bicycle", motorcycle: "Motorcycle", animal: "Animal", rang: "rang the bell", motion: "Motion", unknown: "Unknown person", maybe: "maybe",
     itsWho: "Who is it?", itsX: "It's {n}", taught: "Learnt: {n} ✓", newPerson: "New person…", noFace: "Couldn't find a face in the clip.",
-    addPhoto: "Add picture", photoBusy: "Learning picture {i} of {n} …", photoDone: "{k} of {n} learnt", photoNone: "No clear face in the picture",
+    addPhoto: "Add picture", photoBusy: "Learning picture {i} of {n} …", photoDone: "{k} of {n} learnt", photoNone: "No clear face in the picture", photoPoor: "The face is too unclear to learn (turned, blurred or dark)",
     photoWhich: "Which face?", photoNoneOf: "None of them", photoBig: "The picture is too big (at most 10 MB)", photoBad: "The file couldn't be read as a picture",
     an: { title: "Animals", which: "Which animal?", notX: "Not {n}?", namePh: "Name, e.g. Felix", kinds: { cat: "Cat", dog: "Dog", other: "Other" },
           unknown: "Unknown animal", saved: "Saved: {n}", unset: "Set to unknown", pics: "{n} pictures", learnt: "Learnt pictures",
@@ -572,12 +574,22 @@ function openVisit(vid, clipIndex = null) {
   const pets = v.animals || [];
   const petsRow = pets.length ? `<div class="facerow">${pets.map((x, k) => `<button class="vface" data-vpet="${k}" data-vid="${esc(v.id)}" data-pname="${esc(x.name || "")}">
       <img alt="" src="api/animal/${esc(v.id)}.jpg?i=${k}"><span class="${x.name && !x.maybe ? "" : "unk"}">${x.name ? esc(x.name) : t.an.which}</span></button>`).join("")}</div>` : "";
-  // several persons in one frame, a coloured frame round each: a name per colour (its own height and clothes learnt)
+  // several persons in one frame (and the animals beside them), a coloured frame round each: a person or an animal of the
+  // household per colour (a person's own height and clothes learnt; an animal leaves the persons and is learnt as that animal)
   const g = v.group;
   const household = S.settings.household || [];
+  const petNames = (S.animals || []).map((a) => a.name);
+  const groupOpts = (n, kind) => {
+    const isPet = n && kind === "animal";
+    const ppl = [...new Set([...household, ...(n && !isPet ? [n] : [])])], pets = [...new Set([...petNames, ...(isPet ? [n] : [])])];
+    const opt = (x, k) => `<option value="${k}:${esc(x)}" ${x === n && (k === "a") === !!isPet ? "selected" : ""}>${k === "a" ? "🐾 " : ""}${esc(x)}</option>`;
+    return `<option value="">${t.grp.pick}</option>${ppl.length ? `<optgroup label="${t.grp.people}">${ppl.map((x) => opt(x, "p")).join("")}</optgroup>` : ""}`
+      + `${pets.length ? `<optgroup label="${t.grp.animals}">${pets.map((x) => opt(x, "a")).join("")}</optgroup>` : ""}${n ? `<option value="-">${t.grp.undo}</option>` : ""}`;
+  };
+  const gkinds = (g && g.kinds) || [];
   const groupRow = g && g.n >= 2 ? `<div class="vgroup"><b>${t.grp.title}</b><img class="vpic" alt="" src="api/group/${esc(v.id)}.jpg">
-    ${g.names.map((n, k) => `<div class="row"><span style="white-space:nowrap">${t.grp.colours[k]}</span><select data-grpname="${k}" data-vid="${esc(v.id)}">
-      <option value="">${t.grp.pick}</option>${[...new Set([...household, ...(n ? [n] : [])])].map((x) => `<option ${x === n ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div>`).join("")}</div>` : "";
+    ${g.names.map((n, k) => `<div class="row"><span style="white-space:nowrap">${t.grp.colours[k]}${!n && gkinds[k] === "animal" ? ` <span class="muted small">🐾 ${t.grp.seenAnimal}</span>` : ""}</span><select data-grpname="${k}" data-vid="${esc(v.id)}">
+      ${groupOpts(n, gkinds[k])}</select></div>`).join("")}</div>` : "";
   const acts = [isUnknown(v) && (v.teachable || S.settings.faces) ? `<button class="primary" data-who="${esc(v.id)}">${t.itsWho}</button>` : "",
     `<button data-addperson="${esc(v.id)}">${t.addPersonVisit}</button>`,
     ...sure.map((nm) => `<button data-notname="${esc(v.id)}" data-name="${esc(nm)}">${fmt(t.notX, { n: nm })}</button>`),
@@ -1500,11 +1512,13 @@ async function uploadPhotos(name, files) {
     } catch (e) { toast(errText(e)); continue; }
     if (r.status === "taught") taught += 1;
     else if (r.status === "none") toast(t.photoNone);
+    else if (r.status === "poor") toast(t.photoPoor);
     else if (r.status === "choose") {
       const pick = await chooseFace(r.faces);
       const c = await fetch(`api/people/${encodeURIComponent(name)}/photo/choose`, { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ token: r.token, i: pick }) }).then((x) => x.json()).catch(() => ({}));
       if (c.status === "taught") taught += 1;
+      else if (c.status === "poor") toast(t.photoPoor);
     }
   }
   toast(fmt(t.photoDone, { k: taught, n: files.length }).replace(/&amp;/g, "&"));
@@ -1555,8 +1569,11 @@ function chooseFace(faces) {
 document.addEventListener("change", async (ev) => {
   const el = ev.target, d = el.dataset;
   if (d.grpname !== undefined && el.value) {
-    const r = await act("name_person", { visit: d.vid, index: Number(d.grpname), name: el.value });
-    if (r) toast(fmt(t.grp.saved, { n: el.value }));
+    // "p:Anna" a person, "a:Rex" one of the household's animals, "-" the choice taken back
+    const undo = el.value === "-", kind = el.value.startsWith("a:") ? "animal" : "person";
+    const name = undo ? "" : el.value.replace(/^[pa]:/, "");
+    const r = await act("name_person", { visit: d.vid, index: Number(d.grpname), name, kind, clear: undo });
+    if (r) { toast(undo ? t.grp.undone : fmt(t.grp.saved, { n: name })); openVisit(d.vid); }
     return;
   }
   if (d.photo && el.files && el.files.length) { const files = [...el.files]; el.value = ""; await uploadPhotos(d.photo, files); return; }

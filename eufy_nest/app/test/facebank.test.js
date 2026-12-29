@@ -44,7 +44,7 @@ test("an old bank: its prints are never compared, the people stay known and thei
 test("remake: each print made again from its small picture, the one without a picture is kept, not compared", async () => {
   const dir = oldBank(), b = new FaceBank(dir);
   const seen = [];
-  const r = await b.remake(async (file) => { seen.push(path.basename(file)); return { print: vec(9) }; });
+  const r = await b.remake(async (file) => { seen.push(path.basename(file)); return { print: vec(9), score: 0.9, norm: 9 }; });
   assert.deepStrictEqual(r, { made: 2, kept: 1 });
   assert.deepStrictEqual(seen.sort(), ["pa1aaaaa.jpg", "pa2aaaaa.jpg"]);
   assert.strictEqual(b.people["Person A"].length, 2);
@@ -63,7 +63,7 @@ test("remake: each print made again from its small picture, the one without a pi
 
 test("remake: no face found in a picture never deletes it - print and picture stay", async () => {
   const dir = oldBank(), b = new FaceBank(dir);
-  const r = await b.remake(async (file) => (file.includes("pa1") ? { print: vec(3) } : null));
+  const r = await b.remake(async (file) => (file.includes("pa1") ? { print: vec(3), score: 0.9, norm: 9 } : null));
   assert.deepStrictEqual(r, { made: 1, kept: 2 });
   assert.ok(fs.existsSync(path.join(dir, "faces", "pa2aaaaa.jpg")));
   assert.strictEqual(b.stuck(), 2);

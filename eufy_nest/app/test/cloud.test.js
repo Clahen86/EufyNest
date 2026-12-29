@@ -59,7 +59,7 @@ function faces({ printer, enabled = true } = {}) {
   const dir = tmp();
   const store = new ClipStore(dir);
   const bank = new FaceBank(dir);
-  const f = new Faces({ store, bank, printer: printer || (async () => ({ print: print(1), size: 90 })), clipFace: async (_c, out) => { fs.writeFileSync(out, "f"); return { print: print(2), size: 90 }; } });
+  const f = new Faces({ store, bank, printer: printer || (async () => ({ print: print(1), size: 90, score: 0.9, norm: 9 })), clipFace: async (_c, out) => { fs.writeFileSync(out, "f"); return { print: print(2), size: 90, score: 0.9, norm: 9 }; } });
   f.configure({ enabled });
   return { f, bank, store, dir };
 }
@@ -88,7 +88,7 @@ test("Eufy's own known face teaches the built-in engine - once, at most N, only 
   assert.equal(await f.learnFromEufy("Anna", img), false, "the same face again: not twice");
   assert.equal(bank.names().Anna, 1);
   const rnd = () => normalize(Array.from({ length: 128 }, () => Math.random() - 0.5));  // (different faces)
-  const many = faces({ printer: async () => ({ print: rnd(), size: 90 }) });
+  const many = faces({ printer: async () => ({ print: rnd(), size: 90, score: 0.9, norm: 9 }) });
   for (let i = 0; i < 14; i++) await many.f.learnFromEufy("Bo", img, { max: 10 });
   assert.equal(many.bank.names().Bo, 10, "at most 10 per person");
   const off = faces({ enabled: false });

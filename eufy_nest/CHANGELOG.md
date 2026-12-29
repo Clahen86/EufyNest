@@ -7,6 +7,12 @@ Like it? A coffee helps me keep making it – thank you! ☕
 Newest first. Each version lists what changed since the one before.
 
 ## 0.25.2 – 2026-12-29
+- Safer faces: only a clear face gives a sure name or is learnt – door frames, walls and backs of heads no longer count
+- Faces are learnt from the full picture and kept sharper
+- A name is sure only when the person's two best pictures agree, and copies of one picture count once
+- If the body clearly says someone else, the face's name becomes "maybe"
+- Animals get their own coloured frame, and any frame can be named as a person or an animal – the dog is no longer an unknown person
+- Fewer dogs are taken for people
 - The log now says when the body recognition runs, learns, and who it points at
 
 ## 0.25.1 – 2026-12-29

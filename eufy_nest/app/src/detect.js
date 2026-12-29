@@ -12,7 +12,7 @@ const { fork, spawn, execFile } = require("node:child_process");
 const os = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
-const { frameHits, best, THRESHOLDS } = require("./labels");
+const { frameHits, best, THRESHOLDS, personOrAnimal } = require("./labels");
 const { personTracks } = require("./tracks");
 const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;
 const LOW_ANIMAL_MAX_AREA = 0.35;  // an animal under its usual threshold this big is a person close up, not a dog  // an animal read lower than its usual 0.65: two frames, or Eufy said "pet"
@@ -191,6 +191,9 @@ class Detector {
     if (!pet && hits.filter((h) => h.some((x) => x.label === "animal")).length < 2) {
       for (const h of hits) for (let i = h.length - 1; i >= 0; i--) if (h[i].label === "animal" && h[i].score < full) h.splice(i, 1);
     }
+    // the household's dog read as a person AND a dog on the same spot: only the surer one (after the weak animals went, so
+    // a doubtful dog never takes a real person with it)
+    for (let i = 0; i < hits.length; i++) hits[i] = personOrAnimal(hits[i]);
     const ms = Date.now() - t0;
     // each frame's second in the clip; the extra frames of the first seconds count for the labels and the crowd, while the
     // tracks below stay 1 a second (coming/going, the car that left read them so)
@@ -205,14 +208,18 @@ class Detector {
     s.last_ms = ms;
     s.avg_ms = Math.round(s.avg_ms == null ? ms : s.avg_ms * 0.8 + ms * 0.2);
     s.per_frame_ms = hits.length ? Math.round(inferMs / hits.length) : s.per_frame_ms;
-    // every person in the frame where most people are (several at the door: each one's box - not only the largest)
-    let crowdFrame = -1, crowd = [];
+    // every person in the frame where most people are (several at the door: each one's box - not only the largest); as many
+    // persons: the frame with more animals beside them (a coloured frame round the dog too), then the larger persons
+    let crowdFrame = -1, crowd = [], pets = [];
     hits.forEach((h, frame) => {
-      const ps = h.filter((x) => x.label === "person");
+      const ps = h.filter((x) => x.label === "person"), as = h.filter((x) => x.label === "animal");
       const area = ps.reduce((a, x) => a + x.area, 0);
-      if (ps.length > crowd.length || (ps.length === crowd.length && ps.length && area > crowd.reduce((a, x) => a + x.area, 0))) { crowd = ps; crowdFrame = frame; }
+      if (ps.length > crowd.length || (ps.length === crowd.length && ps.length && (as.length > pets.length ||
+          (as.length === pets.length && area > crowd.reduce((a, x) => a + x.area, 0))))) { crowd = ps; pets = as; crowdFrame = frame; }
     });
     const persons = crowd.sort((a, b) => b.area - a.area).map((x) => ({ ...x, frame: at[crowdFrame] }));
+    // the animals in that same frame (for their own coloured frames: "the red one is Rex, not a person")
+    const crowdAnimals = pets.sort((a, b) => b.area - a.area).map((x) => ({ ...x, frame: at[crowdFrame] }));
     // every person box per frame (1 a second): linked into one track per person (tracks.js)
     const personFrames = whole.map((h) => h.filter((x) => x.label === "person").map((x) => x.box));
     // the largest car per frame (null: none) - did a car leave or arrive during the clip ("who drove the car")
@@ -222,15 +229,17 @@ class Detector {
     // each person followed through every frame read (4 a second at first): people coming out one after another each get a
     // track of their own, with the second and box where they are largest (tracks.js)
     const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at);
-    return { labels, frames: hits.length, ms, timeout, track, persons, personFrames, carFrames, people, body: bodyCrop(hits, at) };
+    return { labels, frames: hits.length, ms, timeout, track, persons, crowdAnimals, personFrames, carFrames, people, body: bodyCrop(hits, at) };
   }
 
   /**
-   * Built-in faces: a person crop (a JPEG) -> {print (128 numbers), score, size, ms} of its largest face, or null when no
-   * face is found. Same low priority, same skip-when-busy and time limit as the detection.
+   * Built-in faces: a person crop (a JPEG) -> {print (128 numbers), score, size, norm, box, ms} of its largest face, or null
+   * when no face is found (box: in the 640x640 picture the crop was fitted into; norm: SFace's raw print length). Same low
+   * priority, same skip-when-busy and time limit as the detection. learn: a face about to be learnt (its full-resolution
+   * crop) - asked for on purpose, not skipped when busy, YuNet's 0.6 so a poor face comes back with its score (the gate).
    */
-  async faceprint(cropFile, { strict = false } = {}) {
-    if (!strict && this.busy()) return null;
+  async faceprint(cropFile, { strict = false, learn = false } = {}) {
+    if (!strict && !learn && this.busy()) return null;
     const rgb = await new Promise((ok) => {
       const p = execFile(this.ffmpeg, ["-v", "error", "-i", cropFile, "-vf", "scale=640:640:force_original_aspect_ratio=decrease,pad=640:640",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: 640 * 640 * 3 + 1024 }, (err, out) => ok(err || out.length !== 640 * 640 * 3 ? null : out));
@@ -240,11 +249,27 @@ class Detector {
     await this._start();
     // (strict: a learnt face's small picture - it was a clear face once: YuNet's 0.6 like the clip's frames)
     const r = await this._ask({ cmd: "faceprint", rgb: rgb.toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads,
-                                ...(strict ? { minScore: 0.6 } : {}) }, this.limitMs);
+                                ...(strict || learn ? { minScore: 0.6 } : {}) }, this.limitMs);
     // strict (prints made again): the engine failing is an error, not "no face" - so nothing learnt is let go by mistake
     if (strict && !r.ok) throw new Error(r.error || "face engine failed");
     if (!r.ok || !r.faces) return null;
-    return { print: r.print, score: r.score, size: r.size, ms: r.ms };
+    return { print: r.print, score: r.score, size: r.size, norm: r.norm, box: r.box, ms: r.ms };
+  }
+
+  /**
+   * A face found in the 640x640 picture (`box`) cut out of its source at full resolution, with a margin: `src` a picture,
+   * or a clip with the frame's index after the fps filter (`fps`, `index`) - the same frame the face was found in. The
+   * print a face is learnt from is made from this crop, not from the small picture. -> whether `out` was written
+   */
+  cropFull(src, box, out, { margin = 0.4, fps = null, index = 0 } = {}) {
+    const { fullCrop } = require("./faceprint");
+    const pick = fps ? `fps=${fps},select='eq(n,${Math.max(0, Math.round(index))})',` : "";
+    return new Promise((ok) => {
+      const p = spawn(this.ffmpeg, ["-v", "error", "-y", "-i", src, "-vf", `${pick}${fullCrop(box, margin)}`, "-frames:v", "1", "-q:v", "2", out], { stdio: "ignore" });
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+      p.on("exit", (code) => ok(code === 0 && fs.existsSync(out) && fs.statSync(out).size > 0));
+      p.on("error", () => ok(false));
+    });
   }
 
   /**
@@ -271,10 +296,13 @@ class Detector {
       const rgb = raw.subarray(i, i + one);
       const r = await this._ask({ cmd: "faceprint", rgb: Buffer.from(rgb).toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads,
                                   minScore: 0.6 }, this.limitMs);
-      if (r.ok && r.faces && (!best || r.size > best.size)) best = { print: r.print, score: r.score, size: r.size, box: r.box, sec: i / one, rgb };
+      if (r.ok && r.faces && (!best || r.size > best.size)) best = { print: r.print, score: r.score, size: r.size, norm: r.norm, box: r.box, sec: i / one, rgb };
     }
     if (!best) return null;
-    if (out && best.box) {
+    // the face and a margin round it, from that frame at the clip's full resolution (the print it is learnt from); the
+    // small frame's crop only when that fails
+    const full = out && best.box ? await this.cropFull(clipFile, best.box, out, { margin: 0.4, ...(isImage(clipFile) ? {} : { fps, index: best.sec }) }) : false;
+    if (out && best.box && !full) {
       // the face and a margin round it, from that frame
       const [x, y, w, h] = best.box, m = 0.4;
       const cx = Math.max(0, Math.round(x - w * m)), cy = Math.max(0, Math.round(y - h * m));
@@ -288,7 +316,7 @@ class Detector {
         p.stdin.end(Buffer.from(best.rgb));
       });
     }
-    return { print: best.print, score: best.score, size: best.size, sec: best.sec };
+    return { print: best.print, score: best.score, size: best.size, norm: best.norm, sec: best.sec, full };
   }
 
   /**
@@ -346,13 +374,15 @@ class Detector {
       const cx = Math.max(0, Math.round(x - w * m)), cy = Math.max(0, Math.round(y - h * m));
       const cw = Math.min(S - cx, Math.round(w * (1 + 2 * m))), ch = Math.min(S - cy, Math.round(h * (1 + 2 * m)));
       const crop = cropPath(i);
+      // (from the picture at its full resolution - the print a face is learnt from; the small picture's crop if that fails)
+      if (await this.cropFull(file, f.box, crop, { margin: m })) { out.push({ print: f.print, size: f.size, score: f.score, norm: f.norm, crop, full: true }); continue; }
       await new Promise((ok) => {
         const p = spawn(this.ffmpeg, ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${S}x${S}`, "-i", "pipe:0",
           "-vf", `crop=${cw}:${ch}:${cx}:${cy}`, "-frames:v", "1", "-q:v", "3", crop], { stdio: ["pipe", "ignore", "ignore"] });
         p.on("exit", () => ok()); p.on("error", () => ok()); p.stdin.on("error", () => {});
         p.stdin.end(Buffer.from(rgb));
       });
-      out.push({ print: f.print, size: f.size, score: f.score, crop });
+      out.push({ print: f.print, size: f.size, score: f.score, norm: f.norm, crop });
     }
     return out;
   }
@@ -494,7 +524,7 @@ class Detector {
 
   _strongStop() { clearTimeout(this._strongIdle); if (this.strong) { try { this.strong.kill(); } catch (_e) { /* gone */ } this.strong = null; } }
 
-  /** A copy of a frame with a coloured frame round each person (red, blue, yellow, green) - "Hvem er i den røde ramme?". */
+  /** A copy of a frame with a coloured frame round each person and animal (red, blue, yellow, green) - "Hvem er i den røde ramme?". */
   markFrame(file, boxes, out) {
     const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
     const draw = boxes.slice(0, COLOURS.length).map(([y0, x0, y1, x1], i) =>

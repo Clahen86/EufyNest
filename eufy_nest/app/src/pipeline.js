@@ -9,6 +9,7 @@ const fs = require("node:fs");
 const { aggregate, snapToSaved } = require("./plates");
 const { REID_MODEL } = require("./hints");
 const { countAcross, clipPeople } = require("./across");
+const { crowdOf } = require("./visits");
 
 const MAX_EVENT_MS = 60e3;
 const FRESH_SLACK_MS = 2e3;  // a snapshot this much before the visit's start still counts as its own (clocks, Eufy's timing)  // an event whose end Eufy never tells is taken as ended after this
@@ -65,13 +66,15 @@ class Pipeline {
     const cl = this._clue.get(v.id);
     if (cl && clip && body && (!cl.body || (body.area || 0) > (cl.body.area || 0))) { cl.body = { clip, at: body.at, box: body.box, area: body.area || 0 }; cl.strong = null; cl.strongP = null; }
     const sure = (v.people || []).filter((p) => p.name && !p.maybe && p.source !== "hints");
+    // the built-in face's sure name, but the body's sure print says someone else: the name is only "maybe" (nothing learnt)
+    if (sure.length === 1 && sure[0].source === "builtin" && await this._bodyVeto(v, sure[0].name)) return;
     if (sure.length === 1) { this.learnHints(v.id, sure[0].name); return; }
     if (sure.length || (this.faces && this.faces.teachable(v.id))) return;  // (the face decides)
     const ctx = this.context ? this.context() : {};
     const names = ctx.household || [];
     if (!names.length) return;
     const c = this._clue.get(v.id);
-    const strong = (v.crowd || 0) <= 1 && this.strongOn && this.strongOn() ? await this._strong(v.id) : null;  // (no face: the stronger print)
+    const strong = crowdOf(v) <= 1 && this.strongOn && this.strongOn() ? await this._strong(v.id) : null;  // (no face: the stronger print)
     const s = this.hints.suggest(names, { sn: c.sn, at: v.start, box: c.box, hist: c.hist, look: c.look, strong, plates: this._plates(v, ctx), home: ctx.home || [] });
     if (strong || c.look) {
       // the body's own say, in the log (one line): which model, who it points at and how alike - or that it found no one
@@ -82,6 +85,29 @@ class Pipeline {
     debug(`clues on visit ${v.id}: ${s ? `${s.name} (${s.why.join(", ") || "habit"}, ${s.score}${s.sure ? ", sure by body" : ""})` : "not clear enough"}`);
     // (a sure name from the body print is never learnt from: source "hints" - only faces and people's answers teach)
     if (s) this.visits.people(v.id, [{ name: s.name, maybe: !s.sure, source: "hints", confidence: 0, why: s.why }]);
+  }
+
+  /**
+   * Body veto (face test 2, 2026-12-29: removed the one sure-wrong face and lost no right one): one person on the visit, the
+   * built-in face is sure of `name`, and the body's SURE decision (hints.body: SigLIP2 through the household layer, WCCN and
+   * nuis agreeing, enough sure visits) names another household person - the face's name becomes "maybe". -> vetoed
+   */
+  async _bodyVeto(v, name) {
+    if (!this.hints || !this.faces || !this.faces.veto || !this.strongOn || !this.strongOn()) return false;
+    if (crowdOf(v) > 1 || (this._persons.get(v.id) || 0) > 1) return false;  // (one person: the body print is the face's)
+    const names = (this.context ? this.context() : {}).household || [];
+    if (!names.length) return false;
+    const strong = await this._strong(v.id);
+    if (!strong) return false;
+    const c = this._clue.get(v.id) || {};
+    const b = this.hints.body(names, { look: c.look, strong });
+    if (!b || !b.sure || b.name === name) return false;
+    if (!this.faces.veto(v.id, name)) return false;
+    const people = this.faces.people(v.id);
+    if (people && people.length) this.visits.people(v.id, people);
+    if (this.visits.teachable && this.faces.teachable) this.visits.teachable(v.id, this.faces.teachable(v.id));
+    console.log(`body on visit ${v.id}: face sure ${name[0]}. but body sure ${b.name[0]}.: maybe`);  // (initials only)
+    return true;
   }
 
   /** The visit's stronger body print (SigLIP2), read once from its best crop while the clip is still kept. -> print | null */
@@ -159,22 +185,94 @@ class Pipeline {
   _plates(v, ctx) { return (v.cars || []).map((c) => c.plate).filter((p) => p && (ctx.saved || []).includes(p)); }
 
   /**
-   * Several persons in one frame: a copy with a coloured frame round each, and each one's clothes - so the owner can say
-   * who is who ("Hvem er i den røde ramme?") and each name learns its own person's height and clothes.
+   * Several persons in one frame (or a person and an animal): a copy with a coloured frame round each, and each person's
+   * clothes and each animal's picture print - so the owner can say who is who ("Hvem er i den røde ramme?"), each name
+   * learns its own person's height and clothes, and the dog taken for a person can be named as the dog. At most 4 boxes,
+   * the persons first.
    */
-  async _group(v, sn, crowdFile, crowd, given) {
+  async _group(v, sn, crowdFile, crowd, given, pets = []) {
     if (!this.detector.markFrame || !this.visits.group) return;
+    const people = crowd.slice(0, 4), animals = (pets || []).slice(0, 4 - people.length);
+    if (!people.length || people.length + animals.length < 2) return;
     const raw = this.visits.raw ? this.visits.raw(v.id) : null;
-    if (raw && raw.group && raw.group.boxes.length >= crowd.length) return;
+    if (raw && raw.group) {
+      const g = raw.group, was = g.boxes.filter((_b, i) => ((g.kinds || [])[i] || "person") === "person").length;
+      if (was > people.length || (was === people.length && g.boxes.length >= people.length + animals.length)) return;
+    }
     const src = this.store.file(crowdFile, "jpg");
     const marked = `${crowdFile}-marked`;
     const out = this.store.file(marked, "jpg");
-    const boxes = crowd.slice(0, 4).map((p) => p.box);
+    const boxes = [...people, ...animals].map((p) => p.box);
+    const kinds = [...people.map(() => "person"), ...animals.map(() => "animal")];
     if (!out || !await this.detector.markFrame(src, boxes, out)) return;
-    const hists = [];
-    for (const b of boxes) hists.push(this.detector.personHist ? await this.detector.personHist(src, b).catch(() => null) : null);
-    const looks = given !== undefined ? given : this.reidOn && this.reidOn() && this.detector.reidPrints ? await this.detector.reidPrints(src, boxes).catch(() => null) : null;
-    this.visits.group(v.id, { file: crowdFile, marked, sn, boxes, hists, looks, looksModel: looks ? REID_MODEL : null });
+    const hists = [], aprints = [], crops = [];
+    for (const [i, b] of boxes.entries()) {
+      if (kinds[i] === "person") {
+        hists.push(this.detector.personHist ? await this.detector.personHist(src, b).catch(() => null) : null);
+        aprints.push(null); crops.push(null);
+      } else {
+        // an animal: its crop and DINOv2 print, for naming it here as the household's animal (animals.js)
+        const r = await this._animalShot(src, crowdFile, i, b);
+        hists.push(null); aprints.push(r.print); crops.push(r.crop);
+      }
+    }
+    let looks = given !== undefined ? given : this.reidOn && this.reidOn() && this.detector.reidPrints ? await this.detector.reidPrints(src, boxes.slice(0, people.length)).catch(() => null) : null;
+    if (Array.isArray(looks)) looks = boxes.map((_b, i) => (kinds[i] === "person" ? looks[i] || null : null));
+    const species = [...people.map(() => null), ...animals.map((a) => a.species || null)];
+    this.visits.group(v.id, { file: crowdFile, marked, sn, boxes, kinds, hists, looks, looksModel: looks ? REID_MODEL : null, aprints, crops, species });
+  }
+
+  /** A group box's animal crop (kept beside the clip) and its picture print -> {crop, print} (null each: not readable now). */
+  async _animalShot(src, crowdFile, i, box) {
+    const crop = `${crowdFile}-a${i}`;
+    const file = this.store && this.store.file(crop, "jpg");
+    if (!file || !src || !this.detector.animalPrint) return { crop: null, print: null };
+    const r = await this.detector.animalPrint(src, box, file).catch(() => null);
+    return r && r.print ? { crop, print: r.print } : { crop: null, print: null };
+  }
+
+  /**
+   * The owner's pick for one box of the group: a person of the household (kind "person") or one of its animals ("animal"),
+   * or nothing (name "": the pick taken back). A person teaches its height and clothes (learnPerson); an animal leaves the
+   * visit's persons and is named and taught from that box's crop (animals.nameBox) - the dog in the red frame. The pick it
+   * replaces is taken back first. -> the next person without a name (its number), or null.
+   */
+  async pickInGroup(visitId, index, name, kind = "person") {
+    const v = this.visits.raw ? this.visits.raw(visitId) : null;
+    const g = v && v.group;
+    if (!g || !(index >= 0 && index < g.boxes.length)) return null;
+    kind = kind === "animal" ? "animal" : "person";
+    name = String(name || "").trim();
+    const wasName = g.names[index], wasAnimal = !!wasName && (g.as || [])[index] === "animal";
+    // what the box taught before (the other kind, or another name): taken back
+    if (wasName && (wasAnimal ? kind !== "animal" || wasName !== name : kind !== "person" || wasName !== name)) {
+      if (wasAnimal) { if (this.animals && this.animals.unpickBox) this.animals.unpickBox(visitId, index); } else this.unlearnHints(visitId, wasName);
+    }
+    // the same name on another box moves here: that box's animal pick goes too
+    if (name && kind === "animal") {
+      g.names.forEach((n, i) => { if (i !== index && n === name && (g.as || [])[i] === "animal" && this.animals && this.animals.unpickBox) this.animals.unpickBox(visitId, i); });
+    }
+    const next = this.visits.nameInGroup(visitId, index, name, { kind });
+    if (name && kind === "person") this.learnPerson(visitId, index, name);
+    if (name && kind === "animal" && this.animals && this.animals.nameBox) {
+      let shot = { crop: (g.crops || [])[index] || null, print: (g.aprints || [])[index] || null, species: (g.species || [])[index] || null };
+      if (!shot.print && this.store && this.detector) {
+        // a box the detection took for a person: its animal print made now, from the same frame (while the clip is kept)
+        const src = this.store.file(g.file, "jpg");
+        if (src && fs.existsSync(src)) {
+          const r = await this._animalShot(src, g.file, index, g.boxes[index]);
+          if (r.print) {
+            shot = { ...shot, ...r };
+            if (!g.aprints) g.aprints = g.boxes.map(() => null);
+            if (!g.crops) g.crops = g.boxes.map(() => null);
+            g.aprints[index] = r.print; g.crops[index] = r.crop;
+          }
+        }
+      }
+      this.animals.nameBox(visitId, index, shot, name);
+    }
+    if (this.visits.touch) this.visits.touch(visitId);
+    return next;
   }
 
   /**
@@ -191,12 +289,12 @@ class Pipeline {
       let res;
       try { res = await this.detector.detect(file); } catch (_e) { continue; }
       if (res && res.skipped === "busy") { v.groupTried = false; return false; }  // (asked again at the next start)
-      const crowd = (res && res.persons) || [];
-      if (crowd.length < 2) continue;
+      const crowd = (res && res.persons) || [], pets = (res && res.crowdAnimals) || [];
+      if (!crowd.length || crowd.length + pets.length < 2) continue;
       const crowdFile = `${c.id}-persons`;
       const out = this.store.file(crowdFile, "jpg");
       if (!out || !await this.detector.saveFrame(file, crowd[0].frame, out)) continue;
-      await this._group(v, c.sn, crowdFile, crowd);
+      await this._group(v, c.sn, crowdFile, crowd, undefined, pets);
       if (v.group) return true;
     }
     return false;
@@ -224,7 +322,7 @@ class Pipeline {
     const ctx = this.context ? this.context() : {};
     // several persons and no telling which one is this name: only when and where (the biggest one's height and clothes
     // could be another's - a boy named on a visit with his two sisters). Said per person: learnPerson.
-    const many = (v.crowd || 0) > 1;
+    const many = crowdOf(v) > 1;  // (the dog named in the group is no person)
     this.hints.learn(name, { sn: c.sn || (v.cameras || [])[0], at: v.start, box: many ? null : c.box || null, hist: many ? null : c.hist || null,
                              look: many ? null : c.look || null,
                              plates: this._plates(v, ctx), visit: visitId });
@@ -379,7 +477,8 @@ class Pipeline {
         // body and clothes of everyone in that frame, once: for the coloured frames and for counting across cameras
         const looks = crowdFile && this.reidOn && this.reidOn() && this.detector.reidPrints
           ? await this.detector.reidPrints(this.store.file(crowdFile, "jpg"), crowd.slice(0, 4).map((p) => p.box)).catch(() => null) : null;
-        if (crowdFile && crowd.length >= 2) await this._group(v, clip.sn, crowdFile, crowd, looks);
+        const pets = res.crowdAnimals || [];
+        if (crowdFile && crowd.length + pets.length >= 2) await this._group(v, clip.sn, crowdFile, crowd, looks, pets);
         // people coming out one after another (never in one frame together): each followed person's own print, only
         // when the clip has more than one - else the fullest frame says it all
         let n = crowd.length, seenLooks = looks;

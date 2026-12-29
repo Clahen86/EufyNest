@@ -19,6 +19,13 @@ const ORDER = ["person", "car", "bicycle", "motorcycle", "animal"];  // which la
 
 const FRAME_ASPECT = 16 / 9;  // (the cameras' pictures; boxes are 0..1 of each side)
 const CAR_MIN_AREA = 0.004;   // a car smaller than this share of the picture is too far to be sure of (or not a car)
+// A dog walking past is a box wider than tall; a person standing, walking or crouching is taller than wide (crouching ~0.8-1.1).
+// A "person" box wider than WIDE x its height needs WIDE_EXTRA more score (0.5 -> 0.65, the animals' own threshold): a clear
+// person (lying, bending over) still counts, the dog read as a person at 0.5-0.6 doesn't. A box cut off at the picture's top
+// or bottom is left alone - a person right at the doorbell, only head and shoulders, is wide because the picture cuts them.
+const WIDE = 1.2;
+const WIDE_EXTRA = 0.15;
+const EDGE = 0.02;
 
 /**
  * A "car" that can't be one: too small, much taller than wide (a person, a bike seen from the front), or a narrow box
@@ -50,12 +57,43 @@ function frameHits(classes, scores, boxes, num, thresholds = THRESHOLDS) {
     const label = CLASSES[Math.round(classes[k])];
     if (!label || !(scores[k] >= (thresholds[label] ?? 1))) continue;
     const b = [boxes[4 * k], boxes[4 * k + 1], boxes[4 * k + 2], boxes[4 * k + 3]];
+    if (label === "person" && wide(b) && !(scores[k] >= (thresholds.person ?? 1) + WIDE_EXTRA)) continue;
     const area = Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
     out.push({ label, score: scores[k], area, box: b, ...(label === "animal" ? { species: SPECIES[Math.round(classes[k])] } : {}) });
   }
   // the car sanity check (a bicycle with its rider was taken for a car)
   const persons = out.filter((h) => h.label === "person");
   return out.map((h) => (h.label === "car" ? { ...h, label: carCheck(h, persons) } : h)).filter((h) => h.label);
+}
+
+/** A box wider than tall (in the picture's own pixels), not cut off at the top or bottom. */
+function wide([y0, x0, y1, x1]) {
+  const w = (x1 - x0) * FRAME_ASPECT, h = y1 - y0;
+  return h > 0 && w / h > WIDE && y0 >= EDGE && y1 <= 1 - EDGE;
+}
+
+/**
+ * A person and an animal on the same spot of one frame: NanoDet read the same thing twice (the household's dog as a person
+ * and as a dog) - only the surer of the two stays. The same spot: the boxes overlap by more than half (IoU > 0.5), or the
+ * animal is mostly (80 %) inside the person's box AND at least 40 % of its size. The size rule keeps a small dog carried in
+ * someone's arms or walking in front of their legs (both real, the dog's box small inside the person's), and a child next to
+ * a dog barely overlaps at all. -> the frame's hits without the weaker one of each such pair.
+ */
+function personOrAnimal(hits) {
+  const persons = hits.filter((h) => h.label === "person"), animals = hits.filter((h) => h.label === "animal");
+  if (!persons.length || !animals.length) return hits;
+  const drop = new Set();
+  for (const p of persons) for (const a of animals) {
+    if (drop.has(p) || drop.has(a)) continue;
+    const [py0, px0, py1, px1] = p.box, [ay0, ax0, ay1, ax1] = a.box;
+    const inter = Math.max(0, Math.min(py1, ay1) - Math.max(py0, ay0)) * Math.max(0, Math.min(px1, ax1) - Math.max(px0, ax0));
+    const pa = Math.max(0, py1 - py0) * Math.max(0, px1 - px0), aa = Math.max(0, ay1 - ay0) * Math.max(0, ax1 - ax0);
+    const union = pa + aa - inter;
+    const iou = union > 0 ? inter / union : 0;
+    const inside = aa > 0 && inter / aa >= 0.8 && aa >= 0.4 * pa;
+    if (iou > 0.5 || inside) drop.add(p.score >= a.score ? a : p);
+  }
+  return drop.size ? hits.filter((h) => !drop.has(h)) : hits;
 }
 
 /** The best hit per label over all frames: the largest box first, then the highest score. */
@@ -79,4 +117,4 @@ function labelsOf(bestByLabel, eufyKinds = []) {
   return ORDER.filter((l) => set.has(l));
 }
 
-module.exports = { CLASSES, THRESHOLDS, ORDER, frameHits, best, labelsOf, carCheck };
+module.exports = { CLASSES, THRESHOLDS, ORDER, frameHits, best, labelsOf, carCheck, personOrAnimal, wide, WIDE_EXTRA };

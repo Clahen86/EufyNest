@@ -68,7 +68,7 @@ class Animals {
     const r = await this.printer(frameFile, hit.box, this.store.file(crop, "jpg")).catch(() => null);
     if (!r || !r.print) return null;
     // the same animal on another camera of the visit: once (the larger box stays)
-    const same = list.find((a) => cos(a.print, r.print) >= SURE);
+    const same = list.find((a) => a.print && cos(a.print, r.print) >= SURE);
     if (same) return list;
     const m = this.match(r.print, hit.species);
     list.push({ crop, print: r.print, species: hit.species || null, name: m ? m.name : null, maybe: m ? m.maybe : false, score: m ? m.score : 0 });
@@ -86,7 +86,53 @@ class Animals {
 
   cropFile(visitId, i = 0) {
     const a = (this.visits.get(visitId) || [])[i];
-    return a && this.store ? this.store.file(a.crop, "jpg") : null;
+    return a && a.crop && this.store ? this.store.file(a.crop, "jpg") : null;
+  }
+
+  /**
+   * One box of a visit's coloured frames named as one of the household's animals ("the red one is Rex" - the dog was taken
+   * for a person): the visit's animal for that box - the one already found on the clip when it is the same animal, else a
+   * new one - gets the name and teaches it from the box's crop, as naming an animal on the visit does. `box`: the group's
+   * index; `shot`: {crop, print, species} of that box (no print: named on the visit, nothing taught). -> true when named.
+   */
+  nameBox(visitId, box, shot, name, kind) {
+    name = String(name || "").trim().slice(0, 40);
+    if (!name) return false;
+    const { crop = null, print = null, species = null } = shot || {};
+    const list = this.visits.get(visitId) || [];
+    let i = list.findIndex((a) => a.box === box);
+    if (i < 0 && print) i = list.findIndex((a) => a.box == null && a.print && cos(a.print, print) >= SURE);
+    if (i < 0) { list.push({ crop, print, species, name: null, maybe: false, score: 0, box, added: true }); i = list.length - 1; }
+    const a = list[i];
+    a.box = box;
+    if (!a.print && print) { a.print = print; a.crop = crop; }
+    this.visits.set(visitId, list);
+    if (this.visits.size > 100) this.visits.delete(this.visits.keys().next().value);
+    const taught = (n) => !!(this.bank[n] && this.bank[n].prints.some((p) => p.visit === visitId));
+    if (a.name === name && !a.maybe && (!a.print || taught(name))) { this._save(); return true; }
+    if (!a.print) { a.name = name; a.maybe = false; this._save(); return true; }
+    if (a.name && a.name !== name) return this.correct(visitId, i, a.name, name, kind);
+    return this.teach(visitId, i, name, kind);
+  }
+
+  /**
+   * A box's animal pick taken back (it was a person after all, or the pick was undone): what that visit taught the name goes;
+   * an animal only the pick added leaves the visit, one found on the clip is unknown again. -> true when there was one.
+   */
+  unpickBox(visitId, box) {
+    const list = this.visits.get(visitId) || [];
+    const i = list.findIndex((a) => a.box === box);
+    if (i < 0) return false;
+    const a = list[i];
+    const entry = a.name && this.bank[a.name];
+    if (entry) {
+      for (const p of entry.prints.filter((x) => x.visit === visitId)) this._dropPrint(entry, p.id);
+      if (!entry.prints.length) delete this.bank[a.name];
+    }
+    if (a.added) list.splice(i, 1);
+    else { a.name = null; a.maybe = false; delete a.box; }
+    this._save();
+    return true;
   }
 
   /** "Hvilket dyr?" -> "Felix" (a cat): its print and a small picture kept under that name; the visit says Felix. */

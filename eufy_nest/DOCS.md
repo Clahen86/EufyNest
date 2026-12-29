@@ -61,6 +61,11 @@ pavement, the road or the neighbours.
   looked too alike; the faces you taught are made again from their small pictures by themselves after the update – one
   without a usable picture is kept but not used, so teach that person once more.) Faces under 60 pixels are skipped. At night, when the
   person detection finds nobody in a dark clip, the face is looked for in the clip's own frames.
+  A person's score is the average of their two best pictures (the same picture taught twice counts once). A name is only
+  sure when the face is clear (YuNet's face score 0.85 or more) and the person has at least two different pictures; else
+  it is "maybe". A face that isn't clear (score under 0.85, or a weak SFace print) is never learnt: the visit still gets
+  the name. Learning uses the face cut from the full-size frame, and keeps a 160 px picture of it. With one person on the
+  visit, a sure name from the body (SigLIP2) that says someone else turns the face's name into "maybe".
 - **CompreFace** (optional): connect it under *Settings → Advanced*. It needs 2–4 GB of memory; the built-in engine is
   usually enough.
 

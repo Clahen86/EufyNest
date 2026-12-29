@@ -126,6 +126,11 @@ class Ui {
     if (!p.startsWith("/api/")) return this._static(p, res);
     const { settings, api, rt } = this.c;
     if (p === "/api/state" && req.method === "GET") { send(res, 200, this.state()); return; }
+    // the learnt face pictures under the quality gate (read-only: delete one with the delete_print action)
+    if (p === "/api/faces/poor" && req.method === "GET") {
+      try { send(res, 200, rt.poorFaces ? await rt.poorFaces() : { poor: [], checked: 0, unchecked: 0 }); } catch (e) { send(res, 500, { error: String(e.message || e) }); }
+      return;
+    }
     if (p === "/api/settings" && req.method === "PUT") {
       try {
         const { changed } = settings.set(await json(req), { from: "ui" });
@@ -205,6 +210,10 @@ class Ui {
       try {
         await rt.faces.teachPhoto(name, clear[0]);
         api.uiAction("corrected", { from: null, to: name }).catch(() => {});  // (its count)
+      } catch (e) {
+        if (e.code !== "poor_face") throw e;
+        send(res, 200, { status: "poor" });  // (the quality gate: a face too unclear to learn from)
+        return;
       } finally { drop(); }
       send(res, 200, { status: "taught", state: this.state() });
       return;
@@ -258,8 +267,14 @@ class Ui {
     try {
       const face = pnd.faces[Number(body.i) || 0];
       if (body.i !== null && body.i !== undefined && face) {
-        await this.c.rt.faces.teachPhoto(name, face);
-        this.c.api.uiAction("corrected", { from: null, to: name }).catch(() => {});
+        try {
+          await this.c.rt.faces.teachPhoto(name, face);
+          this.c.api.uiAction("corrected", { from: null, to: name }).catch(() => {});
+        } catch (e) {
+          if (e.code !== "poor_face") throw e;
+          send(res, 200, { status: "poor" });
+          return;
+        }
       }
     } finally {
       for (const f of pnd.faces) { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } }
@@ -352,7 +367,7 @@ class Ui {
         result = await api.uiAction("always_live", { sn: args.sn, on: !!args.on });
       } else if (action === "name_person") {
         // several persons on a visit: who is in the red frame, the blue one … (its height and clothes learnt under it)
-        result = await api._cmd({ cmd: "name_person", visit: args.visit, index: args.index, name: args.name });
+        result = await api._cmd({ cmd: "name_person", visit: args.visit, index: args.index, name: args.name, kind: args.kind, clear: !!args.clear });
       } else if (action === "delete_visit") {
         // the whole visit: its clips, picture and names - gone from the visits (the face prints taught from it stay)
         const raw = rt.visits.raw ? rt.visits.raw(String(args.visit || "")) : null;
@@ -443,10 +458,11 @@ class Ui {
         if (rt.faces.namedPeople && rt.faces.facesOf && rt.faces.facesOf(raw.id).length) people = rt.faces.namedPeople(raw.id, people.filter((p) => p.name !== args.from), raw.crowd);
         rt.visits.people(raw.id, people.length ? people : [to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }]);
         if (rt.visits.teachable && rt.faces.teachable) rt.visits.teachable(raw.id, rt.faces.teachable(raw.id));
-        result = { removed: out.removed, taught: !!out.taught };
+        const learnt = !!(out.taught && !out.taught.poor);  // (a poor face names the visit but isn't learnt: the gate)
+        result = { removed: out.removed, taught: learnt, ...(out.taught && out.taught.poor ? { poor: true } : {}) };
         if (rt.pipeline && rt.pipeline.unlearnHints && args.from) rt.pipeline.unlearnHints(raw.id, String(args.from));  // (every clue from this visit)
         if (to && rt.pipeline && rt.pipeline.learnHints) rt.pipeline.learnHints(raw.id, to);
-        api.uiAction("corrected", { from: args.from || null, to: out.taught ? to : null }).catch(() => {});  // (its counts)
+        api.uiAction("corrected", { from: args.from || null, to: learnt ? to : null }).catch(() => {});  // (its counts)
       } else if (action === "delete_print") {
         if (!rt.faces.bank || !rt.faces.bank.removeId(String(args.name || ""), String(args.id || ""))) throw new Error("not found");
         api.uiAction("corrected", { from: String(args.name), to: null }).catch(() => {});

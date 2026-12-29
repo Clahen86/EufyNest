@@ -248,3 +248,20 @@ def test_a_group_asks_per_colour():
     assert all("Person C" not in a["action"] for a in actions(v, ["Person C", "Person B", "Person A"], {}, "da", "/x"))
     v["face_names"] = ["Person C"]  # a face found: the faces decide, no frames asked
     assert group_next(v) is None
+
+
+def test_a_group_never_asks_for_an_animal_box():
+    """The add-on puts a coloured frame round the dog too (kinds, from 0.26): the notification asks only for the persons -
+    animals are named on the page. A group from before (no kinds) is all persons."""
+    from custom_components.eufy_nest.teach import ask_text, group_next
+
+    v = {"id": "20261229120000-3", "kinds": ["person"], "people": [], "face_names": [],
+         "group": {"n": 3, "names": [None, None, None], "kinds": ["animal", "person", "person"]}}
+    assert group_next(v) == 1
+    assert ask_text(v, "en") == "Who is in the blue frame?"
+    v["group"]["names"] = [None, "Anna", "Bo"]
+    assert group_next(v) is None and not needs_teaching({**v, "people": [{"name": "Anna"}, {"name": "Bo"}]})
+    v["group"] = {"n": 2, "names": [None, "Anna"], "kinds": ["person", "animal"]}  # (the blue one named, the red one still asked)
+    assert group_next(v) == 0
+    v["group"] = {"n": 2, "names": [None, None]}  # (older add-on: no kinds)
+    assert group_next(v) == 0

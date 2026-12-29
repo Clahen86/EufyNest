@@ -17,6 +17,18 @@ const SAME = 0.4;
 const MAYBE_BAND = 0.07; // just under it: maybe
 const OLD_SAME = 0.363;  // the threshold before 0.24 (and the integration's default then): taken as "the default"
 const FACE_MODEL = "sface-rgb255";  // the prints' kind: a print made another way (before 0.24) can't be compared
+// The quality gate (face test 2, 2026-12-29, the household's own clips): of the 71 faces that passed the old gate (>= 60 px,
+// YuNet >= 0.6) only 14 were good faces - 45 were NOT a face at all (the door frame with Eufy's overlay, a brick wall, a
+// hood, the back of a head) and they matched each other at 0.5-0.87, the main source of sure-wrong names. YuNet >= 0.85
+// removed all 45 and kept 11 of the 14 good faces; SFace's raw print length (its L2 norm before normalising) under 7 is a
+// poor face too (the clean set had >= 8).
+const SURE_SCORE = 0.85;   // a face's YuNet score: under it a name is at most "maybe"
+const LEARN_SCORE = 0.85;  // ... and it is never learnt from (taught, auto-learnt, Eufy's name, made again)
+const LEARN_NORM = 7;      // SFace's raw print length: under it never learnt from
+// matching (face test 1, 2026-12-29): a person's score is the mean of their 2 best prints, after near-copies of one picture
+// (cosine > 0.99 to another of theirs) are counted once - the best single print let one odd print win (sure-wrong 3 -> 1)
+const DUP = 0.99;
+const TOP = 2;
 
 /** An RGB picture (SIZE x SIZE, bytes) as YuNet's input: BGR, 0-255, channels first. */
 function yunetInput(rgb) {
@@ -103,6 +115,39 @@ function alignToSface(rgb, w, h, points) {
   return out;
 }
 
+/** SFace's raw print length (the L2 norm before normalising, 2 decimals): a poor face gives a short one. */
+function rawNorm(v) {
+  let s = 0;
+  for (const x of v) s += x * x;
+  return Math.round(Math.sqrt(s) * 100) / 100;
+}
+
+/** May a face be learnt from? Only a clear one: YuNet >= LEARN_SCORE and SFace's raw norm >= LEARN_NORM (both known). */
+function learnable(f) {
+  return !!f && Number(f.score) >= LEARN_SCORE && Number(f.norm) >= LEARN_NORM;
+}
+
+/** Why a face can't be learnt from ("low_score", "low_norm") - null when it can. */
+function poorWhy(f) {
+  if (!f || !(Number(f.score) >= LEARN_SCORE)) return "low_score";
+  if (!(Number(f.norm) >= LEARN_NORM)) return "low_norm";
+  return null;
+}
+
+/** A person's prints with near-copies (cosine > DUP to one already kept) counted once. */
+function dedupe(prints) {
+  const out = [];
+  for (const p of prints || []) if (!out.some((q) => cosine(p, q) > DUP)) out.push(p);
+  return out;
+}
+
+/** A print against one person's prints: the mean of the TOP best (after dedupe) -> {score, n} (n: their distinct prints). */
+function personScore(print, prints) {
+  const own = dedupe(prints);
+  const c = own.map((p) => cosine(print, p)).sort((a, b) => b - a).slice(0, TOP);
+  return { score: c.length ? c.reduce((a, b) => a + b, 0) / c.length : -1, n: own.length };
+}
+
 function normalize(v) {
   let s = 0;
   for (const x of v) s += x * x;
@@ -117,22 +162,41 @@ function cosine(a, b) {
 }
 
 /**
- * A print against the known people: {name, cosine, confidence, maybe} or null. Confidence on the same 0..1 scale as the
- * other engines: 0.5 at the threshold, rising to 1; a "maybe" is under 0.5.
+ * A print against the known people: {name, cosine, confidence, maybe, prints} or null. Each person's score is the mean of
+ * their 2 best prints (near-copies once); the best person wins. Confidence on the same 0..1 scale as the other engines: 0.5
+ * at the threshold, rising to 1; a "maybe" is under 0.5. Never sure (at most "maybe"):
+ *  - a face under SURE_SCORE (opts.score: its YuNet score - when given)
+ *  - a person with only one distinct print: one picture can't say how they vary (and an odd one can't be outvoted)
  */
-function matchPrint(print, bank, same = SAME, band = MAYBE_BAND) {
+function matchPrint(print, bank, same = SAME, band = MAYBE_BAND, opts = {}) {
   let best = null;
   for (const [name, prints] of Object.entries(bank || {})) {
-    for (const p of prints) {
-      const c = cosine(print, p);
-      if (!best || c > best.cosine) best = { name, cosine: c };
-    }
+    if (!prints || !prints.length) continue;
+    const r = personScore(print, prints);
+    if (!best || r.score > best.cosine) best = { name, cosine: r.score, n: r.n };
   }
   if (!best) return null;
-  const conf = best.cosine >= same ? 0.5 + ((best.cosine - same) / (1 - same)) * 0.5 : 0.5 * Math.max(0, (best.cosine - (same - band)) / band);
-  if (best.cosine >= same) return { name: best.name, cosine: best.cosine, confidence: Math.round(conf * 100) / 100, maybe: false };
-  if (best.cosine >= same - band) return { name: best.name, cosine: best.cosine, confidence: Math.round(conf * 100) / 100, maybe: true };
-  return null;
+  const c = Math.round(best.cosine * 1e5) / 1e5;
+  const conf = c >= same ? 0.5 + ((c - same) / (1 - same)) * 0.5 : 0.5 * Math.max(0, (c - (same - band)) / band);
+  if (c < same - band) return null;
+  const why = c < same ? "under" : opts.score !== undefined && !(Number(opts.score) >= SURE_SCORE) ? "low_score" : best.n < 2 ? "one_print" : null;
+  const out = { name: best.name, cosine: c, confidence: Math.round(conf * 100) / 100, maybe: !!why, prints: best.n };
+  if (why && why !== "under") { out.why = why; out.confidence = Math.min(out.confidence, 0.49); }
+  return out;
 }
 
-module.exports = { SIZE, TEMPLATE, SAME, OLD_SAME, FACE_MODEL, MAYBE_BAND, yunetInput, decodeYunet, nms, similarity, alignToSface, normalize, cosine, matchPrint };
+/**
+ * An ffmpeg crop (w:h:x:y) of a box found in the 640x640 picture (the source scaled down to fit, padded right/below), taken
+ * from the source at its own full resolution: every number times max(iw, ih) / 640, kept inside the picture. `margin`:
+ * the share of the box's size added on each side.
+ */
+function fullCrop(box, margin = 0) {
+  const [x, y, w, h] = box;
+  const cx = Math.max(0, x - w * margin), cy = Math.max(0, y - h * margin);
+  const cw = Math.min(SIZE - cx, w * (1 + 2 * margin)), ch = Math.min(SIZE - cy, h * (1 + 2 * margin));
+  const k = (n) => `${Math.round(n * 100) / 100}*max(iw,ih)/${SIZE}`;
+  return `crop=w='min(${k(cw)},iw-${k(cx)})':h='min(${k(ch)},ih-${k(cy)})':x='${k(cx)}':y='${k(cy)}'`;
+}
+
+module.exports = { SIZE, TEMPLATE, SAME, OLD_SAME, FACE_MODEL, MAYBE_BAND, SURE_SCORE, LEARN_SCORE, LEARN_NORM, DUP, TOP, yunetInput, decodeYunet, nms,
+                   similarity, alignToSface, normalize, rawNorm, learnable, poorWhy, dedupe, personScore, cosine, matchPrint, fullCrop };

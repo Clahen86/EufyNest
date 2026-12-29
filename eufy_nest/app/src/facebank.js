@@ -2,11 +2,13 @@
 /**
  * The built-in face prints of the known people - 128 numbers per picture taught - in the add-on's own folder. A face nobody
  * named is never written here. Each print remembers where it came from (the visit), so a wrong name can be undone, and a
- * small picture of it (96 px, in faces/) so the household can see what was learnt and delete one. Only the people you named.
+ * small picture of it (160 px since 0.25, 96 before - both read; in faces/) so the household can see what was learnt and
+ * delete one. Only the people you named. Each print's YuNet score and SFace raw norm are kept beside it (since 0.25): a
+ * poor one can be found (poor) - and none under the quality gate is learnt (faceprint.learnable).
  */
 const fs = require("node:fs");
 const path = require("node:path");
-const { FACE_MODEL } = require("./faceprint");
+const { FACE_MODEL, learnable, poorWhy } = require("./faceprint");
 
 const PER_PERSON = 30;  // the newest prints per person (more teach nothing new and only slow matching)
 
@@ -60,10 +62,59 @@ class FaceBank {
     const meta = (this.meta[n] = this.meta[n] || []);
     const id = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
     list.push(print);
-    meta.push({ id, visit: origin.visit || null, at: Date.now(), ...(origin.photo ? { photo: true } : {}), ...(origin.source ? { source: origin.source } : {}) });
+    meta.push({ id, visit: origin.visit || null, at: Date.now(), ...(origin.photo ? { photo: true } : {}), ...(origin.source ? { source: origin.source } : {}),
+                ...quality(origin) });
     while (list.length > PER_PERSON) { list.shift(); this._dropThumb(meta.shift()); }
     this._save();
     return id;
+  }
+
+  /** One learnt print replaced by a better one of the same face (made again from its full-resolution crop). */
+  update(name, id, print, q = {}) {
+    const meta = this.meta[name] || [];
+    const i = meta.findIndex((m) => m.id === id);
+    if (i < 0 || !Array.isArray(print) || print.length !== 128) return false;
+    this.people[name][i] = print;
+    meta[i] = { ...meta[i], ...quality(q) };
+    this._save();
+    return true;
+  }
+
+  /**
+   * The learnt pictures that aren't clear enough - to be found and deleted (delete_print); nothing is deleted here:
+   * [{name, id, visit, why, score, norm, from}]. why: "low_score" (YuNet < 0.85), "low_norm" (SFace raw norm < 7),
+   * "no_face" (no face found again in its picture), "no_picture", "not_compared" (from before 0.24, can't be made again).
+   * from: "meta" (its own numbers, kept since 0.25) or "picture" (an older print: its learnt picture checked again by
+   * `printer` (file) -> {score, norm} | null - throws when the engine fails: the rest is then left unchecked).
+   * -> {poor, checked, unchecked}
+   */
+  async poor(printer = null) {
+    this._checked = this._checked || new Map();  // id -> the check of its picture (memory only)
+    const all = [...Object.entries(this.meta).flatMap(([name, list]) => list.map((m) => ({ name, m, stuck: false }))),
+                 ...this.old.filter((o) => o.meta).map((o) => ({ name: o.name, m: o.meta, stuck: true }))];
+    const out = [];
+    let checked = 0, unchecked = 0, engine = !!printer;
+    for (const { name, m, stuck } of all) {
+      let q = null;
+      if (m.score !== undefined && m.norm !== undefined) q = { score: m.score, norm: m.norm, from: "meta" };
+      else {
+        const file = this.thumb(m.id);
+        if (!file || !fs.existsSync(file)) q = { from: "picture", why: "no_picture" };
+        else if (this._checked.has(m.id)) q = this._checked.get(m.id);
+        else if (engine) {
+          try {
+            const fp = await printer(file);
+            q = fp && fp.print ? { score: Math.round((fp.score || 0) * 1000) / 1000, norm: fp.norm, from: "picture" } : { from: "picture", why: "no_face" };
+            this._checked.set(m.id, q);
+          } catch (_e) { engine = false; }
+        }
+      }
+      if (!q) { unchecked += 1; continue; }
+      checked += 1;
+      const why = q.why || (learnable(q) ? null : poorWhy(q)) || (stuck ? "not_compared" : null);
+      if (why) out.push({ name, id: m.id, visit: m.visit || null, why, score: q.score ?? null, norm: q.norm ?? null, from: q.from });
+    }
+    return { poor: out, checked, unchecked };
   }
 
   /** A wrong name undone: the prints this visit taught (to that name, or any). -> how many went. */
@@ -159,10 +210,11 @@ class FaceBank {
       let fp = null;
       // (the engine failing - not started, no model - throws: everything left waits for the next time, nothing is lost)
       if (file && fs.existsSync(file)) { try { fp = await printer(file); } catch (_e) { return { made, kept, stopped: true }; } }
-      if (fp && Array.isArray(fp.print) && fp.print.length === 128) {
+      // (made again only from a clear face: the quality gate - a poor one stays, not compared, like one without a face)
+      if (fp && Array.isArray(fp.print) && fp.print.length === 128 && learnable(fp)) {
         this.old.splice(i, 1);
         (this.people[o.name] = this.people[o.name] || []).push(fp.print);
-        (this.meta[o.name] = this.meta[o.name] || []).push({ ...o.meta, remade: true });
+        (this.meta[o.name] = this.meta[o.name] || []).push({ ...o.meta, remade: true, ...quality(fp) });
         made += 1;
       } else {
         o.stuck = true;
@@ -172,6 +224,15 @@ class FaceBank {
     }
     return { made, kept };
   }
+}
+
+/** A print's quality kept beside it: YuNet's score (3 decimals) and SFace's raw norm (2), and whether it was made full size. */
+function quality(q) {
+  const out = {};
+  if (Number.isFinite(Number(q.score)) && q.score !== undefined && q.score !== null) out.score = Math.round(Number(q.score) * 1000) / 1000;
+  if (Number.isFinite(Number(q.norm)) && q.norm !== undefined && q.norm !== null) out.norm = Math.round(Number(q.norm) * 100) / 100;
+  if (q.full !== undefined) out.full = !!q.full;
+  return out;
 }
 
 module.exports = { FaceBank, PER_PERSON };
