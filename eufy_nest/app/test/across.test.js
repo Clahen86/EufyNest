@@ -110,7 +110,7 @@ test("one clip: A then B at the door (never together) are two people; the same p
   assert.equal(clipPeople(tracks, [e(0), mix(0, 1, 0.95)]).n, 1);  // (close prints, one after the other: one person)
   // no chaining: A~X and X~B close, A and B not - X joins one of them, the other stays
   assert.equal(clipPeople([{ area: 0.3 }, { area: 0.2 }, { area: 0.1 }], [e(0), mix(0, 1, 0.5), e(1)]).n, 2);
-  assert.deepEqual(clipPeople([], null), { n: 0, looks: [] });
+  assert.deepEqual(clipPeople([], null), { n: 0, looks: [], idx: [] });
 });
 
 test("A and B one after another on the doorbell, A on the drive: 2 people, and the unknown stays beside one name", () => {
@@ -124,11 +124,12 @@ test("A and B one after another on the doorbell, A on the drive: 2 people, and t
 });
 
 test("personTracks: each person followed through the frames, a stray single box left out, largest first", () => {
-  const frames = [[box(0.1)], [box(0.12)], [box(0.14)], [], [box(0.6)], [box(0.62), box(0.3)]];
-  const at = [0, 0.25, 0.5, 0.75, 1, 2];
+  // (the second person 4 frames later: past the gap a track is kept open across - tracks.MAX_GAP)
+  const frames = [[box(0.1)], [box(0.12)], [box(0.14)], [], [], [], [box(0.6)], [box(0.62), box(0.3)]];
+  const at = [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5];
   const t = personTracks(frames, at);
   assert.equal(t.length, 2);
-  assert.deepEqual(t.map((x) => [x.from, x.to]).sort(), [[0, 0.5], [1, 2]]);
+  assert.deepEqual(t.map((x) => [x.from, x.to]).sort(), [[0, 0.5], [2, 2.5]]);
 });
 
 test("who drove follows a corrected name ('Ikke Bo?' -> Anna)", () => {

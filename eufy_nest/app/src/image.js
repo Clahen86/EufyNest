@@ -116,4 +116,58 @@ function frameChange(a, b) {
   return n ? moved / n : 0;
 }
 
-module.exports = { lightStats, brighten, cropFit, unfit, padTo, frameChange, DARK };
+/**
+ * A night (IR) picture: Eufy's infrared picture is grey - its colour saturation (max - min of R, G, B, sampled) about 0
+ * everywhere; a colour picture, even a dim one, has some. -> true | false (null: too small to tell)
+ */
+const IR_SAT = 6;
+function isIR(rgb) {
+  if (!rgb || rgb.length < 3 * 64) return null;
+  let n = 0, sum = 0;
+  for (let i = 0; i + 2 < rgb.length; i += 3 * 11) {
+    const r = rgb[i], g = rgb[i + 1], b = rgb[i + 2];
+    sum += Math.max(r, g, b) - Math.min(r, g, b); n += 1;
+  }
+  return n ? sum / n < IR_SAT : null;
+}
+
+/**
+ * Where something moved between two frames of the same size (w x h): a coarse grid (cells of CELL px) whose cells changed
+ * (a third of their sampled pixels moved by more than 30 in luma), joined into regions -> [{box [y0, x0, y1, x1] 0..1,
+ * area}], largest first. For a small animal NanoDet gave no box for (the household's dog at the feet, in the dark).
+ */
+const CELL = 13;
+function movingBoxes(a, b, w, h) {
+  if (!a || !b || a.length !== b.length || a.length !== w * h * 3) return [];
+  const gw = Math.floor(w / CELL), gh = Math.floor(h / CELL);
+  const on = new Uint8Array(gw * gh);
+  for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+    let n = 0, moved = 0;
+    for (let y = gy * CELL; y < (gy + 1) * CELL; y += 3) for (let x = gx * CELL; x < (gx + 1) * CELL; x += 3) {
+      const i = 3 * (y * w + x);
+      n += 1;
+      if (Math.abs(luma(a[i], a[i + 1], a[i + 2]) - luma(b[i], b[i + 1], b[i + 2])) > 30) moved += 1;
+    }
+    on[gy * gw + gx] = moved >= n / 3 ? 1 : 0;
+  }
+  const seen = new Uint8Array(gw * gh), out = [];
+  for (let s0 = 0; s0 < on.length; s0++) {
+    if (!on[s0] || seen[s0]) continue;
+    let y0 = gh, x0 = gw, y1 = 0, x1 = 0;
+    const stack = [s0];
+    seen[s0] = 1;
+    while (stack.length) {
+      const c = stack.pop(), cy = Math.floor(c / gw), cx = c % gw;
+      y0 = Math.min(y0, cy); x0 = Math.min(x0, cx); y1 = Math.max(y1, cy); x1 = Math.max(x1, cx);
+      for (const [dy, dx] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ny = cy + dy, nx = cx + dx, k = ny * gw + nx;
+        if (ny >= 0 && ny < gh && nx >= 0 && nx < gw && on[k] && !seen[k]) { seen[k] = 1; stack.push(k); }
+      }
+    }
+    const box = [y0 / gh, x0 / gw, (y1 + 1) / gh, (x1 + 1) / gw];
+    out.push({ box, area: (box[2] - box[0]) * (box[3] - box[1]) });
+  }
+  return out.sort((p, q) => q.area - p.area);
+}
+
+module.exports = { movingBoxes, isIR, IR_SAT, lightStats, brighten, cropFit, unfit, padTo, frameChange, DARK };

@@ -59,9 +59,26 @@ function countAcross(seen, same = SAME) {
  * -> {n, looks} (a print per person: its largest track's)
  */
 const ONE_CLIP = 0.45;
+// SigLIP2 (Høj: its prints for every track when they can be had) gives lower likenesses than OSNet: on this household's
+// clips the same person 0.29-0.76 on one clip, different people 0.00-0.53 (scratch test 2026-12-29, one visit - few pairs)
+const ONE_CLIP_STRONG = 0.25;
+// The camera switching from colour to its night picture (IR, grey) within a clip changes every print: the same person
+// before and after was as unlike as two people. Tracks are only held against tracks of the same light (`ir` from detect) -
+// the clip's people are counted in each light on its own, and the light with more people counts.
+// -> {n, looks, idx} (idx: each person's track, as given)
 function clipPeople(tracks, prints, same = ONE_CLIP) {
-  const list = (tracks || []).map((t, i) => ({ ...t, look: prints && prints[i] })).filter((t) => Array.isArray(t.look) && t.look.length);
-  if (!list.length) return { n: 0, looks: [] };
+  const list = (tracks || []).map((t, i) => ({ ...t, k: i, look: prints && prints[i] })).filter((t) => Array.isArray(t.look) && t.look.length);
+  if (!list.length) return { n: 0, looks: [], idx: [] };
+  let best = null;
+  for (const part of [list.filter((t) => !t.ir), list.filter((t) => t.ir)]) {
+    if (!part.length) continue;
+    const r = linkage(part, same);
+    if (!best || r.n > best.n) best = r;
+  }
+  return best;
+}
+
+function linkage(list, same) {
   let groups = list.map((t) => [t]);
   // the closest two groups join while all their pairs are alike enough (complete linkage: no chaining A~X~B into one)
   for (;;) {
@@ -75,8 +92,8 @@ function clipPeople(tracks, prints, same = ONE_CLIP) {
     groups[best[1]].push(...groups[best[2]]);
     groups = groups.filter((_g, k) => k !== best[2]);
   }
-  const people = groups.map((g) => g.reduce((m, t) => (t.area > m.area ? t : m)).look);
-  return { n: people.length, looks: people };
+  const reps = groups.map((g) => g.reduce((m, t) => (t.area > m.area ? t : m)));
+  return { n: reps.length, looks: reps.map((t) => t.look), idx: reps.map((t) => t.k) };
 }
 
 /**
@@ -91,10 +108,15 @@ function clipPeople(tracks, prints, same = ONE_CLIP) {
  * `look`: {p, area, sn, cut}; `named`: [{p, area, sn, cut}] of one name. -> {verdict, sim} (sim: the closest, null: no prints)
  */
 const TRACK = { same: 0.62, diff: 0.38, diffOther: 0.25, minArea: 0.004 };
-function trackVerdict(look, named, t = TRACK) {
+// SigLIP2's (look.model "strong", Høj): the same person down to ~0.3, different people up to ~0.53 (see ONE_CLIP_STRONG)
+const TRACK_STRONG = { same: 0.6, diff: 0.2, diffOther: 0.1, minArea: 0.004 };
+// Prints of two models are never compared, nor a night (IR) print with a day one: no such pair -> "unsure"
+const modelOf = (x) => (x && x.model) || "osnet";
+function trackVerdict(look, named, t = null) {
+  t = t || (modelOf(look) === "strong" ? TRACK_STRONG : TRACK);
   const ok = (x) => x && Array.isArray(x.p) && x.p.length && !(x.area != null && x.area < t.minArea);
   if (!ok(look)) return { verdict: "unsure", sim: null };
-  const list = (named || []).filter(ok);
+  const list = (named || []).filter((x) => ok(x) && modelOf(x) === modelOf(look) && !!x.ir === !!look.ir);
   if (!list.length) return { verdict: "unsure", sim: null };
   const sims = list.map((x) => ({ c: cosine(look.p, x.p), here: x.sn === look.sn, cut: !!x.cut }));
   const top = Math.max(...sims.map((x) => x.c));
@@ -105,4 +127,4 @@ function trackVerdict(look, named, t = TRACK) {
   return { verdict: "unsure", sim: r(top) };
 }
 
-module.exports = { countAcross, clipPeople, trackVerdict, SAME, ONE_CLIP, TRACK };
+module.exports = { countAcross, clipPeople, trackVerdict, SAME, ONE_CLIP, ONE_CLIP_STRONG, TRACK, TRACK_STRONG };

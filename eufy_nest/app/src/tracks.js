@@ -14,25 +14,30 @@ function iou(a, b) {
 }
 
 /**
- * The person boxes per frame (1 a second) -> tracks [{boxes: [{frame, box}]}]. A box joins the track whose last box it
- * overlaps most (IoU >= 0.1, or its centre within a box width - a person walking moves far in a second); else a new track.
+ * The person boxes per frame -> tracks [{boxes: [{frame, box}]}]. A box joins the track whose last box it overlaps most
+ * (IoU >= 0.1, or its centre within 3 box widths - a person walking moves far in a second); else a new track. A track
+ * stays open across a gap of up to MAX_GAP frames (~1.5 s at 2 a second): NanoDet missed a walker in a frame or two and
+ * the one person became two tracks (two persons counted). Over a gap the allowed distance grows with it (3 box widths a
+ * frame) and the pair's score is divided by it, so the track seen in the frame before always comes first.
  */
-function trackPersons(framesBoxes) {
+const MAX_GAP = 3;
+function trackPersons(framesBoxes, { gap = MAX_GAP } = {}) {
   const tracks = [];
   (framesBoxes || []).forEach((boxes, frame) => {
-    const open = tracks.filter((t) => t.boxes[t.boxes.length - 1].frame === frame - 1);
+    const open = tracks.filter((t) => { const g = frame - t.boxes[t.boxes.length - 1].frame; return g >= 1 && g <= gap; });
     // every (track, box) pair scored: overlap with where the track should be now (its last move carried on), or nearness
-    // within 3 box widths at a similar size (a walker moves far in a second); the best pairs first, each used once
+    // within 3 box widths a frame at a similar size; the best pairs first, each used once
     const pairs = [];
     open.forEach((t, ti) => {
-      const n = t.boxes.length, last = t.boxes[n - 1].box, prev = n > 1 ? t.boxes[n - 2].box : last;
-      const want = last.map((v, k) => v + (last[k] - prev[k]));
+      const n = t.boxes.length, lb = t.boxes[n - 1], pb = n > 1 ? t.boxes[n - 2] : lb, last = lb.box;
+      const g = frame - lb.frame, per = Math.max(1, lb.frame - pb.frame);  // (the last move, per frame)
+      const want = last.map((v, k) => v + ((last[k] - pb.box[k]) * g) / per);
       (boxes || []).forEach((box, bi) => {
         const w = Math.max(1e-6, last[3] - last[1]), size = Math.min(area(last), area(box)) / Math.max(1e-9, area(last), area(box));
-        const d = Math.hypot(cx(want) - cx(box), cy(want) - cy(box));
-        const near = d < 3 * w && size > 0.5 ? (1 - d / (3 * w)) * size : 0;
+        const d = Math.hypot(cx(want) - cx(box), cy(want) - cy(box)), reach = 3 * w * g;
+        const near = d < reach && size > 0.5 ? (1 - d / reach) * size : 0;
         const sc = Math.max(iou(want, box), iou(last, box), near);
-        if (sc >= 0.1) pairs.push({ ti, bi, sc });
+        if (sc >= 0.1) pairs.push({ ti, bi, sc: sc / g });
       });
     });
     pairs.sort((a, b) => b.sc - a.sc);
@@ -46,6 +51,22 @@ function trackPersons(framesBoxes) {
   });
   return tracks;
 }
+
+/**
+ * A short track (2-3 frames) that lies inside another, longer track's boxes (NESTED of its box, in every one of its
+ * frames): a second box on one body (the legs, the upper half) - not a person of its own. -> the tracks without them.
+ */
+const NESTED = 0.6, SHORT = 3;
+function unnested(tracks) {
+  const inter = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  const big = (t) => Math.max(...t.boxes.map((b) => area(b.box)));
+  return tracks.filter((t) => {
+    if (t.boxes.length < 2 || t.boxes.length > SHORT) return true;
+    return !tracks.some((o) => o !== t && (o.boxes.length > t.boxes.length || (o.boxes.length === t.boxes.length && big(o) > big(t))) &&
+      t.boxes.every((b) => { const ob = o.boxes.find((x) => x.frame === b.frame); return ob && inter(b.box, ob.box) >= NESTED * area(b.box); }));
+  });
+}
+
 const area = (b) => (b[2] - b[0]) * (b[3] - b[1]);
 const cx = (b) => (b[1] + b[3]) / 2;
 const cy = (b) => (b[0] + b[2]) / 2;
@@ -135,16 +156,22 @@ function viewsOf(changes, framesBoxes) {
  * it was last seen)}], largest first. A car only seen once is still a car (a picture, a short clip).
  */
 const CAR_EDGE = 0.01;
-function carTracks(hits, at, views) {
+// A car seen up to the camera's switch of view, then: no car at all in the new view while it was getting smaller, or the
+// new view's car at the same moment much smaller (ACROSS_SHRINK) and still shrinking - it drove off while the camera
+// turned (a zoom out alone keeps a parked car about its size in the new view, so it never counts).
+const ACROSS_SHRINK = 0.5, END_SHRINK = 0.8;
+function carTracks(hits, at, views, ir = null) {
   const sec = (i) => (at && at[i] != null ? at[i] : i);
   const vw = views && views.length ? views : (hits || []).map(() => 0);
-  const out = [];
+  const out = [], ends = new Map(), viewFrames = [];
   const nViews = (vw[vw.length - 1] || 0) + 1;
   for (let v = 0; v < nViews; v++) {
     const idx = vw.map((x, i) => (x === v ? i : -1)).filter((i) => i >= 0);
-    if (!idx.length) continue;
+    if (!idx.length) { viewFrames.push(0); continue; }
     const byBox = new Map();
-    const tracks = trackPersons(idx.map((i) => ((hits || [])[i] || []).map((h) => { byBox.set(h.box, h); return h.box; })));
+    // (no gaps for cars: a parked car NanoDet lost for a frame or two - a person in front, the camera turning - joined into
+    // one track seen at the start and gone at the end read as "left", a false "drove" on real clips)
+    const tracks = trackPersons(idx.map((i) => ((hits || [])[i] || []).map((h) => { byBox.set(h.box, h); return h.box; })), { gap: 1 });
     const from = v === 0 ? 0 : sec(idx[0]), to = v === nViews - 1 ? Infinity : sec(idx[idx.length - 1]);
     const whole = idx.filter((i) => Number.isInteger(sec(i)));  // (motion 1 a second, as carMotion was made for)
     for (const t of tracks) {
@@ -153,9 +180,26 @@ function carTracks(hits, at, views) {
       const cut = t.boxes.every((b) => b.box[0] < CAR_EDGE || b.box[1] < CAR_EDGE || b.box[2] > 1 - CAR_EDGE || b.box[3] > 1 - CAR_EDGE);
       const mine = new Map(t.boxes.map((b) => [idx[b.frame], b.box]));
       const frames = whole.map((i) => mine.get(i) || null);
-      out.push({ box: big.box, area: area(big.box), score: h.score || 0, frame: sec(idx[big.frame]), view: v, from, to, cut,
-                 motion: carMotion(frames), frames, gone: sec(idx[t.boxes[t.boxes.length - 1].frame]) });
+      const c = { box: big.box, area: area(big.box), score: h.score || 0, frame: sec(idx[big.frame]), view: v, from, to, cut,
+                  motion: carMotion(frames), frames, gone: sec(idx[t.boxes[t.boxes.length - 1].frame]) };
+      if (ir && ir[idx[big.frame]]) c.ir = true;  // (a night picture: no colour)
+      ends.set(c, { first: area(t.boxes[0].box), last: area(t.boxes[t.boxes.length - 1].box), start: sec(idx[t.boxes[0].frame]),
+                    lastFrame: t.boxes[t.boxes.length - 1].frame === idx.length - 1, firstFrame: t.boxes[0].frame === 0 });
+      out.push(c);
     }
+    viewFrames.push(idx.length);
+  }
+  // across a switch of view: the car that drove off while the camera turned (ACROSS_SHRINK)
+  for (const c of out) {
+    const e = ends.get(c);
+    if (c.motion === "left" || c.motion === "arrived" || c.to === Infinity || !e.lastFrame) continue;
+    if ((viewFrames[c.view + 1] || 0) < 2) continue;  // (the next view too short to tell)
+    const next = out.filter((o) => o.view === c.view + 1);
+    const shrinking = e.last <= END_SHRINK * c.area;
+    const after = next.filter((o) => ends.get(o).firstFrame).sort((a, b) => b.area - a.area)[0];
+    const away = after && after.motion !== "parked" && ends.get(after).first < ACROSS_SHRINK * e.last &&
+      (after.motion === "left" || ends.get(after).last <= END_SHRINK * ends.get(after).first);
+    if ((!next.length && shrinking) || away) { c.motion = "left"; c.across = true; if (away) c.gone = after.gone; }
   }
   return out.sort((a, b) => b.area - a.area);
 }
@@ -165,26 +209,27 @@ function carTracks(hits, at, views) {
  * seen in at least 2 frames, largest first, at most 6: {from, to, at, box, area, path} - `at`/`box` where the person is largest.
  * A person in a single frame only is left out (one stray box); the frame with most persons still counts them.
  */
-function personTracks(framesBoxes, at) {
+function personTracks(framesBoxes, at, ir = null) {
   const out = [];
-  for (const t of trackPersons(framesBoxes)) {
+  for (const t of unnested(trackPersons(framesBoxes))) {
     if (t.boxes.length < 2) continue;
     const big = t.boxes.reduce((m, b) => (area(b.box) > area(m.box) ? b : m));
     const sec = (i) => (at && at[i] != null ? at[i] : i);
     // (path: every box of the track with its second - which way the person went, presence.py in the integration)
     out.push({ from: sec(t.boxes[0].frame), to: sec(t.boxes[t.boxes.length - 1].frame), at: sec(big.frame), box: big.box, area: area(big.box),
-               path: t.boxes.map((b) => ({ t: sec(b.frame), box: b.box })) });
+               path: t.boxes.map((b) => ({ t: sec(b.frame), box: b.box })), ...(ir && ir[big.frame] ? { ir: true } : {}) });
   }
   return out.sort((a, b) => b.area - a.area).slice(0, 6);
 }
 
 /**
  * The person boxes (per frame, as for personTracks) that belong to a track seen in at least 2 frames -> Set of those box
- * arrays (the same objects as given). A box in one frame only (a second box on one body, a reflection) is not in it.
+ * arrays (the same objects as given). A box in one frame only (a second box on one body, a reflection) is not in it, nor
+ * one of a short track inside another person's track (unnested).
  */
 function followed(framesBoxes) {
   const out = new Set();
-  for (const t of trackPersons(framesBoxes)) if (t.boxes.length >= 2) for (const b of t.boxes) out.add(b.box);
+  for (const t of unnested(trackPersons(framesBoxes))) if (t.boxes.length >= 2) for (const b of t.boxes) out.add(b.box);
   return out;
 }
 
@@ -229,4 +274,64 @@ function wentIn(path) {
   return way !== "away" && area >= AT_DOOR && last[2] >= NEAR_BOTTOM;
 }
 
-module.exports = { iou, trackPersons, personTracks, followed, assign, carMotion, trackWay, wentIn, viewsOf, carTracks };
+/**
+ * Persons read under the usual threshold (0.35-0.5): a person far off, in the dark or half hidden scores low, and was
+ * never counted. Such a low box stays only when it is part of a person followed through the clip - a track of at least
+ * LOW_FRAMES frames, within one view of the camera (views: viewsOf), that moves: its centre LOW_MOVE from its first two
+ * frames to its last two, on a way of at most LOW_WAY times that (not jumping between two still spots), or - from 4
+ * frames - its size changing LOW_GROW, every last frame past every first one. Never a low box on a surer person box of
+ * its frame (the same person's second box), inside a car's box (the driver, a reflection), or a narrow strip at the
+ * picture's side (LOW_STRIP wide, at the edge - a door frame, a post). The doorbell's fixed spot (0.35-0.41 frame after
+ * frame, never moving) stays out. Tuned on 54 of the household's clips 2026-12-30 (counted right 44 -> 46, none more
+ * wrong). `framesHits`: every frame's hits, changed in place; `full`: the usual person threshold.
+ * -> the number of low boxes kept
+ */
+const LOW_FRAMES = 3, LOW_MOVE = 0.03, LOW_WAY = 2, LOW_GROW = 0.15, LOW_STRIP = 0.15, LOW_EDGE = 0.02, LOW_ON = 0.5;
+function lowPersons(framesHits, views, full = 0.5) {
+  const isLow = (x) => x.label === "person" && x.score < full;
+  const inter = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  const strip = (b) => b[3] - b[1] < LOW_STRIP && (b[1] < LOW_EDGE || b[3] > 1 - LOW_EDGE);
+  // first: a low box on a surer person box of its own frame (the same person's second box), inside a car (the driver, a
+  // reflection in its window), or a strip at the side - never a person
+  const on = (a, b) => iou(a, b) >= 0.3 || inter(a, b) >= LOW_ON * area(b) || inter(a, b) >= LOW_ON * area(a);
+  for (const h of framesHits) {
+    const cars = h.filter((x) => x.label === "car");
+    const gone = new Set();
+    for (const x of h) {
+      if (!isLow(x)) continue;
+      const surer = h.some((o) => o !== x && o.label === "person" && !gone.has(o) && (o.score > x.score || (o.score === x.score && h.indexOf(o) < h.indexOf(x))) && on(o.box, x.box));
+      if (strip(x.box) || surer || cars.some((c) => inter(c.box, x.box) >= LOW_ON * area(x.box))) gone.add(x);
+    }
+    for (let i = h.length - 1; i >= 0; i--) if (gone.has(h[i])) h.splice(i, 1);
+  }
+  if (!framesHits.some((h) => h.some(isLow))) return 0;
+  const hitOf = new Map();
+  const boxes = framesHits.map((h) => h.filter((x) => x.label === "person").map((x) => { hitOf.set(x.box, x); return x.box; }));
+  const keep = new Set();
+  for (const t of trackPersons(boxes)) {
+    const lows = t.boxes.filter((b) => isLow(hitOf.get(b.box)));
+    if (!lows.length || t.boxes.length < LOW_FRAMES) continue;
+    const vs = new Set(t.boxes.map((b) => (views || [])[b.frame] || 0));
+    if (vs.size > 1) continue;  // (across a view switch: two different spots, not one person moving)
+    // where it is in its first two frames against its last two - one frame's jitter of a tiny box is no move
+    const n = t.boxes.length, avg = (list, f) => list.reduce((s, b) => s + f(b.box), 0) / list.length;
+    const head = t.boxes.slice(0, 2), tail = t.boxes.slice(n - 2);
+    const shift = Math.hypot(avg(tail, cx) - avg(head, cx), avg(tail, cy) - avg(head, cy));
+    // (the size only from 4 frames: the first two against the last two - growing over 3 frames was a sliver's jitter)
+    const k = 2, hs = t.boxes.slice(0, k).map((b) => area(b.box)), ts = t.boxes.slice(n - k).map((b) => area(b.box));
+    const a0 = hs.reduce((x, y) => x + y, 0) / k, a1 = ts.reduce((x, y) => x + y, 0) / k;
+    // (and a real change: both last frames larger than both first ones, or both smaller - not one frame's jitter)
+    const steady = Math.min(...ts) > 1.05 * Math.max(...hs) || 1.05 * Math.max(...ts) < Math.min(...hs);
+    const grow = steady && n >= 4 ? Math.max(a0, a1) / Math.max(1e-9, Math.min(a0, a1)) - 1 : 0;
+    // (a box jumping back and forth between two still spots - the driver in an arriving car - goes a long way to get
+    // nowhere: its centre's way from frame to frame at most LOW_WAY times its shift)
+    let way = 0;
+    for (let k = 1; k < n; k++) way += Math.hypot(cx(t.boxes[k].box) - cx(t.boxes[k - 1].box), cy(t.boxes[k].box) - cy(t.boxes[k - 1].box));
+    const moves = shift >= LOW_MOVE && way <= LOW_WAY * shift;
+    if (moves || grow >= LOW_GROW) for (const b of lows) keep.add(b.box);
+  }
+  for (const h of framesHits) for (let i = h.length - 1; i >= 0; i--) if (isLow(h[i]) && !keep.has(h[i].box)) h.splice(i, 1);
+  return keep.size;
+}
+
+module.exports = { lowPersons, iou, trackPersons, unnested, MAX_GAP, personTracks, followed, assign, carMotion, trackWay, wentIn, viewsOf, carTracks };

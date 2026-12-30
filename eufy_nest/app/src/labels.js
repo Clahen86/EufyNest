@@ -57,12 +57,14 @@ function frameHits(classes, scores, boxes, num, thresholds = THRESHOLDS) {
     const label = CLASSES[Math.round(classes[k])];
     if (!label || !(scores[k] >= (thresholds[label] ?? 1))) continue;
     const b = [boxes[4 * k], boxes[4 * k + 1], boxes[4 * k + 2], boxes[4 * k + 3]];
-    if (label === "person" && wide(b) && !(scores[k] >= (thresholds.person ?? 1) + WIDE_EXTRA)) continue;
+    // (personFull: the person threshold the wide rule is measured from, when `person` is read lower - detect's low persons)
+    if (label === "person" && wide(b) && !(scores[k] >= (thresholds.personFull ?? thresholds.person ?? 1) + WIDE_EXTRA)) continue;
     const area = Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
     out.push({ label, score: scores[k], area, box: b, ...(label === "animal" ? { species: SPECIES[Math.round(classes[k])] } : {}) });
   }
   // the car sanity check (a bicycle with its rider was taken for a car)
-  const persons = out.filter((h) => h.label === "person");
+  // (only persons over the usual threshold: a low one, not yet followed, never makes a car a bicycle)
+  const persons = out.filter((h) => h.label === "person" && !(h.score < (thresholds.personFull ?? 0)));
   return out.map((h) => (h.label === "car" ? { ...h, label: carCheck(h, persons) } : h)).filter((h) => h.label);
 }
 

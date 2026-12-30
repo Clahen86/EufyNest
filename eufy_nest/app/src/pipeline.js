@@ -8,13 +8,31 @@ const { debug } = require("./log");
 const fs = require("node:fs");
 const { aggregate, snapToSaved } = require("./plates");
 const { REID_MODEL } = require("./hints");
-const { countAcross, clipPeople } = require("./across");
+const { countAcross, clipPeople, ONE_CLIP, ONE_CLIP_STRONG } = require("./across");
 const { crowdOf, trackNames, FACE_SOURCES } = require("./visits");
 
 const MAX_EVENT_MS = 60e3;
 const PLATE_CARS = 3;    // the cars of one clip whose plates are tried, largest first
-const SURE_PLATE = 0.6;  // a read this sure (2+ frames agreeing) ends the search - no further car is tried
+const SURE_PLATE = 0.6;
+const BIG_PARKED = 0.15;  // a car this share of the picture, not cut off by its edge: close to the camera (_parkedCars)  // a read this sure (2+ frames agreeing) ends the search - no further car is tried
 const FRESH_SLACK_MS = 2e3;  // a snapshot this much before the visit's start still counts as its own (clocks, Eufy's timing)  // an event whose end Eufy never tells is taken as ended after this
+
+// the car lookups' colour words (MotorAPI, RDW, Vegvesen, DVLA) -> the add-on's own (as the integration's plates.COLOURS)
+const COLOUR_WORDS = {
+  white: ["white", "hvid", "wit", "hvit"], black: ["black", "sort", "zwart", "svart"],
+  grey: ["grey", "gray", "grå", "grijs", "silver", "sølv", "zilver", "sølvgrå"], red: ["red", "rød", "rood"],
+  blue: ["blue", "blå", "blauw"], green: ["green", "grøn", "groen", "grønn"], yellow: ["yellow", "gul", "geel"],
+  brown: ["brown", "brun", "bruin", "beige"], orange: ["orange", "oranje"],
+};
+/** A lookup's colour ("Hvid", "SØLV", "Grå metal") -> the add-on's colour word, or null. */
+function colourWord(text) {
+  const t = String(text || "").trim().toLowerCase();
+  if (!t) return null;
+  for (const [w, list] of Object.entries(COLOUR_WORDS)) if (list.includes(t)) return w;
+  const first = t.split(/[\s/,-]+/)[0];
+  for (const [w, list] of Object.entries(COLOUR_WORDS)) if (list.includes(first)) return w;
+  return null;
+}
 
 class Pipeline {
   constructor({ bridge, visits, queue = null, store = null, detector = null, faces = null, setTimer = setTimeout, clearTimer = clearTimeout,
@@ -43,6 +61,7 @@ class Pipeline {
     this._spots = new Map();      // camera -> [{box, at}]: where a car stands parked (memory only, a day)
     this.reidOn = null;           // () -> body and clothes (re-ID) on (recognition level)
     this.strongOn = null;         // () -> the stronger body print (SigLIP2) on (recognition Normal/Høj, never Let)
+    this.highOn = null;           // () -> Høj: SigLIP2 also for the people of one clip (clipPeople) and the walk back (trackVerdict)
     this.detectOn = () => !!this.detector;  // (the runtime says when detection is on)
     bridge.on("snapshot", (sn) => { this.visits.picture(sn); this._keepPicture(); });
     // (a closed visit: split once everyone has heard this change - never told out of order)
@@ -89,7 +108,7 @@ class Pipeline {
     }
     debug(`clues on visit ${v.id}: ${s ? `${s.name} (${s.why.join(", ") || "habit"}, ${s.score}${s.sure ? ", sure by body" : ""})` : "not clear enough"}`);
     // (a sure name from the body print is never learnt from: source "hints" - only faces and people's answers teach)
-    if (s) this.visits.people(v.id, [{ name: s.name, maybe: !s.sure, source: "hints", confidence: 0, why: s.why }]);
+    if (s) this.visits.people(v.id, [{ name: s.name, maybe: !s.sure, source: "hints", confidence: 0, why: s.why, ...(Number.isFinite(s.score) ? { score: s.score } : {}) }]);
   }
 
   /**
@@ -113,6 +132,21 @@ class Pipeline {
     if (this.visits.teachable && this.faces.teachable) this.visits.teachable(v.id, this.faces.teachable(v.id));
     console.log(`body on visit ${v.id}: face sure ${name[0]}. but body sure ${b.name[0]}.: maybe`);  // (initials only)
     return true;
+  }
+
+  /**
+   * Høj: SigLIP2's print of each person track of a clip (its largest box), one after another. -> [print] | null (not Høj,
+   * no model, or any print missing - then OSNet's are used, never a mix)
+   */
+  async _strongTracks(file, tracks) {
+    if (!this.highOn || !this.highOn() || !this.detector.strongPrint || !tracks.length) return null;
+    const out = [];
+    for (const t of tracks.slice(0, 6)) {
+      const p = await this.detector.strongPrint(file, { at: t.at, box: t.box }).catch(() => null);
+      if (!Array.isArray(p) || !p.length) return null;
+      out.push(p);
+    }
+    return out;
   }
 
   /** The visit's stronger body print (SigLIP2), read once from its best crop while the clip is still kept. -> print | null */
@@ -166,11 +200,15 @@ class Pipeline {
     const now = this.now();
     let spots = (this._spots.get(sn) || []).filter((x) => now - x.at < 24 * 3600e3);
     const keep = [], parked = [];
+    const had = spots.length > 0;  // (a car stood parked on this camera within the day - on any of its views)
     for (const c of res.cars) {
       const here = spots.find((x) => iou(x.box, c.box) > 0.6);
       const motion = still ? null : c.motion;
       if (motion === "left" || motion === "arrived") { spots = spots.filter((x) => x !== here); keep.push(c); continue; }
-      if (motion === "parked" || (!motion && here)) {
+      // a camera that turns (PTZ) shows the parked car at another spot each time, and too briefly to tell its motion: a
+      // large whole car (BIG_PARKED) that neither came nor went, on a camera where a car stood parked today, stands parked
+      const turned = !still && !motion && !c.cut && c.area >= BIG_PARKED && had;
+      if (motion === "parked" || (!motion && here) || turned) {
         if (here) here.at = now; else spots.push({ box: [...c.box], at: now });
         parked.push(c);
       } else keep.push(c);
@@ -409,7 +447,11 @@ class Pipeline {
     }
     car = used;
     if (read) read = { ...read, plate: snapToSaved(read.plate, ctx.saved || [], ctx.aliases || {}) };
-    const colour = this.detector.colourOf ? await this.detector.colourOf(file, still ? 0 : car.frame, car.box).catch(() => null) : null;
+    // the colour: a saved car's from its lookup (MotorAPI …) - the picture's colour is light and shadow; a car only seen in
+    // the night picture (IR, grey) has none to tell
+    const known = read && read.plate ? colourWord((ctx.colours || {})[read.plate]) : null;
+    const colour = known || (car.ir ? null
+      : this.detector.colourOf ? await this.detector.colourOf(file, still ? 0 : car.frame, car.box).catch(() => null) : null);
     debug(`${still ? "picture" : "clip"} of visit ${v.id}: plate ${read ? `read (${read.count}/${read.of} frames agree)` : "not readable"}${colour ? `, colour ${colour}` : ""}`);
     this.visits.plate(v.id, sn, read ? { ...read, colour } : { plate: null, conf: 0, colour }, clip);
   }
@@ -631,9 +673,12 @@ class Pipeline {
         // (also one track alone: its print tells whether an unnamed walk back later is the named person - visits.trackLooks)
         if (tracks.length && this.reidOn && this.reidOn() && this.detector.reidAt) {
           const prints = await this.detector.reidAt(file, tracks).catch(() => null);
-          if (prints && this.visits.trackLooks) this.visits.trackLooks(v.id, clip.id, clip.sn, tracks, prints);
-          const p = prints && tracks.length > 1 ? clipPeople(tracks, prints) : null;
-          if (p && p.n > n) { n = p.n; seenLooks = p.looks; }
+          // Høj: SigLIP2's print of every track (it tells people apart better than OSNet); any of them missing (busy):
+          // OSNet's, as on Normal. Across cameras (countAcross) the OSNet prints stay - their thresholds are OSNet's.
+          const strong = await this._strongTracks(file, tracks);
+          if (this.visits.trackLooks && (strong || prints)) this.visits.trackLooks(v.id, clip.id, clip.sn, tracks, strong || prints, strong ? "strong" : null);
+          const p = tracks.length > 1 && (strong || prints) ? clipPeople(tracks, strong || prints, strong ? ONE_CLIP_STRONG : ONE_CLIP) : null;
+          if (p && p.n > n) { n = p.n; seenLooks = strong ? (prints ? p.idx.map((i) => prints[i]) : looks) : p.looks; }
         }
         clipN = n;
         this._across(v, clip.sn, n, seenLooks, clip.id);
@@ -748,4 +793,4 @@ class Pipeline {
   stop() { for (const r of this.active.values()) this.clearTimer(r.timer); }
 }
 
-module.exports = { Pipeline, MAX_EVENT_MS };
+module.exports = { colourWord, Pipeline, MAX_EVENT_MS };

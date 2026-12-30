@@ -13,9 +13,18 @@ const os = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
 const { frameHits, best, THRESHOLDS, personOrAnimal, largeAnimals, reflections } = require("./labels");
-const { personTracks, followed, viewsOf, carTracks, iou: iouOf } = require("./tracks");
-const { brighten, cropFit, unfit, padTo, frameChange } = require("./image");
+const { personTracks, followed, viewsOf, carTracks, lowPersons, iou: iouOf } = require("./tracks");
+const { brighten, cropFit, unfit, padTo, frameChange, isIR, movingBoxes } = require("./image");
 const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;
+// persons are read from PERSON_LOW: a box under the usual threshold stays only as part of a person followed through the
+// clip who moves (tracks.lowPersons) - a person far off or in the dark scored 0.35-0.5 and was never counted
+const PERSON_LOW = 0.35;
+// a cat or dog read this low (or found at the feet without Eufy's "pet") is never an animal by itself - only a candidate
+// for the second look at the household's own animals (_ownSecondLook)
+const ANIMAL_WEAK = 0.3;
+// the second look: at most this many crops (weak boxes first, then something moving where no box was) printed by DINOv2
+const SECOND_LOOKS = 3;
+const MOVE_MIN = 0.003, MOVE_MAX = 0.12, MOVE_CELLS = 2;  // a moving region this share of the picture: an animal's size (not a leaf, not a car)
 // Eufy said "pet" and our first look found no animal: a small dog walks at people's feet and is a few pixels at 416 -
 // the lower part of up to PET_LOOKS persons (widened, the dog walks beside) is cut out, upscaled and read again
 const PET_LOOKS = 3;
@@ -46,6 +55,14 @@ function colourName(rgb) {
   return "red";
 }
 
+/** A moving region where a dog walks with its people: beside the person (a person's width to each side), in the lower half
+ * of them down to a bit below the feet, and smaller than them. */
+function atFeet(r, p) {
+  const ph = p[2] - p[0], pw = p[3] - p[1];
+  const my = (r[0] + r[2]) / 2, mx = (r[1] + r[3]) / 2;
+  return my >= p[0] + 0.5 * ph && r[2] <= p[2] + 0.15 * ph && mx >= p[1] - pw && mx <= p[3] + pw && r[2] - r[0] <= 0.8 * ph;
+}
+const overlapArea = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
 const isImage = (f) => /\.(jpe?g|png|webp)$/i.test(String(f || ""));
 
 const W = 416, H = 234;  // (NanoDet's 416, 16:9 like the cameras)
@@ -105,9 +122,10 @@ class Detector {
                 yunet = "/app/model/face_detection_yunet_2023mar.onnx", sface = "/app/model/face_recognition_sface_2021dec.onnx",
                 plateDet = "/app/model/yolo_v9_t_384_plates.onnx", plateOcr = "/app/model/cct_s_v2_global.onnx",
                 animalModel = "/app/model/dinov2_small_q.onnx",
-                reidModel = "/app/model/osnet_ain_x1_0.onnx", strongModel = "/app/model/siglip2_reid_int8.onnx", strongIdleMs = STRONG_IDLE_MS } = {}) {
+                reidModel = "/app/model/osnet_ain_x1_0.onnx", strongModel = "/app/model/siglip2_reid_int8.onnx", strongIdleMs = STRONG_IDLE_MS,
+                personLow = PERSON_LOW } = {}) {
     Object.assign(this, { model, ffmpeg, threads, maxFrames, dense, limitMs, thresholds, busy, yunet, sface, plateDet, plateOcr, animalModel, reidModel,
-                          strongModel, strongIdleMs });
+                          strongModel, strongIdleMs, personLow });
     this.strong = null;  // SigLIP2's own process: started on first need, let go when idle (_strongAsk)
     this.strongWait = new Map();
     this.faceFrames = { fps: 1, frames: 6 };  // where a clip is searched for a face ("alle billeder": more, recognition.js)
@@ -203,23 +221,43 @@ class Detector {
       return { labels: {}, frames: 0, ms: 0, skipped: "busy" };
     }
     const t0 = Date.now();
-    let frames, step = 1;
+    let frames, step = 1, seconds = null, lastAt = null;
     try {
-      if (!isImage(file)) step = scanStep(this.scan, this.dense, this.scan && this.scan.spread ? await this.duration(file) : 0);
-      frames = await this.frames(file, step);
+      // (the clip's length: for Let's spread, and to know whether the frames read reached its end)
+      if (!isImage(file) && ((this.scan && this.scan.spread) || !this._frames || this._duration)) seconds = await this.duration(file);
+      if (!isImage(file)) step = scanStep(this.scan, this.dense, this.scan && this.scan.spread ? seconds : 0);
+      frames = (await this.frames(file, step)).slice(0, this._max());
+      // the clip's last frame too, when the frames read stopped before its end: someone at the door at the very end (or
+      // the car gone by then) was never seen
+      if (!isImage(file)) {
+        const last = await this._lastFrame(file, frames.length, step, seconds).catch(() => null);
+        if (last) { frames.push(last.rgb); lastAt = last.at; }
+      }
     } catch (_e) { return { labels: {}, frames: 0, ms: Date.now() - t0, skipped: "error" }; }
-    const hits = [];
+    const hits = [], weak = [];
+    const personFull = (this.thresholds || {}).person ?? 0.5, animalFrom = pet ? ANIMAL_PET : ANIMAL_LOW;
     let timeout = false, inferMs = 0;
-    for (const rgb of frames.slice(0, this._max())) {
+    for (const rgb of frames) {
       if (Date.now() - t0 > this.limitMs) { timeout = true; break; }
       let r;
       try { r = await this._infer1(rgb); } catch (_e) { return { labels: {}, frames: hits.length, ms: Date.now() - t0, skipped: "error" }; }
       inferMs += r.ms || 0;
-      hits.push(frameHits(r.classes, r.scores, r.boxes, r.num, { ...this.thresholds, animal: pet ? ANIMAL_PET : ANIMAL_LOW }));
+      const h = frameHits(r.classes, r.scores, r.boxes, r.num, { ...this.thresholds, person: Math.min(this.personLow, personFull), personFull,
+                                                                 animal: Math.min(ANIMAL_WEAK, animalFrom) });
+      // (a cat or dog under the animal threshold: only a candidate for the household's own animals, never an animal yet)
+      weak.push(h.filter((x) => x.label === "animal" && x.score < animalFrom && ["cat", "dog"].includes(x.species) && x.area <= LOW_ANIMAL_MAX_AREA));
+      hits.push(h.filter((x) => !(x.label === "animal" && x.score < animalFrom)));
     }
-    // Eufy saw a pet and we didn't: a second, closer look at the persons' feet (never without Eufy's "pet" - as before)
-    if (pet && !timeout && !hits.some((h) => h.some((x) => x.label === "animal"))) {
-      const t = await this._petsAtFeet(frames, hits, t0);
+    const ir = frames.slice(0, hits.length).map((f) => isIR(f) === true);  // (night pictures: no colour, and prints never compared with day ones)
+    // the picture's change frame to frame (the camera switching its view), and the low persons kept only when followed
+    const changes = hits.map((_h, i) => (i ? frameChange(frames[i - 1], frames[i]) : 0));
+    if (hits.length > 1) lowPersons(hits, viewsOf(changes, hits.map((h) => h.filter((x) => !(x.label === "person" && x.score < personFull)).map((x) => x.box))), personFull);
+    else for (const h of hits) for (let i = h.length - 1; i >= 0; i--) if (h[i].label === "person" && h[i].score < personFull) h.splice(i, 1);
+    // Eufy saw a pet and we didn't: a second, closer look at the persons' feet - also without Eufy's "pet" when the house
+    // has taught an animal (what is found then is only a candidate for the second look below, never an animal by itself)
+    const houseKnows = this._houseKnows();
+    if ((pet || houseKnows) && !timeout && hits.some((h) => h.some((x) => x.label === "person")) && !hits.some((h) => h.some((x) => x.label === "animal"))) {
+      const t = await this._petsAtFeet(frames, hits, t0, pet ? null : weak);
       inferMs += t.ms; timeout = t.timeout;
     }
     // A dog far off or in the dark scores low (it was missed at 0.65). Read lower, but trusted only when Eufy itself
@@ -232,12 +270,16 @@ class Detector {
       if (x.label === "animal" && x.score < full && (!["cat", "dog"].includes(x.species) || x.area > LOW_ANIMAL_MAX_AREA)) h.splice(i, 1);
     }
     if (!pet && hits.filter((h) => h.some((x) => x.label === "animal")).length < 2) {
-      for (const h of hits) for (let i = h.length - 1; i >= 0; i--) if (h[i].label === "animal" && h[i].score < full) h.splice(i, 1);
+      for (const [k, h] of hits.entries()) for (let i = h.length - 1; i >= 0; i--) {
+        if (h[i].label !== "animal" || h[i].score >= full) continue;
+        if (["cat", "dog"].includes(h[i].species)) weak[k].push(h[i]);  // (one frame only: still a candidate for the second look)
+        h.splice(i, 1);
+      }
     }
     // each frame's second in the clip; the extra frames of the first seconds count for the labels and the crowd, while the
     // tracks below stay 1 a second (coming/going, the car that left read them so)
     const dense = isImage(file) ? 0 : this.dense;
-    const at = hits.map((_h, i) => frameTime(i, dense, step));
+    const at = hits.map((_h, i) => (lastAt != null && i === frames.length - 1 ? lastAt : frameTime(i, dense, step)));
     // a person in the clip and Eufy said no "pet": a low dog or cat (under the full threshold, even in several frames) is
     // kept only when it is one of the household's own animals (its picture print) - a family member at the door was a
     // "dog" at 0.6 in several frames. A sure animal, or Eufy's "pet", as before; nothing learnt: such a low animal goes
@@ -245,6 +287,13 @@ class Detector {
     if (!pet && hits.some((h) => h.some((x) => x.label === "person")) && hits.some((h) => h.some((x) => x.label === "animal" && x.score < full))) {
       lowAnimal = await this._ownLowAnimal(file, hits, at, full, t0);
       if (!lowAnimal.keep) for (const h of hits) for (let i = h.length - 1; i >= 0; i--) if (h[i].label === "animal" && h[i].score < full) h.splice(i, 1);
+    }
+    // a person in the clip and no animal counts: a second look for the household's own animal - the weak cat/dog boxes and
+    // what moved where no box was, printed (DINOv2) and kept only on a match with a taught animal (0.6, as animals.js)
+    let secondLook = null;
+    if (houseKnows && !timeout && hits.some((h) => h.some((x) => x.label === "person")) && !hits.some((h) => h.some((x) => x.label === "animal"))) {
+      const looked = lowAnimal ? lowAnimal.looked || 0 : 0;
+      if (looked < LOW_LOOKS) secondLook = await this._ownSecondLook(file, frames, hits, weak, at, changes, t0);
     }
     // a horse, cow or sheep on a person, or beside one and not sure: the person read wrong (before personOrAnimal, so such
     // an "animal" never takes the person with it)
@@ -254,8 +303,9 @@ class Detector {
     for (let i = 0; i < hits.length; i++) hits[i] = personOrAnimal(hits[i]);
     // the camera's views (a switch from close to wide after 2-3 s) and every car followed within its own view - not only
     // the largest: a parked car beside the camera, seen from the side, was the largest and its plate is never visible
-    const views = viewsOf(hits.map((_h, i) => (i ? frameChange(frames[i - 1], frames[i]) : 0)), hits.map((h) => h.map((x) => x.box)));
-    const cars = carTracks(hits.map((h) => h.filter((x) => x.label === "car")), at, views);
+    // (the low persons kept left out, as before them: the views - and so the cars' tracks - stay as they were)
+    const views = viewsOf(changes, hits.map((h) => h.filter((x) => !(x.label === "person" && x.score < personFull)).map((x) => x.box)));
+    const cars = carTracks(hits.map((h) => h.filter((x) => x.label === "car")), at, views, ir);
     // a person in a parked car's window (a passer-by's reflection): not a person - every car box of a car that stood still
     // the whole clip (each frame's own box of it: the same spot as its largest)
     const still = cars.filter((c) => c.motion === "parked");
@@ -299,9 +349,95 @@ class Detector {
     for (const l of Object.values(labels)) l.frame = at[l.frame];  // (the second, for its picture)
     // each person followed through every frame read (4 a second at first): people coming out one after another each get a
     // track of their own, with the second and box where they are largest (tracks.js)
-    const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at);
+    // (each track marked ir when its largest box is in a night picture: its print is never held against a day one)
+    const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at, ir);
     return { labels, frames: hits.length, ms, timeout, track, persons, crowdAnimals, personFrames, carFrames, people, body: bodyCrop(hits, at),
-             cars, views: views.some(Boolean) ? views : undefined, ...(lowAnimal ? { lowAnimal } : {}) };
+             cars, views: views.some(Boolean) ? views : undefined, ...(lowAnimal ? { lowAnimal } : {}), ...(secondLook ? { secondLook } : {}),
+             ...(ir.some(Boolean) ? { ir } : {}) };
+  }
+
+  /** The house has taught at least one animal (animals.js known()). */
+  _houseKnows() {
+    const house = this.household;
+    return !!(house && typeof house.match === "function" && (typeof house.known === "function" ? house.known() : 0));
+  }
+
+  /**
+   * The clip's last frame (small, as frames()), when the frames read stopped before the clip's end: `n` frames read, the
+   * clip `seconds` long (null: unknown). -> {rgb, at} | null (the frames reached the end already: fewer than the most read)
+   */
+  async _lastFrame(file, n, step, seconds) {
+    if (this._last) return this._last(file, n, step, seconds);
+    if (this._frames || n < this._max()) return null;  // (tests' own frames; or ffmpeg ran to the end of the clip)
+    const readTo = n ? frameTime(n - 1, this.dense, step) : 0;
+    if (seconds != null && seconds - readTo < step + 0.25) return null;  // (the end is read already)
+    const rgb = await new Promise((ok) => {
+      const p = execFile(this.ffmpeg, ["-v", "error", "-sseof", "-0.5", "-i", file, "-frames:v", "1", "-vf", `scale=${W}:${H}`,
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer", maxBuffer: W * H * 3 + 1024 }, (err, out) => ok(err || !out || out.length < W * H * 3 ? null : out.subarray(0, W * H * 3)));
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+    });
+    if (!rgb) return null;
+    const at = Math.round(Math.max(readTo + step, seconds != null ? seconds - 0.5 : 0) * 4) / 4;
+    return { rgb, at };
+  }
+
+  /**
+   * The second look for the household's own animal (a person in the clip, no animal counted): candidates are the weak
+   * cat/dog boxes (`weak` per frame: 0.3-0.5, or found at the feet), the largest first, then regions that moved between
+   * two frames where NanoDet gave no box (image.movingBoxes) beside a person - at most SECOND_LOOKS crops, each printed
+   * (DINOv2) and held against the taught animals; the first match joins its frame as an animal. A person read as a dog
+   * is never kept this way (0.26.3): only a match with a taught animal counts. -> {keep, looked, name?, score?}
+   */
+  async _ownSecondLook(file, frames, hits, weak, at, changes, t0 = Date.now()) {
+    const house = this.household;
+    const cands = [];
+    (weak || []).forEach((list, i) => { for (const x of list || []) cands.push({ i, box: x.box, area: x.area, species: x.species, score: x.score, from: "weak" }); });
+    cands.sort((a, b) => b.area - a.area);
+    // what moved between frames i-1 and i (only beside a person, the light and view unchanged) - kept when something moved
+    // on the same spot between i and i+1 too (a dog walking on; one frame's flicker or compression noise isn't)
+    const regions = hits.map((_h, i) => {
+      if (!i || (changes[i] || 0) >= 0.4) return [];  // (the light or the view changed: everything moved)
+      const two = [...hits[i], ...hits[i - 1]];
+      const persons = two.filter((x) => x.label === "person").map((x) => x.box);
+      if (!persons.length) return [];
+      return movingBoxes(frames[i - 1], frames[i], W, H).filter((m) => {
+        const [y0, x0, y1, x1] = m.box;
+        if (m.area < MOVE_MIN || m.area > MOVE_MAX || x1 - x0 < MOVE_CELLS / 32 || y1 - y0 < MOVE_CELLS / 18) return false;
+        if ((x0 <= 0.01 || x1 >= 0.99) && x1 - x0 < 0.1) return false;  // (a strip at the side: the picture's edge flickering)
+        if (two.some((x) => overlapArea(x.box, m.box) >= 0.5 * m.area)) return false;  // (a person or car that moved: its own box)
+        return persons.some((p) => atFeet(m.box, p));  // (beside a person's legs, smaller than them - as a dog walks)
+      });
+    });
+    const moving = [];
+    regions.forEach((list, i) => {
+      for (const m of list) {
+        if (!(regions[i + 1] || []).some((o) => overlapArea(o.box, m.box) > 0)) continue;
+        moving.push({ i, box: m.box, area: m.area, species: null, score: ANIMAL_WEAK, from: "moving" });
+      }
+    });
+    moving.sort((a, b) => b.area - a.area);
+    const picks = [];
+    for (const c of [...cands, ...moving]) {
+      if (picks.length >= SECOND_LOOKS) break;
+      if (picks.some((p) => p.i === c.i && iouOf(p.box, c.box) > 0.5)) continue;
+      picks.push(c);
+    }
+    let looked = 0;
+    for (const c of picks) {
+      if (Date.now() - t0 > this.limitMs * 1.5) break;
+      const tmp = path.join(os.tmpdir(), `eufynest-second-${process.pid}-${++this.ids}.jpg`);
+      const r = await Promise.resolve(this.animalPrint(file, c.box, tmp, { at: at[c.i], force: true })).catch(() => null);
+      try { fs.unlinkSync(tmp); } catch (_e) { /* never made */ }
+      if (!r || !r.print) continue;
+      looked += 1;
+      const m = house.match(r.print, c.species);
+      if (!m) continue;
+      const kind = c.species || ((house.bank || {})[m.name] || {}).kind;
+      // (its score stays low: on a person's own spot the person stays - personOrAnimal keeps the surer one)
+      hits[c.i].push({ label: "animal", score: c.score, area: c.area, box: c.box, species: ["cat", "dog"].includes(kind) ? kind : c.species || "dog", own: m.name });
+      return { keep: true, looked, name: m.name, score: m.score, from: c.from };
+    }
+    return { keep: false, looked, why: picks.length ? (looked ? "not_own" : "no_print") : "nothing" };
   }
 
   /**
@@ -335,7 +471,7 @@ class Detector {
    * person's width to each side) cut from the frame, fitted (upscaled) into the model's picture and read again - the
    * animals found join that frame's hits at the pet threshold (the same rules for low animals follow). -> {ms, timeout}
    */
-  async _petsAtFeet(frames, hits, t0) {
+  async _petsAtFeet(frames, hits, t0, sink = null) {
     let ms = 0;
     const picks = [];
     hits.forEach((h, i) => { for (const x of h) if (x.label === "person") picks.push({ i, x }); });
@@ -357,8 +493,11 @@ class Detector {
         if (!box) continue;
         const area = Math.max(0, box[2] - box[0]) * Math.max(0, box[3] - box[1]);
         // (the same dog found again round a second person's feet: once)
-        if (hits[i].some((o) => o.label === "animal" && iouOf(o.box, box) > 0.3)) continue;
-        hits[i].push({ ...a, box, area });
+        const into = sink ? sink[i] : hits[i];
+        if (into.some((o) => o.label === "animal" && iouOf(o.box, box) > 0.3)) continue;
+        // (without Eufy's "pet": only a candidate for the household's own animal - `sink`, the frame's weak boxes)
+        if (sink && !["cat", "dog"].includes(a.species)) continue;
+        into.push({ ...a, box, area });
       }
     }
     return { ms, timeout: false };

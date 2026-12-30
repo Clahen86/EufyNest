@@ -256,12 +256,14 @@ class Visits extends EventEmitter {
    * tracks in memory, for telling whether an unnamed track is a named person (personTracksView). `people`/`prints`: the
    * detection's tracks and a print each (null: none).
    */
-  trackLooks(visitId, clipId, sn, people, prints) {
+  trackLooks(visitId, clipId, sn, people, prints, model = null) {
     const v = this.recent.find((x) => x.id === visitId);
     const c = v && (v.ptracks || []).find((x) => x.clip === clipId);
     if (!c || !Array.isArray(prints)) return false;
     const kept = (people || []).map((t, i) => ({ t, p: prints[i] })).filter((x) => x.t && x.t.path && x.t.path.length > 1);
-    kept.forEach((x, k) => { if (c.tracks[k] && Array.isArray(x.p) && x.p.length) LOOKS.set(c.tracks[k], { p: x.p, area: x.t.area, sn, cut: !!(x.t.box && atEdge(x.t.box)) }); });
+    // (model "strong": SigLIP2's prints, Høj - never held against OSNet's; ir: the track in a night picture)
+    kept.forEach((x, k) => { if (c.tracks[k] && Array.isArray(x.p) && x.p.length) LOOKS.set(c.tracks[k], { p: x.p, area: x.t.area, sn, cut: !!(x.t.box && atEdge(x.t.box)),
+                                                                                                    ...(model ? { model } : {}), ...(x.t.ir ? { ir: true } : {}) }); });
     return true;
   }
 
@@ -351,6 +353,19 @@ class Visits extends EventEmitter {
     if (!v || !v.cars || !v.cars[index]) return false;
     v.cars[index] = { ...v.cars[index], plate, name: name || null, conf: 1, corrected: true };
     this.emit("visit", this.view(v));
+    return true;
+  }
+
+  /**
+   * A correction on this visit (corrections.js): what the automatic answer was before the owner's name - kept with the
+   * visit (its last 10; in visits.json), {at, how, kind, was, src, score, maybe, to}.
+   */
+  noteFix(visitId, e) {
+    const v = this.recent.find((x) => x.id === visitId);
+    if (!v || !e) return false;
+    const { visit: _v, ...fix } = e;
+    v.fixes = [...(v.fixes || []), fix].slice(-10);
+    if (this.file) this._saveSoon();
     return true;
   }
 

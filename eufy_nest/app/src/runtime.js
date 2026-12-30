@@ -64,6 +64,8 @@ class Runtime {
     this.recognition = () => recog.effective(this.s);
     this.pipeline.reidOn = () => !!(this.detectOn && this.recognition().parts.reid);
     this.pipeline.strongOn = () => !!(this.detectOn && this.recognition().parts.bodyplus);  // (SigLIP2: Normal/Høj)
+    // (Høj: SigLIP2 also for one clip's people and the walk back - its parts bodyplus and allframes both on)
+    this.pipeline.highOn = () => { const p = this.recognition().parts; return !!(this.detectOn && p.bodyplus && p.allframes); };
     Object.defineProperty(this.detector, "faceFrames", { configurable: true, get: () => recog.faceFrames(this.recognition().parts) });
     Object.defineProperty(this.detector, "scan", { configurable: true, get: () => recog.clipScan(this.recognition()), set: () => {} });
     this.visits.animalsOf = (id) => this.animals.of(id);
