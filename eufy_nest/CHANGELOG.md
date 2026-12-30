@@ -6,6 +6,9 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.26.4 – 2026-12-30
+- A loose box seen in just one frame no longer gives a second frame or counts as an extra person
+
 ## 0.26.3 – 2026-12-30
 - A doubtful dog or cat next to people is kept only when it looks like one of your own animals (a person was taken for a dog)
 - Out and back: someone who walks out and comes back in the same visit stays home – the one coming back is matched by their clothes, and when it can't tell, nothing changes

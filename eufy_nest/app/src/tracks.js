@@ -179,6 +179,16 @@ function personTracks(framesBoxes, at) {
 }
 
 /**
+ * The person boxes (per frame, as for personTracks) that belong to a track seen in at least 2 frames -> Set of those box
+ * arrays (the same objects as given). A box in one frame only (a second box on one body, a reflection) is not in it.
+ */
+function followed(framesBoxes) {
+  const out = new Set();
+  for (const t of trackPersons(framesBoxes)) if (t.boxes.length >= 2) for (const b of t.boxes) out.add(b.box);
+  return out;
+}
+
+/**
  * Which way a person went on a clip, from their track's boxes ([{t, box}]) - the same cues as the integration's presence.py
  * (size_cue, move_cue): growing (measured from the first box not cut off by the picture's border) or the feet coming down
  * the picture is towards the camera; shrinking or going up is away. Both cues must agree when both say something.
@@ -219,4 +229,4 @@ function wentIn(path) {
   return way !== "away" && area >= AT_DOOR && last[2] >= NEAR_BOTTOM;
 }
 
-module.exports = { iou, trackPersons, personTracks, assign, carMotion, trackWay, wentIn, viewsOf, carTracks };
+module.exports = { iou, trackPersons, personTracks, followed, assign, carMotion, trackWay, wentIn, viewsOf, carTracks };

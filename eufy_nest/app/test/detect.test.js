@@ -149,10 +149,10 @@ test("frames: 4 a second for the first 3 s, then 1 a second; labels and the crow
   assert.deepEqual(Array.from({ length: 17 }, (_v, i) => frameTime(i, 3)),
     [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 4, 5, 6, 7]);
   assert.equal(frameTime(5, 0), 5, "dense 0: 1 a second, as before");
-  // a person only in frame 3 (0.75 s) - between two whole seconds: found, its picture at 0.75 s
+  // two persons from frame 3 (0.75 s) - between two whole seconds - to frame 4: found, their picture at 0.75 s
   let i = 0;
   const d = new Detector({ busy: () => false, frames: async () => Array.from({ length: 17 }, () => Buffer.alloc(3)),
-    infer: async () => (i++ === 3 ? out([[0, 0.8, [0.1, 0.1, 0.6, 0.3]], [0, 0.7, [0.1, 0.5, 0.6, 0.7]]]) : out([])) });
+    infer: async () => { const k = i++; return k === 3 || k === 4 ? out([[0, 0.8, [0.1, 0.1, 0.6, 0.3]], [0, 0.7, [0.1, 0.5, 0.6, 0.7]]]) : out([]); } });
   const r = await d.detect("clip.mp4");
   assert.equal(r.labels.person.frame, 0.75);
   assert.equal(r.persons.length, 2);

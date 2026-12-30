@@ -13,7 +13,7 @@ const os = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
 const { frameHits, best, THRESHOLDS, personOrAnimal, largeAnimals, reflections } = require("./labels");
-const { personTracks, viewsOf, carTracks, iou: iouOf } = require("./tracks");
+const { personTracks, followed, viewsOf, carTracks, iou: iouOf } = require("./tracks");
 const { brighten, cropFit, unfit, padTo, frameChange } = require("./image");
 const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;
 // Eufy said "pet" and our first look found no animal: a small dog walks at people's feet and is a few pixels at 416 -
@@ -274,9 +274,16 @@ class Detector {
     s.per_frame_ms = hits.length ? Math.round(inferMs / hits.length) : s.per_frame_ms;
     // every person in the frame where most people are (several at the door: each one's box - not only the largest); as many
     // persons: the frame with more animals beside them (a coloured frame round the dog too), then the larger persons
+    // Only persons followed in at least two frames count (a coloured frame, the group, the crowd): NanoDet's second box on
+    // one walker close to the doorbell, in one frame only, gave two frames on one person (a real visit). A clip of one
+    // frame (or a still picture) as before; nobody followed at all: the largest person of the fullest frame, alone
+    const sure = hits.length > 1 ? followed(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box))) : null;
+    const anyone = !sure || sure.size > 0;
     let crowdFrame = -1, crowd = [], pets = [];
     hits.forEach((h, frame) => {
-      const ps = h.filter((x) => x.label === "person"), as = h.filter((x) => x.label === "animal");
+      let ps = h.filter((x) => x.label === "person" && (!sure || sure.has(x.box)));
+      if (!anyone) ps = h.filter((x) => x.label === "person").sort((a, b) => b.area - a.area).slice(0, 1);
+      const as = h.filter((x) => x.label === "animal");
       const area = ps.reduce((a, x) => a + x.area, 0);
       if (ps.length > crowd.length || (ps.length === crowd.length && ps.length && (as.length > pets.length ||
           (as.length === pets.length && area > crowd.reduce((a, x) => a + x.area, 0))))) { crowd = ps; pets = as; crowdFrame = frame; }
