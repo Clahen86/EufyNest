@@ -55,7 +55,10 @@ RUN set -e; \
     find "$b" -mindepth 1 -maxdepth 1 ! -name linux -exec rm -rf {} +; \
     find "$b/linux" -mindepth 1 -maxdepth 1 ! -name "$a" -exec rm -rf {} +; \
     rm -f "$b/linux/$a"/libonnxruntime.so*; ln -s /usr/lib/libonnxruntime.so.1 "$b/linux/$a/libonnxruntime.so.1"; \
-    [ -f "$b/linux/$a/onnxruntime_binding.node" ]
+    [ -f "$b/linux/$a/onnxruntime_binding.node" ]; \
+    # the arm64 binding is linked against glibc's loader name (ld-linux-aarch64.so.1, the x64 one isn't): musl's loader
+    # under that name, as Alpine's gcompat does (0.28.0's build failed on it)
+    if [ "$TARGETARCH" = arm64 ] && [ ! -e /lib/ld-linux-aarch64.so.1 ]; then ln -s ld-musl-aarch64.so.1 /lib/ld-linux-aarch64.so.1; fi
 # The detector: NanoDet-Plus-m 416 (COCO) by RangiLyu - Apache-2.0. Its release file, checked, so a changed file never
 # gets in.
 ADD --checksum=sha256:59d2f166088889c902f523bf08079391993491324f0d84847e3c4016a8f7cc3d \
@@ -99,7 +102,12 @@ COPY app/ui ./ui
 # native onnxruntime must work in the image: NanoDet (against WebAssembly), YOLOX-tiny and SigLIP2 int8, one run each -
 # else the build fails with what to do (src/smoke.js)
 ENV EUFY_NEST_ORT_NODE=/app/native/node_modules/onnxruntime-node
-RUN node src/smoke.js /app/model
+# On ARM (NanoDet on WebAssembly by default, no device to measure on yet) a failing native check only warns and takes
+# the native binding out, so the add-on runs WebAssembly there as before 0.28.0; on amd64 it fails the build.
+ARG TARGETARCH
+RUN if [ "$TARGETARCH" = arm64 ]; then \
+      node src/smoke.js /app/model || { echo "WARNING: native onnxruntime doesn't run on arm64 - this image uses WebAssembly (docs/maintenance.md)"; rm -rf /app/native; }; \
+    else node src/smoke.js /app/model; fi
 # the integration, put into Home Assistant by the add-on when it's missing (CI copies the repo's custom_components/eufy_nest here)
 COPY integration /app/integration
 ARG BUILD_VERSION=dev

@@ -132,9 +132,14 @@ which is far below any of the matching thresholds.
 
 ## aarch64 status
 
-- Alpine 3.25 ships onnxruntime 1.30.0 for aarch64, and the onnxruntime-node arm64 binding needs only musl, libstdc++ and
-  N-API symbols. The image therefore installs native onnxruntime on aarch64 too, and the arm64 build's smoke check runs it
-  under QEMU.
+- Alpine 3.25 ships onnxruntime 1.30.0 for aarch64. Unlike the x64 one, the onnxruntime-node arm64 binding is linked
+  against glibc's loader name `ld-linux-aarch64.so.1` (0.28.0's arm64 build failed on it: "Error loading shared library
+  ld-linux-aarch64.so.1"). The image links that name to musl's loader (`/lib/ld-musl-aarch64.so.1`), as Alpine's
+  `gcompat` does.
+- On arm64 the smoke check only **warns**: if native still doesn't run there, the build removes `/app/native` and the
+  image runs WebAssembly, as before 0.28.0. On amd64 a failing check fails the build. The CI matrix has
+  `fail-fast: false`, so one arch failing never cancels the other. Look for "WARNING: native onnxruntime doesn't run on
+  arm64" in the arm64 build log to see which way it went.
 - It has **not** been tried on real ARM hardware. Native speed on a Pi is unmeasured.
 - YOLOX is **not** the default on aarch64. ARM boards stay on NanoDet whatever the level. NanoDet and the face, body and
   animal models still use native there when it loads, with WebAssembly as the fallback. `EUFY_NEST_DETECTOR=yolox` turns
