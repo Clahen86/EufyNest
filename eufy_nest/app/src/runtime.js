@@ -44,7 +44,7 @@ class Runtime {
     this.queue.on("clip", (c) => log(`clip ${c.id}: ${Math.round(c.bytes / 1024)} kB, ${c.seconds} s`));
     this.queue.on("missing", (j) => log(`no clip on the HomeBase for a camera ending ${j.sn.slice(-4)}`));
     this.queue.on("failed", (j, e) => log(`clip ${j.sn.slice(-4)} failed: ${e && e.message}`));
-    this.detector = makeDetector ? makeDetector() : new Detector({ model: process.env.MODEL || "/app/model/nanodet-plus-m_416.onnx" });
+    this.detector = makeDetector ? makeDetector() : new Detector({ model: process.env.MODEL || "/app/model/nanodet-plus-m_416.onnx", log });
     this.faces = new Faces({ dataDir, store: this.store, printer: (f) => (this.detectOn ? this.detector.faceprint(f) : null), bank: new FaceBank(dataDir),
       clipFace: (clip, out) => (this.detectOn && this.detector.faceFromClip ? this.detector.faceFromClip(clip, out) : null),
       allFaces: (pic, cropPath) => (this.detectOn && this.detector.facesInImage ? this.detector.facesInImage(pic, cropPath) : null),
@@ -68,6 +68,11 @@ class Runtime {
     this.pipeline.highOn = () => { const p = this.recognition().parts; return !!(this.detectOn && p.bodyplus && p.allframes); };
     Object.defineProperty(this.detector, "faceFrames", { configurable: true, get: () => recog.faceFrames(this.recognition().parts) });
     Object.defineProperty(this.detector, "scan", { configurable: true, get: () => recog.clipScan(this.recognition()), set: () => {} });
+    // the object detector and native onnxruntime's threads by the level too (detectors.js): YOLOX-tiny on 2 threads on
+    // Normal/Høj (x64), NanoDet on 1 on Let - each worker asks with every frame, so a changed level needs no restart
+    const dets = require("./detectors");
+    Object.defineProperty(this.detector, "want", { configurable: true, get: () => dets.wanted(this.recognition()), set: () => {} });
+    Object.defineProperty(this.detector, "threads", { configurable: true, get: () => dets.threadsFor(this.recognition()), set: () => {} });
     this.visits.animalsOf = (id) => this.animals.of(id);
     this.pipeline.detectOn = () => this.detectOn;
     // the cameras' roles as the page shows them (a doorbell watches the door unless picked otherwise): where a visit splits

@@ -12,16 +12,18 @@ const { fork, spawn, execFile } = require("node:child_process");
 const os = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
+const detectors = require("./detectors");
 const { frameHits, best, THRESHOLDS, personOrAnimal, largeAnimals, reflections } = require("./labels");
 const { personTracks, followed, viewsOf, carTracks, lowPersons, iou: iouOf } = require("./tracks");
 const { brighten, cropFit, unfit, padTo, frameChange, isIR, movingBoxes } = require("./image");
-const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;
+// (NanoDet's bands - detectors.js keeps each detector's; YOLOX has its own)
+const { animalLow: ANIMAL_LOW, animalPet: ANIMAL_PET } = detectors.profile("nanodet");
 // persons are read from PERSON_LOW: a box under the usual threshold stays only as part of a person followed through the
 // clip who moves (tracks.lowPersons) - a person far off or in the dark scored 0.35-0.5 and was never counted
-const PERSON_LOW = 0.35;
+const PERSON_LOW = detectors.profile("nanodet").personLow;
 // a cat or dog read this low (or found at the feet without Eufy's "pet") is never an animal by itself - only a candidate
 // for the second look at the household's own animals (_ownSecondLook)
-const ANIMAL_WEAK = 0.3;
+const ANIMAL_WEAK = detectors.profile("nanodet").animalWeak;
 // the second look: at most this many crops (weak boxes first, then something moving where no box was) printed by DINOv2
 const SECOND_LOOKS = 3;
 const MOVE_MIN = 0.003, MOVE_MAX = 0.12, MOVE_CELLS = 2;  // a moving region this share of the picture: an animal's size (not a leaf, not a car)
@@ -123,9 +125,13 @@ class Detector {
                 plateDet = "/app/model/yolo_v9_t_384_plates.onnx", plateOcr = "/app/model/cct_s_v2_global.onnx",
                 animalModel = "/app/model/dinov2_small_q.onnx",
                 reidModel = "/app/model/osnet_ain_x1_0.onnx", strongModel = "/app/model/siglip2_reid_int8.onnx", strongIdleMs = STRONG_IDLE_MS,
-                personLow = PERSON_LOW } = {}) {
+                personLow = PERSON_LOW, yoloxModel = detectors.profile("yolox").file, want = "nanodet",
+                log = (line) => console.log(line) } = {}) {
+    // (want: the object detector asked for - detectors.wanted() by the recognition level, runtime.js; threads: native
+    // onnxruntime's threads, 1 on Let and 2 on Normal/Høj - WebAssembly always runs on one)
     Object.assign(this, { model, ffmpeg, threads, maxFrames, dense, limitMs, thresholds, busy, yunet, sface, plateDet, plateOcr, animalModel, reidModel,
-                          strongModel, strongIdleMs, personLow });
+                          strongModel, strongIdleMs, personLow, yoloxModel, want, log });
+    this.wasmOnly = false;  // native onnxruntime crashed a worker once: WebAssembly from then on (until a restart)
     this.strong = null;  // SigLIP2's own process: started on first need, let go when idle (_strongAsk)
     this.strongWait = new Map();
     this.faceFrames = { fps: 1, frames: 6 };  // where a clip is searched for a face ("alle billeder": more, recognition.js)
@@ -135,17 +141,42 @@ class Detector {
     this.child = null;
     this.ids = 0;
     this.wait = new Map();
-    this.stats = { clips: 0, frames: 0, last_ms: null, avg_ms: null, per_frame_ms: null, skipped: 0, last_skip: null };
+    this.stats = { clips: 0, frames: 0, last_ms: null, avg_ms: null, per_frame_ms: null, skipped: 0, last_skip: null, runtime: null, model: null };
+  }
+
+  /** A worker process (the detector's or SigLIP2's): nice 19, WebAssembly-only once native has crashed one. */
+  _fork(onMessage, onExit) {
+    const env = this.wasmOnly ? { ...process.env, EUFY_NEST_ORT: "wasm" } : process.env;
+    const child = fork(path.join(__dirname, "detect-worker.js"), [], { stdio: ["ignore", "ignore", "inherit", "ipc"], env });
+    try { os.setPriority(child.pid, 19); } catch (_e) { /* not allowed: it still runs */ }
+    child.on("message", (m) => { if (m && m.logs) for (const l of m.logs) this.log(`detection: ${l}`); onMessage(m); });
+    child.on("exit", (code, signal) => {
+      // (killed by a crash - not by stop(): native onnxruntime is the likely cause, so the next worker runs WebAssembly)
+      if (signal && !["SIGTERM", "SIGKILL", "SIGINT"].includes(signal) && !this.wasmOnly && this.stats.runtime !== "wasm") {
+        this.wasmOnly = true;
+        this.log(`detection: the model process crashed (${signal}) - using onnxruntime-web (WebAssembly) from now on; see docs/maintenance.md`);
+      }
+      onExit(code, signal);
+    });
+    return child;
+  }
+
+  /** The bands of the detector that read a frame (detectors.js): NanoDet's as set here, YOLOX's own. */
+  _bands(model) {
+    if (model === "yolox") return detectors.profile("yolox");
+    return { thresholds: this.thresholds, personLow: this.personLow, animalLow: ANIMAL_LOW, animalPet: ANIMAL_PET, animalWeak: ANIMAL_WEAK };
   }
 
   async _start() {
     if (this.child) return;
-    this.child = fork(path.join(__dirname, "detect-worker.js"), [], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
-    try { os.setPriority(this.child.pid, 19); } catch (_e) { /* not allowed: it's still one thread */ }
-    this.child.on("message", (m) => { const w = this.wait.get(m.id); if (w) { this.wait.delete(m.id); w(m); } });
-    this.child.on("exit", () => { this.child = null; for (const w of this.wait.values()) w({ ok: false, error: "the model stopped" }); this.wait.clear(); });
-    const r = await this._ask({ cmd: "load", model: this.model, threads: this.threads }, 120e3);
+    const child = this._fork((m) => { const w = this.wait.get(m.id); if (w) { this.wait.delete(m.id); w(m); } },
+      () => { if (this.child === child) this.child = null; for (const w of this.wait.values()) w({ ok: false, error: "the model stopped" }); this.wait.clear(); });
+    this.child = child;
+    const r = await this._ask({ cmd: "load", model: this.model, yolox: this.yoloxModel, threads: this.threads }, 120e3);
     if (!r.ok) { this.stop(); throw new Error(r.error || "the model didn't load"); }
+    // (WebAssembly: the worker's own line already said why)
+    if (r.runtime === "native" && this.stats.runtime !== "native") this.log(`detection: native onnxruntime${r.version ? ` ${r.version}` : ""}`);
+    this.stats.runtime = r.runtime || null;
   }
 
   _ask(msg, ms) {
@@ -160,8 +191,13 @@ class Detector {
   async _infer1(rgb) {
     if (this._infer) return this._infer(rgb, W, H);
     await this._start();
-    const r = await this._ask({ cmd: "run", rgb: rgb.toString("base64"), w: W, h: H }, 15e3);
+    const r = await this._ask({ cmd: "run", rgb: rgb.toString("base64"), w: W, h: H, detector: this.want, threads: this.threads }, 15e3);
     if (!r.ok) throw new Error(r.error);
+    if (r.model && r.model !== this.stats.model) {
+      const n = r.runtime === "native" ? this.threads : 1;
+      this.log(`detection: object detector ${detectors.profile(r.model).title} (${r.runtime === "native" ? "native" : "WebAssembly"}, ${n} thread${n > 1 ? "s" : ""})`);
+    }
+    this.stats.model = r.model || this.stats.model;
     return r;
   }
 
@@ -235,19 +271,27 @@ class Detector {
       }
     } catch (_e) { return { labels: {}, frames: 0, ms: Date.now() - t0, skipped: "error" }; }
     const hits = [], weak = [];
-    const personFull = (this.thresholds || {}).person ?? 0.5, animalFrom = pet ? ANIMAL_PET : ANIMAL_LOW;
+    // the bands of the detector that read the clip (detectors.js: NanoDet's or YOLOX's own - one model a clip)
+    let B = null, personFull = 0.5, animalFrom = pet ? ANIMAL_PET : ANIMAL_LOW;
+    const bandsOf = (model) => {
+      B = this._bands(model);
+      personFull = (B.thresholds || {}).person ?? 0.5;
+      animalFrom = pet ? B.animalPet : B.animalLow;
+    };
     let timeout = false, inferMs = 0;
     for (const rgb of frames) {
       if (Date.now() - t0 > this.limitMs) { timeout = true; break; }
       let r;
       try { r = await this._infer1(rgb); } catch (_e) { return { labels: {}, frames: hits.length, ms: Date.now() - t0, skipped: "error" }; }
+      if (!B) bandsOf(r.model);
       inferMs += r.ms || 0;
-      const h = frameHits(r.classes, r.scores, r.boxes, r.num, { ...this.thresholds, person: Math.min(this.personLow, personFull), personFull,
-                                                                 animal: Math.min(ANIMAL_WEAK, animalFrom) });
+      const h = frameHits(r.classes, r.scores, r.boxes, r.num, { ...B.thresholds, person: Math.min(B.personLow, personFull), personFull,
+                                                                 animal: Math.min(B.animalWeak, animalFrom) });
       // (a cat or dog under the animal threshold: only a candidate for the household's own animals, never an animal yet)
       weak.push(h.filter((x) => x.label === "animal" && x.score < animalFrom && ["cat", "dog"].includes(x.species) && x.area <= LOW_ANIMAL_MAX_AREA));
       hits.push(h.filter((x) => !(x.label === "animal" && x.score < animalFrom)));
     }
+    if (!B) bandsOf(null);  // (no frame read)
     const ir = frames.slice(0, hits.length).map((f) => isIR(f) === true);  // (night pictures: no colour, and prints never compared with day ones)
     // the picture's change frame to frame (the camera switching its view), and the low persons kept only when followed
     const changes = hits.map((_h, i) => (i ? frameChange(frames[i - 1], frames[i]) : 0));
@@ -257,12 +301,12 @@ class Detector {
     // has taught an animal (what is found then is only a candidate for the second look below, never an animal by itself)
     const houseKnows = this._houseKnows();
     if ((pet || houseKnows) && !timeout && hits.some((h) => h.some((x) => x.label === "person")) && !hits.some((h) => h.some((x) => x.label === "animal"))) {
-      const t = await this._petsAtFeet(frames, hits, t0, pet ? null : weak);
+      const t = await this._petsAtFeet(frames, hits, t0, pet ? null : weak, B);
       inferMs += t.ms; timeout = t.timeout;
     }
     // A dog far off or in the dark scores low (it was missed at 0.65). Read lower, but trusted only when Eufy itself
     // said "pet", or when it is in two frames - a crouching person read as a dog once at 0.61 stays out
-    const full = (this.thresholds || {}).animal ?? 0.65;
+    const full = (B.thresholds || {}).animal ?? 0.65;
     // read lower only as a cat or a dog, and never as a box over most of the picture: NanoDet reads a person right at the
     // door as a "bird" filling the frame at 0.5-0.55, frame after frame (a real doorbell clip)
     for (const h of hits) for (let i = h.length - 1; i >= 0; i--) {
@@ -471,7 +515,7 @@ class Detector {
    * person's width to each side) cut from the frame, fitted (upscaled) into the model's picture and read again - the
    * animals found join that frame's hits at the pet threshold (the same rules for low animals follow). -> {ms, timeout}
    */
-  async _petsAtFeet(frames, hits, t0, sink = null) {
+  async _petsAtFeet(frames, hits, t0, sink = null, bands = null) {
     let ms = 0;
     const picks = [];
     hits.forEach((h, i) => { for (const x of h) if (x.label === "person") picks.push({ i, x }); });
@@ -487,7 +531,8 @@ class Detector {
       let r;
       try { r = await this._infer1(brighten(fit.rgb)); } catch (_e) { continue; }
       ms += r.ms || 0;
-      for (const a of frameHits(r.classes, r.scores, r.boxes, r.num, { ...this.thresholds, animal: ANIMAL_PET })) {
+      const b = bands || this._bands(r.model);
+      for (const a of frameHits(r.classes, r.scores, r.boxes, r.num, { ...b.thresholds, animal: b.animalPet })) {
         if (a.label !== "animal") continue;
         const box = unfit(a.box, fit, W, H, W, H);
         if (!box) continue;
@@ -793,15 +838,12 @@ class Detector {
   /** SigLIP2's process: started when needed, let go after strongIdleMs without a question (so its memory goes too). */
   _strongAsk(msg, ms) {
     if (!this.strong) {
-      this.strong = fork(path.join(__dirname, "detect-worker.js"), [], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
-      try { os.setPriority(this.strong.pid, 19); } catch (_e) { /* still one thread */ }
-      const child = this.strong;
-      child.on("message", (m) => { const w = this.strongWait.get(m.id); if (w) { this.strongWait.delete(m.id); w(m); } });
-      child.on("exit", () => {
+      const child = this._fork((m) => { const w = this.strongWait.get(m.id); if (w) { this.strongWait.delete(m.id); w(m); } }, () => {
         if (this.strong === child) this.strong = null;
         for (const w of this.strongWait.values()) w({ ok: false, error: "the model stopped" });
         this.strongWait.clear();
       });
+      this.strong = child;
     }
     clearTimeout(this._strongIdle);
     return new Promise((ok) => {

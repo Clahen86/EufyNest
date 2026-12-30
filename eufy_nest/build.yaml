@@ -1,3 +1,4 @@
+# the same base as the Dockerfile's ALPINE - bumped together with ORT_NODE there (docs/maintenance.md)
 build_from:
-  amd64: docker.io/library/node:24-alpine
-  aarch64: docker.io/library/node:24-alpine
+  amd64: docker.io/library/node:24-alpine3.25
+  aarch64: docker.io/library/node:24-alpine3.25
