@@ -6,6 +6,18 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.27.0 – 2026-12-30
+- People the detector is unsure of (back turned, a hat, half hidden) count when they move over three frames
+- A person missing from a single frame no longer splits into several people
+- A second box inside a person no longer counts as one more
+- Clothes aren't compared across the camera's switch to its night picture; Høj uses the stronger body print in a clip
+- The clip's last moment is read too
+- Your own animal is looked for more often: moving things beside people and at their feet are checked against it, also without Eufy's "pet"
+- A parked car on a turning camera is left out of the visit; a car followed away by the camera counts as driven off
+- A car's colour comes from its plate's registration; none is given in the night picture
+- Faces from the side, with a hat or at night are learnt as extra pictures when you name the visit yourself – on their own they only give "maybe"
+- When you correct a name, the earlier guess and where it came from are kept, to see what gets it wrong (/api/corrections)
+
 ## 0.26.4 – 2026-12-30
 - A loose box seen in just one frame no longer gives a second frame or counts as an extra person
 
