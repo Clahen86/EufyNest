@@ -10,6 +10,11 @@ const fs = require("node:fs");
 const { EventEmitter } = require("node:events");
 const { labelsOf, ORDER } = require("./labels");
 const { wentIn } = require("./tracks");
+const { trackVerdict } = require("./across");
+
+// a person track -> its body print {p, area, sn} (OSNet-AIN, pipeline trackLooks): in memory only, never in visits.json
+// (a split moves the track objects, the prints go with them; after a restart: none - an unnamed track is then "unsure")
+const LOOKS = new WeakMap();
 
 const BIG_ENOUGH = 0.02;  // a detected thing's box this share of the frame: its frame is a better picture than Eufy's (a person 20 m away on a real clip: 4 %)
 // one came home through the door, and well after that a car came with two others - within gapMs of each other, so one
@@ -99,8 +104,21 @@ function personTracksView(v, spots) {
                  t: p.map((x) => x.t), areas: p.map((x) => r4((x.box[2] - x.box[0]) * (x.box[3] - x.box[1]))),
                  centers: p.map((x) => [r4((x.box[1] + x.box[3]) / 2), r4((x.box[0] + x.box[2]) / 2)]),
                  bottoms: p.map((x) => r4(x.box[2])), edges: p.map((x) => atEdge(x.box)),
-                 edge_start: atEdge(p[0].box), edge_end: atEdge(p[p.length - 1].box) });
+                 edge_start: atEdge(p[0].box), edge_end: atEdge(p[p.length - 1].box), _src: t });
     }
+  }
+  // an unnamed track against each named person's own tracks (body and clothes, across.js trackVerdict): "same" for one
+  // name only -> like: that name (the name itself stays unset - it was no face); presence.py reads reid per name
+  const byName = new Map();
+  for (const x of out) if (x.name && LOOKS.has(x._src)) byName.set(x.name, [...(byName.get(x.name) || []), LOOKS.get(x._src)]);
+  for (const x of out) {
+    const src = x._src;
+    delete x._src;
+    if (x.name || !byName.size) continue;
+    const look = LOOKS.get(src) || null;
+    x.reid = [...byName].map(([name, named]) => ({ name, ...trackVerdict(look, named) }));
+    const same = x.reid.filter((r) => r.verdict === "same");
+    if (same.length === 1) x.like = same[0].name;
   }
   return out.sort((a, b) => a.first - b.first);
 }
@@ -231,6 +249,20 @@ class Visits extends EventEmitter {
     const bell = v.cameras.find((sn) => (this.info(sn) || {}).doorbell);
     if (bell) return bell;
     return [...v.cameras].sort((a, b) => ((this.info(b) || {}).snapshot_at || 0) - ((this.info(a) || {}).snapshot_at || 0))[0];
+  }
+
+  /**
+   * The body prints of one clip's person tracks (pipeline: OSNet-AIN, reidAt on detect's `people`): kept beside the visit's
+   * tracks in memory, for telling whether an unnamed track is a named person (personTracksView). `people`/`prints`: the
+   * detection's tracks and a print each (null: none).
+   */
+  trackLooks(visitId, clipId, sn, people, prints) {
+    const v = this.recent.find((x) => x.id === visitId);
+    const c = v && (v.ptracks || []).find((x) => x.clip === clipId);
+    if (!c || !Array.isArray(prints)) return false;
+    const kept = (people || []).map((t, i) => ({ t, p: prints[i] })).filter((x) => x.t && x.t.path && x.t.path.length > 1);
+    kept.forEach((x, k) => { if (c.tracks[k] && Array.isArray(x.p) && x.p.length) LOOKS.set(c.tracks[k], { p: x.p, area: x.t.area, sn, cut: !!(x.t.box && atEdge(x.t.box)) }); });
+    return true;
   }
 
   /** A clip fetched for one of the visit's cameras. */

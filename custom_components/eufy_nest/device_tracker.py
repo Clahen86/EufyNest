@@ -495,7 +495,7 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
     @callback
     def uncertain(self, why: str, visit: dict[str, Any]) -> None:
         """Seen, but not sure enough to change anything: said in the attributes, the state stays."""
-        if why == "out_and_back":
+        if why in ("out_and_back", "maybe_back"):  # (maybe_back: an unnamed walk back may be them - never away on it)
             self.cancel_visit(visit.get("id"))
         cams = [c.get("name") for c in visit.get("cameras") or []]
         self._info = {**self._info, "uncertain": why, "uncertain_seen": cams[-1] if cams else None,

@@ -48,6 +48,9 @@ class Animals {
     try { fs.writeFileSync(`${this.file}.tmp`, JSON.stringify({ animals: this.bank, visits: [...this.visits] })); fs.renameSync(`${this.file}.tmp`, this.file); } catch (_e) { /* next time */ }
   }
 
+  /** How many animals the household has taught (with a print). */
+  known() { return Object.values(this.bank).filter((a) => a && (a.prints || []).length).length; }
+
   /** The best known animal for a print -> {name, score, maybe} or null. A cat is never matched to a dog (when both are known). */
   match(print, species = null) {
     let bestName = null, best = -1;

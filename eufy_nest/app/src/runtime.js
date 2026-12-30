@@ -53,6 +53,8 @@ class Runtime {
     const { Animals } = require("./animals");
     this.animals = new Animals({ dataDir, store: this.store,
       printer: (frame, box, out) => (this.detectOn && this.detector.animalPrint ? this.detector.animalPrint(frame, box, out) : null) });
+    // (a low dog beside a person, without Eufy's "pet": kept only when it is one of these - detect.js _ownLowAnimal)
+    this.detector.household = this.animals;
     this.pipeline = new Pipeline({ bridge, visits: this.visits, queue: this.queue, store: this.store, detector: this.detector, faces: this.faces });
     this.pipeline.animals = this.animals;
     // a face learnt from Eufy's name (safe cases only): the integration's teaching counts follow

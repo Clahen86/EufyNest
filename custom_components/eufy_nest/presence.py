@@ -131,6 +131,10 @@ def person_direction(tracks: list[dict[str, Any]], roles: dict[str, str], names:
         if kinds == ["outside", "door"]:
             return {"direction": "arriving", "how": "order", "camera": last, "confidence": CONF["order"], "cues": cues}
         if kinds == ["door", "outside"]:
+            # out at the door, and the last time outside coming back towards the house (the bin taken out): out and back
+            outside = [c for t, c in zip(used, cues) if _kind(roles.get(t.get("sn"), "none")) == "outside"]
+            if outside and outside[-1]["direction"] == "arriving":
+                return {"direction": None, "how": "out_and_back", "camera": last, "confidence": 0.0, "cues": cues}
             return {"direction": "leaving", "how": "order", "camera": last, "confidence": CONF["order"], "cues": cues}
         if kinds[0] == kinds[-1] == "door":
             return {"direction": None, "how": "out_and_back", "camera": last, "confidence": 0.0, "cues": cues}
@@ -191,7 +195,8 @@ def person_info(visit: dict[str, Any], roles: dict[str, str], name: str, visit_i
     names = {c.get("sn"): c.get("name") or c.get("sn") for c in visit.get("cameras") or []}
     tracks = visit.get("person_tracks") or []
     people = [p for p in visit.get("people") or [] if p]
-    own = [t for t in tracks if t.get("name") == name]
+    # their own tracks: with their face, or an unnamed one the body re-ID says is surely them (the add-on's like)
+    own = [t for t in tracks if t.get("name") == name or (not t.get("name") and t.get("like") == name)]
     alone = len(people) <= 1 and (visit.get("crowd") or 0) <= 1
     if not own and alone:
         own = list(tracks)  # (only one person on the visit: every track is theirs)
@@ -204,9 +209,29 @@ def person_info(visit: dict[str, Any], roles: dict[str, str], name: str, visit_i
     d = {**person_direction(own, roles, names), "tied": True, "at": at}
     if visit.get("rang") and d["direction"] != "leaving":
         return {**d, "direction": "arriving", "how": "ring", "confidence": CONF["ring"]}
+    if d["direction"] == "leaving" and _maybe_back(tracks, own, roles, name):
+        return {**d, "direction": None, "how": "maybe_back", "confidence": 0.0}
     if not d["direction"] and d["how"] != "out_and_back" and alone and vi.get("direction"):
         return {**vi, "tied": True, "cues": d.get("cues")}  # (alone, own tracks unclear: the cameras' order still says it)
     return d
+
+
+def _maybe_back(tracks: list[dict[str, Any]], own: list[dict[str, Any]], roles: dict[str, str], name: str) -> bool:
+    """Leaving, but after their last own sighting an unnamed person comes towards the house that the body re-ID can't tell
+    apart from them (no print, too small, in between): it may be them coming back - never set away on that. Only one the
+    re-ID calls clearly someone else ("different"), or that is surely another named person (like), lets the leaving stand."""
+    end = max((t.get("last") or 0 for t in own), default=0)
+    for t in tracks:
+        if t.get("name") or (t.get("first") or 0) <= end or t.get("like") not in (None, name):
+            continue
+        means = _towards_means(roles.get(t.get("sn"), "none"))
+        way, _cue, _conf = track_way(t)
+        if not means or not way or (means if way == "towards" else _flip(means)) != "arriving":
+            continue
+        verdict = next((r.get("verdict") for r in t.get("reid") or [] if r.get("name") == name), None)
+        if verdict != "different":
+            return True
+    return False
 
 
 def changes(visit: dict[str, Any], roles: dict[str, str]) -> tuple[list[tuple[str, str, dict[str, Any]]], list[tuple[str, str]]]:

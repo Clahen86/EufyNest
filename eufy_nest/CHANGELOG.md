@@ -6,6 +6,10 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.26.3 – 2026-12-30
+- A doubtful dog or cat next to people is kept only when it looks like one of your own animals (a person was taken for a dog)
+- Out and back: someone who walks out and comes back in the same visit stays home – the one coming back is matched by their clothes, and when it can't tell, nothing changes
+
 ## 0.26.2
 - A person is no longer taken for a large animal (a "horse") when the two overlap
 - A person's reflection in a parked car's window is no longer counted as a person

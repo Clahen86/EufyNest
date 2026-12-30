@@ -628,9 +628,11 @@ class Pipeline {
         // when the clip has more than one - else the fullest frame says it all
         let n = crowd.length, seenLooks = looks;
         const tracks = res.people || [];
-        if (tracks.length > 1 && this.reidOn && this.reidOn() && this.detector.reidAt) {
+        // (also one track alone: its print tells whether an unnamed walk back later is the named person - visits.trackLooks)
+        if (tracks.length && this.reidOn && this.reidOn() && this.detector.reidAt) {
           const prints = await this.detector.reidAt(file, tracks).catch(() => null);
-          const p = prints ? clipPeople(tracks, prints) : null;
+          if (prints && this.visits.trackLooks) this.visits.trackLooks(v.id, clip.id, clip.sn, tracks, prints);
+          const p = prints && tracks.length > 1 ? clipPeople(tracks, prints) : null;
           if (p && p.n > n) { n = p.n; seenLooks = p.looks; }
         }
         clipN = n;

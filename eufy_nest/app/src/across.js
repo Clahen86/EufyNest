@@ -79,4 +79,30 @@ function clipPeople(tracks, prints, same = ONE_CLIP) {
   return { n: people.length, looks: people };
 }
 
-module.exports = { countAcross, clipPeople, SAME, ONE_CLIP };
+/**
+ * An unnamed person track held against a named person's own tracks of the same visit (their body prints, OSNet-AIN): is it
+ * them? Someone took the bin out and came back 20 s later - the walk back had no face. Same visit, same clothes:
+ *  - "same": alike as different people never were on one clip (TRACK.same - different people at most 0.58 there)
+ *  - "different": unlike as the same person never was on one camera (TRACK.diff, below the same person's 0.52); seen only
+ *    on another camera (close-up against the whole body: the same person down to 0.40) only far below that (TRACK.diffOther).
+ *    A print from a box cut off by the picture's border never says "different" (a real visit: the same man walking out of
+ *    the door, half in the picture, against his walk back on that camera 0.39 - and 0.75 against the doorbell's)
+ *  - "unsure": in between, no print, or a box too small to tell (TRACK.minArea)
+ * `look`: {p, area, sn, cut}; `named`: [{p, area, sn, cut}] of one name. -> {verdict, sim} (sim: the closest, null: no prints)
+ */
+const TRACK = { same: 0.62, diff: 0.38, diffOther: 0.25, minArea: 0.004 };
+function trackVerdict(look, named, t = TRACK) {
+  const ok = (x) => x && Array.isArray(x.p) && x.p.length && !(x.area != null && x.area < t.minArea);
+  if (!ok(look)) return { verdict: "unsure", sim: null };
+  const list = (named || []).filter(ok);
+  if (!list.length) return { verdict: "unsure", sim: null };
+  const sims = list.map((x) => ({ c: cosine(look.p, x.p), here: x.sn === look.sn, cut: !!x.cut }));
+  const top = Math.max(...sims.map((x) => x.c));
+  const r = (x) => Math.round(x * 1000) / 1000;
+  if (top >= t.same) return { verdict: "same", sim: r(top) };
+  const whole = look.cut ? [] : sims.filter((x) => !x.cut), here = whole.filter((x) => x.here);
+  if (whole.length && (here.length ? top < t.diff : top < t.diffOther)) return { verdict: "different", sim: r(top) };
+  return { verdict: "unsure", sim: r(top) };
+}
+
+module.exports = { countAcross, clipPeople, trackVerdict, SAME, ONE_CLIP, TRACK };

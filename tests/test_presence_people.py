@@ -403,3 +403,79 @@ async def test_use_for_has_people_with_newer_ha_person_data(hass, addon):
     await later(hass, 5)
     ours = next(s.entity_id for s in hass.states.async_all("device_tracker") if s.attributes.get("person") == "Anna")
     assert storage.data[anna["id"]]["device_trackers"] == [ours]
+
+
+# ---- 0.26.3: out with the bin and back - an unnamed walk back after a named person went out the door
+
+AWAY_DOWN, BACK_DOWN = [0.9, 0.7, 0.5], [0.5, 0.7, 0.95]  # (feet going up the picture: away; down: towards)
+
+
+def _bin_visit(back):
+    """Anna at the door, then walking away on the outside camera; 20 s later `back` (a track) on that camera."""
+    out = tr(CAM, "Anna", T0 + 5000, SHRINKS, bottoms=AWAY_DOWN)
+    return visit([BELL, CAM], [tr(BELL, "Anna", T0, [0.2, 0.2]), out, back], people=(("Anna", False),))
+
+
+def _crowd(v, n=2):
+    v["crowd"] = n  # (two persons seen at once somewhere: the unnamed track is not hers by default)
+    return v
+
+
+def test_door_then_outside_and_her_own_last_track_comes_back_is_out_and_back():
+    v = _bin_visit(tr(CAM, "Anna", T0 + 30000, GROWS, bottoms=BACK_DOWN))
+    assert got(v) == ({}, {"Anna": "out_and_back"})
+    d = person_direction(v["person_tracks"], ROLES)
+    assert (d["direction"], d["how"]) == (None, "out_and_back")
+
+
+def test_door_then_outside_going_away_is_still_leaving():
+    v = visit([BELL, CAM], [tr(BELL, "Anna", T0, [0.2, 0.2]), tr(CAM, "Anna", T0 + 5000, SHRINKS, bottoms=AWAY_DOWN)])
+    assert got(v)[0] == {"Anna": "not_home"}
+
+
+def test_unnamed_walk_back_the_reid_calls_hers_is_her_out_and_back():
+    back = {**tr(CAM, None, T0 + 30000, GROWS, bottoms=BACK_DOWN), "like": "Anna", "reid": [{"name": "Anna", "verdict": "same", "sim": 0.75}]}
+    assert got(_crowd(_bin_visit(back))) == ({}, {"Anna": "out_and_back"})
+
+
+def test_unnamed_walk_back_clearly_someone_else_lets_the_leaving_stand():
+    back = {**tr(CAM, None, T0 + 30000, GROWS, bottoms=BACK_DOWN), "reid": [{"name": "Anna", "verdict": "different", "sim": 0.2}]}
+    assert got(_crowd(_bin_visit(back)))[0] == {"Anna": "not_home"}
+
+
+def test_unnamed_walk_back_unsure_or_without_a_print_never_sets_her_away():
+    unsure = {**tr(CAM, None, T0 + 30000, GROWS, bottoms=BACK_DOWN), "reid": [{"name": "Anna", "verdict": "unsure", "sim": 0.5}]}
+    assert got(_crowd(_bin_visit(unsure))) == ({}, {"Anna": "maybe_back"})
+    no_print = tr(CAM, None, T0 + 30000, GROWS, bottoms=BACK_DOWN)  # (after a restart: no prints, no reid at all)
+    assert got(_crowd(_bin_visit(no_print))) == ({}, {"Anna": "maybe_back"})
+
+
+def test_only_a_walk_back_after_her_counts_and_only_towards_the_house():
+    # someone unnamed walking away too, or standing still: her leaving stands
+    away = {**tr(CAM, None, T0 + 30000, SHRINKS, bottoms=AWAY_DOWN), "reid": [{"name": "Anna", "verdict": "unsure", "sim": 0.5}]}
+    assert got(_crowd(_bin_visit(away)))[0] == {"Anna": "not_home"}
+    still = tr(CAM, None, T0 + 30000, [0.03, 0.03, 0.03])
+    assert got(_crowd(_bin_visit(still)))[0] == {"Anna": "not_home"}
+    # someone coming towards the house BEFORE she went out (e.g. Bo arriving first): not her walk back
+    early = tr(CAM, None, T0 - 9000, GROWS, bottoms=BACK_DOWN)
+    assert got(_crowd(_bin_visit(early)))[0] == {"Anna": "not_home"}
+    # surely another named person (like Bo): not hers
+    bo = {**tr(CAM, None, T0 + 30000, GROWS, bottoms=BACK_DOWN), "like": "Bo"}
+    assert got(_crowd(_bin_visit(bo)))[0] == {"Anna": "not_home"}
+
+
+async def test_the_walk_back_arriving_later_drops_her_waiting_leaving(hass, addon):
+    """The visit first said leaving (door, then away outside); its later clip of an unnamed walk back, unsure: no away."""
+    await setup(hass)
+    await push(hass, addon, arriving(at=-600))
+    v = visit([BELL, CAM], [tr(BELL, "Anna", now_ms(-30), [0.2, 0.2]), tr(CAM, "Anna", now_ms(-25), SHRINKS, bottoms=AWAY_DOWN)],
+              vid="bin", start=now_ms(-30))
+    v["crowd"] = 2
+    await push(hass, addon, v)
+    assert trackers(hass)["Anna"].attributes["leaving_pending"]
+    v = {**v, "person_tracks": [*v["person_tracks"], tr(CAM, None, now_ms(-5), GROWS, bottoms=BACK_DOWN)]}
+    await push(hass, addon, v)
+    await later(hass, LEAVE_GRACE_S + 5)
+    t = trackers(hass)["Anna"]
+    assert t.state == "home" and not t.attributes["leaving_pending"]
+    assert t.attributes["uncertain"] == "maybe_back"

@@ -19,6 +19,11 @@ const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;
 // Eufy said "pet" and our first look found no animal: a small dog walks at people's feet and is a few pixels at 416 -
 // the lower part of up to PET_LOOKS persons (widened, the dog walks beside) is cut out, upscaled and read again
 const PET_LOOKS = 3;
+// a low animal beside a person (no "pet" from Eufy): this many of its largest boxes printed to see if it is the household's
+// (it must match one as animals.js names it - "maybe" 0.6 or more. A lower bar didn't hold on real clips 2026-12-30: a
+// person read as a "dog" reached 0.33 against a taught picture with the owner's legs in it, the household's dog on a
+// camera none of its pictures came from 0.37-0.42 - too close. A sure sighting is learnt once a day: more camera views)
+const LOW_LOOKS = 3;
 const LOW_ANIMAL_MAX_AREA = 0.35;  // an animal under its usual threshold this big is a person close up, not a dog  // an animal read lower than its usual 0.65: two frames, or Eufy said "pet"
 const COLOURS = ["red", "blue", "yellow", "lime"];  // the frames round each person on a picture with several (markFrame)
 
@@ -229,16 +234,24 @@ class Detector {
     if (!pet && hits.filter((h) => h.some((x) => x.label === "animal")).length < 2) {
       for (const h of hits) for (let i = h.length - 1; i >= 0; i--) if (h[i].label === "animal" && h[i].score < full) h.splice(i, 1);
     }
+    // each frame's second in the clip; the extra frames of the first seconds count for the labels and the crowd, while the
+    // tracks below stay 1 a second (coming/going, the car that left read them so)
+    const dense = isImage(file) ? 0 : this.dense;
+    const at = hits.map((_h, i) => frameTime(i, dense, step));
+    // a person in the clip and Eufy said no "pet": a low dog or cat (under the full threshold, even in several frames) is
+    // kept only when it is one of the household's own animals (its picture print) - a family member at the door was a
+    // "dog" at 0.6 in several frames. A sure animal, or Eufy's "pet", as before; nothing learnt: such a low animal goes
+    let lowAnimal = null;
+    if (!pet && hits.some((h) => h.some((x) => x.label === "person")) && hits.some((h) => h.some((x) => x.label === "animal" && x.score < full))) {
+      lowAnimal = await this._ownLowAnimal(file, hits, at, full, t0);
+      if (!lowAnimal.keep) for (const h of hits) for (let i = h.length - 1; i >= 0; i--) if (h[i].label === "animal" && h[i].score < full) h.splice(i, 1);
+    }
     // a horse, cow or sheep on a person, or beside one and not sure: the person read wrong (before personOrAnimal, so such
     // an "animal" never takes the person with it)
     largeAnimals(hits);
     // the household's dog read as a person AND a dog on the same spot: only the surer one (after the weak animals went, so
     // a doubtful dog never takes a real person with it)
     for (let i = 0; i < hits.length; i++) hits[i] = personOrAnimal(hits[i]);
-    // each frame's second in the clip; the extra frames of the first seconds count for the labels and the crowd, while the
-    // tracks below stay 1 a second (coming/going, the car that left read them so)
-    const dense = isImage(file) ? 0 : this.dense;
-    const at = hits.map((_h, i) => frameTime(i, dense, step));
     // the camera's views (a switch from close to wide after 2-3 s) and every car followed within its own view - not only
     // the largest: a parked car beside the camera, seen from the side, was the largest and its plate is never visible
     const views = viewsOf(hits.map((_h, i) => (i ? frameChange(frames[i - 1], frames[i]) : 0)), hits.map((h) => h.map((x) => x.box)));
@@ -281,7 +294,33 @@ class Detector {
     // track of their own, with the second and box where they are largest (tracks.js)
     const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at);
     return { labels, frames: hits.length, ms, timeout, track, persons, crowdAnimals, personFrames, carFrames, people, body: bodyCrop(hits, at),
-             cars, views: views.some(Boolean) ? views : undefined };
+             cars, views: views.some(Boolean) ? views : undefined, ...(lowAnimal ? { lowAnimal } : {}) };
+  }
+
+  /**
+   * A low dog or cat beside a person, without Eufy's "pet": is it the household's own animal? Its largest boxes (up to
+   * LOW_LOOKS) cut from the clip at full size and printed (DINOv2, as animals.js does), held against the animals the house
+   * has taught (`household`: animals.js - match()). -> {keep, looked, name?, score?} - kept on a match (MAYBE or better); no
+   * animal taught, no print (busy, no model, the time limit): not kept.
+   */
+  async _ownLowAnimal(file, hits, at, full, t0 = Date.now()) {
+    const house = this.household;
+    if (!house || typeof house.match !== "function" || !(typeof house.known === "function" ? house.known() : 0)) return { keep: false, looked: 0, why: "none_learnt" };
+    const lows = [];
+    hits.forEach((h, i) => { for (const x of h) if (x.label === "animal" && x.score < full) lows.push({ i, x }); });
+    lows.sort((a, b) => b.x.area - a.x.area);
+    let looked = 0;
+    for (const { i, x } of lows.slice(0, LOW_LOOKS)) {
+      if (Date.now() - t0 > this.limitMs * 1.5) break;
+      const tmp = path.join(os.tmpdir(), `eufynest-low-${process.pid}-${++this.ids}.jpg`);
+      const r = await Promise.resolve(this.animalPrint(file, x.box, tmp, { at: at[i], force: true })).catch(() => null);
+      try { fs.unlinkSync(tmp); } catch (_e) { /* never made */ }
+      if (!r || !r.print) continue;
+      looked += 1;
+      const m = house.match(r.print, x.species);
+      if (m) return { keep: true, looked, name: m.name, score: m.score };
+    }
+    return { keep: false, looked, why: looked ? "not_own" : "no_print" };
   }
 
   /**
@@ -499,8 +538,8 @@ class Detector {
    * The household's animals: the animal's box in a saved frame -> its crop kept as `cropOut` (a JPEG, for teaching and the
    * page) and its picture print (DINOv2-small, 384 numbers). null when busy or it can't be read.
    */
-  async animalPrint(frameFile, box, cropOut) {
-    if (this.busy()) return null;
+  async animalPrint(frameFile, box, cropOut, { at = null, force = false } = {}) {
+    if (!force && this.busy()) return null;
     const [y0, x0, y1, x1] = box;
     const m = 0.08, f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
     const cy0 = Math.max(0, y0 - m * (y1 - y0)), cx0 = Math.max(0, x0 - m * (x1 - x0));
@@ -509,7 +548,8 @@ class Detector {
       const p = execFile(this.ffmpeg, args, opts || {}, (err, out) => ok(err ? null : out || true));
       try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
     });
-    const made = await run(["-v", "error", "-y", "-i", frameFile, "-frames:v", "1", "-vf",
+    // (`at`: a second of a clip - the frame the box was found in; a saved frame or a picture has none)
+    const made = await run(["-v", "error", "-y", ...(at != null && !isImage(frameFile) ? ["-ss", String(at)] : []), "-i", frameFile, "-frames:v", "1", "-vf",
       `crop=iw*${f(cw)}:ih*${f(ch)}:iw*${f(cx0)}:ih*${f(cy0)},scale=240:240:force_original_aspect_ratio=decrease`, "-q:v", "3", cropOut]);
     if (!made) return null;
     // 168 px (12 x 12 patches): half the time of 224 and as good on the household's dog; a print made at 224 before 0.24
