@@ -230,7 +230,7 @@ Add a card: *Edit dashboard → Add card* → *EufyNest*, *EufyNest – one came
 - The page shows what it measured on your machine under Settings → Recognition → Advanced. Heavy parts are skipped and
   logged when the machine is busy.
 - **Animals**: about 0.4 s per animal.
-- The models are small and run in the app (onnxruntime in WebAssembly). Licences are in [DOCS.md](eufy_nest/DOCS.md).
+- The models are small and run in the app (native onnxruntime, WebAssembly as a fallback). Licences are in [DOCS.md](eufy_nest/DOCS.md).
 
 ## Supported hardware
 

@@ -104,7 +104,9 @@ into Frigate's config.yml. `eufy_nest.frigate_config` gives the same YAML in Hom
 
 ## Licences
 
-- Detection: **NanoDet-Plus-m 416** (RangiLyu, Apache-2.0), run with **onnxruntime-web** (MIT).
+- Detection: **NanoDet-Plus-m 416** (RangiLyu, Apache-2.0) on Let and on ARM, **YOLOX-tiny 416** (Megvii, Apache-2.0) on
+  Normal/High on x64. Run with **onnxruntime** (MIT): Alpine's native library through **onnxruntime-node**, or
+  **onnxruntime-web** (WebAssembly) when native can't load.
 - Faces: **YuNet** (MIT) and **SFace** (Apache-2.0), from OpenCV Zoo.
 - Body and clothes: **SigLIP2 person re-ID** (occurra/person_reid_siglip2_naflex_512d, Apache-2.0; made int8 at build) on Normal/Høj,
   **OSNet-AIN x1.0** (Kaiyang Zhou's torchreid, MIT; ONNX by mprib/osnet-ain-x1-0-msmt17-onnx) on Let. A household layer learns
