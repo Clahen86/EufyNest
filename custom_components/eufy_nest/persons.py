@@ -68,10 +68,17 @@ def phone_ok(hass: HomeAssistant, eid: str) -> bool:
 
 
 def _collections(hass: HomeAssistant):
+    """(yaml collection, storage collection) of the person integration. Newer Home Assistant keeps them in a
+    PersonData object (2026.12: entity_component, storage_collection, yaml_collection), older ones in a tuple - read
+    as a tuple only, "Brug til HA's personer" did nothing, without a word."""
     data = hass.data.get(PERSON)
-    if not data or not isinstance(data, tuple) or len(data) < 2:
+    if data is None:
         return None, None
-    return data[0], data[1]  # (yaml collection, storage collection)
+    if hasattr(data, "storage_collection"):
+        return getattr(data, "yaml_collection", None), data.storage_collection
+    if isinstance(data, tuple) and len(data) >= 2:
+        return data[0], data[1]
+    return None, None
 
 
 class PersonLinks:
@@ -118,6 +125,9 @@ class PersonLinks:
         """ours: name -> our tracker's entity id. Each linked person's trackers become [ours]; people no longer linked get theirs back."""
         _yaml, storage = _collections(self.hass)
         if storage is None:
+            if not getattr(self, "_no_store_said", False):
+                self._no_store_said = True
+                _LOGGER.warning("EufyNest: Home Assistant's people can't be found - \"Brug til HA's personer\" can't set their trackers")
             return
         taken: set[str] = set()
         for name, our in sorted(ours.items()):

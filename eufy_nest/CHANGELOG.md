@@ -6,6 +6,9 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.26.1 – 2026-12-30
+- "Use for HA's people" works again on newer Home Assistant (2026.12): the people now follow camera and phone together. Before, it did nothing without saying so
+
 ## 0.26.0 – 2026-12-30
 - The name is in the notification sooner, and updates to it no longer ring on iPhone
 - Faces: all pictures of a person in a clip vote together, and "Not X?" is remembered so the same mistake isn't made again

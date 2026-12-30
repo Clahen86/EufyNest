@@ -386,3 +386,20 @@ async def test_a_visit_split_in_two_keeps_everyones_home(hass, addon):
     t = trackers(hass)
     assert {n: s.state for n, s in t.items()} == {"Anna": "home", "Bo": "home", "Cy": "home"}
     assert [c["home"] for c in t["Bo"].attributes["changes"]] == [True], "one arrival, not taken back and made again"
+
+
+async def test_use_for_has_people_with_newer_ha_person_data(hass, addon):
+    """0.26.1: Home Assistant 2026.12 keeps the people in a PersonData object, not a tuple - read as a tuple only,
+    "Brug til HA's personer" did nothing, without a word."""
+    from types import SimpleNamespace
+
+    hass.states.async_set("device_tracker.anna_phone", "home", {"source_type": "gps"})
+    storage, anna = await _people(hass)
+    old = hass.data["person"]
+    hass.data["person"] = SimpleNamespace(entity_component=old[2] if len(old) > 2 else None, storage_collection=old[1],
+                                          yaml_collection=old[0])
+    await setup(hass, presence_persons=True)
+    await push(hass, addon, arriving("Anna"))
+    await later(hass, 5)
+    ours = next(s.entity_id for s in hass.states.async_all("device_tracker") if s.attributes.get("person") == "Anna")
+    assert storage.data[anna["id"]]["device_trackers"] == [ours]
