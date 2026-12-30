@@ -6,6 +6,11 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.28.0 – 2026-12-30
+- Recognition runs on a real engine instead of the browser one: every model is 2–7× faster, so a clip is read in a few seconds and names come sooner
+- Normal and Høj use a stronger detector (YOLOX-tiny) on x64: more people found, also half hidden or far away, and more animals and cars; Let and ARM keep the light one
+- If the real engine can't start, the add-on falls back to the browser engine by itself and says so in the log
+
 ## 0.27.0 – 2026-12-30
 - People the detector is unsure of (back turned, a hat, half hidden) count when they move over three frames
 - A person missing from a single frame no longer splits into several people
