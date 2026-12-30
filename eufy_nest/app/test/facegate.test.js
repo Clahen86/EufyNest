@@ -104,6 +104,10 @@ test("never learnt below the gate: teaching a poor face names the visit, but no 
     assert.equal(r.poor, why);
     assert.equal(r.named, true, "the integration says 'set to Anna - the face couldn't be learnt'");
     assert.deepEqual(s.bank.names(), {});
+    assert.deepEqual(s.bank.people, {}, "no normal print");
+    // (0.27: one face named by hand - kept apart as a secondary print: never sure alone, see secondary.test.js)
+    assert.equal((s.bank.second.Anna || []).length, 1);
+    assert.equal(r.second, true);
     assert.deepEqual(s.faces.facesOf("v1").map((f) => f.name), ["Anna"], "the visit still gets the name");
   }
 });

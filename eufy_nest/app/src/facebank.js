@@ -8,10 +8,13 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
-const { FACE_MODEL, learnable, poorWhy, cosine } = require("./faceprint");
+const { FACE_MODEL, learnable, poorWhy, secondLearnable, secondPoorWhy, cosine, DUP } = require("./faceprint");
 
 const PER_PERSON = 30;  // the newest prints per person (more teach nothing new and only slow matching)
 const NEG_PER_PERSON = 30;  // the newest "Ikke X?" faces kept per person (0.26) - the same cap as the prints
+// secondary prints (0.27, faceprint.SECOND_SCORE): hand-named faces under the gate - side, hat, night. Kept apart from the
+// normal prints (never in `people`: every rule on those stays as it was), at most this many per person, near-copies once
+const SECOND_PER_PERSON = 10;
 
 class FaceBank {
   constructor(dir) {
@@ -21,11 +24,14 @@ class FaceBank {
     this.meta = {};  // name -> [{id, visit, at}] beside its prints, in the same order
     // name -> [{id, print, visit, sn, at}]: faces the owner said are NOT them ("Ikke X?", 0.26) - such a face never becomes X
     this.neg = {};
+    // name -> [{id, print, visit, at, score, norm, full, second: true}]: the secondary prints (0.27)
+    this.second = {};
     try {
       const j = JSON.parse(fs.readFileSync(this.file, "utf8"));
       this.people = j.people || {};
       this.meta = j.meta || {};
       this.neg = j.neg && typeof j.neg === "object" ? j.neg : {};
+      this.second = j.second && typeof j.second === "object" && j.model === FACE_MODEL ? j.second : {};
       this.old = Array.isArray(j.old) ? j.old : [];  // prints still to be made again (from their small pictures)
       if (j.model !== FACE_MODEL && Object.keys(this.people).length) {
         // a bank from before 0.24 (SFace given another input scale): none of its prints is compared any more - each is
@@ -40,6 +46,7 @@ class FaceBank {
       }
     } catch (_e) { this.people = {}; }
     this.neg = this.neg || {};
+    this.second = this.second || {};
     this.old = this.old || [];
     for (const [n, list] of Object.entries(this.people)) {  // (a bank from before 0.15.0: prints without an origin)
       const m = (this.meta[n] = this.meta[n] || []);
@@ -51,7 +58,8 @@ class FaceBank {
   _save() {
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ version: 3, model: FACE_MODEL, people: this.people, meta: this.meta,
-                                       ...(Object.keys(this.neg).length ? { neg: this.neg } : {}), ...(this.old.length ? { old: this.old } : {}) }),
+                                       ...(Object.keys(this.neg).length ? { neg: this.neg } : {}),
+                                       ...(Object.keys(this.second).length ? { second: this.second } : {}), ...(this.old.length ? { old: this.old } : {}) }),
                      { mode: 0o600 });
     fs.renameSync(tmp, this.file);
   }
@@ -75,6 +83,33 @@ class FaceBank {
     return id;
   }
 
+  /**
+   * A secondary print (a hand-named face under the gate, faceprint.secondLearnable): kept apart, the newest
+   * SECOND_PER_PERSON per person. A near-copy (cosine > DUP) of one of theirs - secondary or normal - isn't kept again.
+   * -> its id (thumb(id): its picture), or null when it was a copy / not good enough even for this
+   */
+  addSecond(name, print, origin = {}) {
+    const n = String(name || "").trim().slice(0, 60);
+    if (!n || !Array.isArray(print) || print.length !== 128 || print.some((x) => typeof x !== "number")) throw new Error("bad print");
+    if (!secondLearnable(origin)) return null;
+    const list = (this.second[n] = this.second[n] || []);
+    if (list.some((x) => cosine(x.print, print) > DUP) || (this.people[n] || []).some((p) => cosine(p, print) > DUP)) {
+      if (!list.length) delete this.second[n];
+      return null;
+    }
+    const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+    list.push({ id, print, visit: origin.visit || null, at: Date.now(), second: true, ...quality(origin) });
+    while (list.length > SECOND_PER_PERSON) this._dropThumb(list.shift());
+    this._save();
+    return id;
+  }
+
+  /** The secondary prints per person ({name: [print]}) - matchPrint's opts.second. */
+  secondPrints() { return Object.fromEntries(Object.entries(this.second).map(([n, l]) => [n, l.map((x) => x.print)])); }
+
+  /** Is this learnt picture one of the person's secondary prints? */
+  isSecond(name, id) { return (this.second[name] || []).some((x) => x.id === id); }
+
   /** One learnt print replaced by a better one of the same face (made again from its full-resolution crop). */
   update(name, id, print, q = {}) {
     const meta = this.meta[name] || [];
@@ -97,10 +132,12 @@ class FaceBank {
   async poor(printer = null) {
     this._checked = this._checked || new Map();  // id -> the check of its picture (memory only)
     const all = [...Object.entries(this.meta).flatMap(([name, list]) => list.map((m) => ({ name, m, stuck: false }))),
-                 ...this.old.filter((o) => o.meta).map((o) => ({ name: o.name, m: o.meta, stuck: true }))];
+                 ...this.old.filter((o) => o.meta).map((o) => ({ name: o.name, m: o.meta, stuck: true })),
+                 // (the secondary prints: judged by their own, milder gate - faceprint.secondLearnable)
+                 ...Object.entries(this.second).flatMap(([name, list]) => list.map((m) => ({ name, m, stuck: false, second: true })))];
     const out = [];
     let checked = 0, unchecked = 0, engine = !!printer;
-    for (const { name, m, stuck } of all) {
+    for (const { name, m, stuck, second } of all) {
       let q = null;
       if (m.score !== undefined && m.norm !== undefined) q = { score: m.score, norm: m.norm, from: "meta" };
       else {
@@ -117,8 +154,8 @@ class FaceBank {
       }
       if (!q) { unchecked += 1; continue; }
       checked += 1;
-      const why = q.why || (learnable(q) ? null : poorWhy(q)) || (stuck ? "not_compared" : null);
-      if (why) out.push({ name, id: m.id, visit: m.visit || null, why, score: q.score ?? null, norm: q.norm ?? null, from: q.from });
+      const why = q.why || (second ? secondPoorWhy(q) : learnable(q) ? null : poorWhy(q)) || (stuck ? "not_compared" : null);
+      if (why) out.push({ name, id: m.id, visit: m.visit || null, why, score: q.score ?? null, norm: q.norm ?? null, from: q.from, ...(second ? { second: true } : {}) });
     }
     return { poor: out, checked, unchecked };
   }
@@ -138,6 +175,11 @@ class FaceBank {
       }
       if (!this.people[who].length) { delete this.people[who]; delete this.meta[who]; }
     }
+    for (const who of Object.keys(this.second)) {
+      if (name && who !== name) continue;
+      const keep = this.second[who].filter((x) => x.visit !== visit || (this._dropThumb(x), (n += 1), false));
+      if (keep.length) this.second[who] = keep; else delete this.second[who];
+    }
     if (n) this._save();
     return n;
   }
@@ -146,6 +188,14 @@ class FaceBank {
   removeId(name, id) {
     const oi = this.old.findIndex((o) => o.name === name && o.meta && o.meta.id === id);
     if (oi >= 0) { this._dropThumb(this.old[oi].meta); this.old.splice(oi, 1); this._save(); return true; }
+    const si = (this.second[name] || []).findIndex((x) => x.id === id);
+    if (si >= 0) {
+      this._dropThumb(this.second[name][si]);
+      this.second[name].splice(si, 1);
+      if (!this.second[name].length) delete this.second[name];
+      this._save();
+      return true;
+    }
     const meta = this.meta[name] || [];
     const i = meta.findIndex((m) => m.id === id);
     if (i < 0) return false;
@@ -159,7 +209,9 @@ class FaceBank {
 
   /** A person's learnt pictures, newest first: [{id, visit, at, picture: bool}]. */
   gallery(name) {
-    return [...(this.meta[name] || []), ...this.old.filter((o) => o.name === name && o.meta).map((o) => o.meta)].reverse().map((m) => ({ ...m, picture: !!(this.thumb(m.id) && fs.existsSync(this.thumb(m.id))) }));
+    const second = (this.second[name] || []).map(({ print: _p, ...m }) => m);
+    return [...(this.meta[name] || []), ...this.old.filter((o) => o.name === name && o.meta).map((o) => o.meta), ...second]
+      .reverse().map((m) => ({ ...m, picture: !!(this.thumb(m.id) && fs.existsSync(this.thumb(m.id))) }));
   }
 
   /** "Ikke X?": this face is not X - kept as one of X's negatives (newest NEG_PER_PERSON). -> its id (thumb(id): its picture) */
@@ -212,17 +264,26 @@ class FaceBank {
     this.old = this.old.filter((o) => (o.name === name ? (this._dropThumb(o.meta), false) : true));
     for (const m of this.meta[name] || []) this._dropThumb(m);
     for (const x of this.neg[name] || []) this._dropThumb(x);
+    for (const x of this.second[name] || []) this._dropThumb(x);
+    const hadSecond = !!this.second[name];
+    delete this.second[name];
     delete this.people[name];
     delete this.meta[name];
     delete this.neg[name];
     this._save();
-    return had;
+    return had || hadSecond;
   }
 
   rename(from, to) {
     const n = String(to || "").trim().slice(0, 60);
     const waiting = this.old.some((o) => o.name === from);
-    if (!n || (!this.people[from] && !waiting)) return false;
+    if (!n || (!this.people[from] && !waiting && !this.second[from])) return false;
+    if (this.second[from] && n !== from) {  // (the secondary prints follow the name, the newest kept)
+      const all = [...(this.second[n] || []), ...this.second[from]];
+      while (all.length > SECOND_PER_PERSON) this._dropThumb(all.shift());
+      this.second[n] = all;
+      delete this.second[from];
+    }
     for (const o of this.old) if (o.name === from) o.name = n;
     if (this.neg[from] && n !== from) {  // (the negatives follow the name)
       this.neg[n] = [...(this.neg[n] || []), ...this.neg[from]].slice(-NEG_PER_PERSON);
@@ -292,4 +353,4 @@ function quality(q) {
   return out;
 }
 
-module.exports = { FaceBank, PER_PERSON, NEG_PER_PERSON };
+module.exports = { FaceBank, PER_PERSON, NEG_PER_PERSON, SECOND_PER_PERSON };

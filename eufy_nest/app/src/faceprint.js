@@ -25,6 +25,13 @@ const FACE_MODEL = "sface-rgb255";  // the prints' kind: a print made another wa
 const SURE_SCORE = 0.85;   // a face's YuNet score: under it a name is at most "maybe"
 const LEARN_SCORE = 0.85;  // ... and it is never learnt from (taught, auto-learnt, Eufy's name, made again)
 const LEARN_NORM = 7;      // SFace's raw print length: under it never learnt from
+// Secondary prints (0.27): a face the owner named by hand (one clear person on the visit, or the face tapped) that misses
+// the gate above - from the side, under a hood, at night - is still learnt, marked second: YuNet >= 0.70 (the detector's
+// own default; the 45 non-faces of face test 2 sat mostly at 0.6-0.8, so they are never trusted alone) and a raw norm
+// >= 5.5 (well under the clean set's >= 8, above the blur/turned faces' ~4-5). Such a print alone gives at most "maybe";
+// it makes a name sure only together with a normal print's answer for the same person (see matchPrint opts.second)
+const SECOND_SCORE = 0.7;
+const SECOND_NORM = 5.5;
 // matching (face test 1, 2026-12-29): a person's score is the mean of their 2 best prints, after near-copies of one picture
 // (cosine > 0.99 to another of theirs) are counted once - the best single print let one odd print win (sure-wrong 3 -> 1)
 const DUP = 0.99;
@@ -140,6 +147,18 @@ function poorWhy(f) {
   return null;
 }
 
+/** May a face be learnt as a secondary print (a hand-named face under the gate - see SECOND_SCORE)? */
+function secondLearnable(f) {
+  return !!f && Number(f.score) >= SECOND_SCORE && Number(f.norm) >= SECOND_NORM;
+}
+
+/** Why a face can't be a secondary print ("low_score", "low_norm") - null when it can. */
+function secondPoorWhy(f) {
+  if (!f || !(Number(f.score) >= SECOND_SCORE)) return "low_score";
+  if (!(Number(f.norm) >= SECOND_NORM)) return "low_norm";
+  return null;
+}
+
 /** A person's prints with near-copies (cosine > DUP to one already kept) counted once. */
 function dedupe(prints) {
   const out = [];
@@ -182,7 +201,12 @@ function matchPrint(print, bank, same = SAME, band = MAYBE_BAND, opts = {}) {
     if (negBlocked(print, (opts.neg || {})[name], r.score, same)) continue;  // ("Ikke X?" said about a face like this one)
     if (!best || r.score > best.cosine) best = { name, cosine: r.score, n: r.n };
   }
-  if (!best) return null;
+  const out = best ? normalMatch(best, same, band, opts) : null;
+  return opts.second ? withSecond(out, print, opts.second, same, band, opts) : out;
+}
+
+/** The answer from the normal prints' best person (see matchPrint) - null when not even near. */
+function normalMatch(best, same, band, opts) {
   const c = Math.round(best.cosine * 1e5) / 1e5;
   const conf = c >= same ? 0.5 + ((c - same) / (1 - same)) * 0.5 : 0.5 * Math.max(0, (c - (same - band)) / band);
   if (c < same - band) return null;
@@ -190,6 +214,36 @@ function matchPrint(print, bank, same = SAME, band = MAYBE_BAND, opts = {}) {
   const out = { name: best.name, cosine: c, confidence: Math.round(conf * 100) / 100, maybe: !!why, prints: best.n };
   if (why && why !== "under") { out.why = why; out.confidence = Math.min(out.confidence, 0.49); }
   return out;
+}
+
+/**
+ * The secondary prints' say (opts.second: {name: [print]}, see SECOND_SCORE). They never make a name sure alone:
+ *  - the normal prints already sure: unchanged
+ *  - the normal prints' "maybe" for X (just under the threshold, a face under SURE_SCORE but at least SECOND_SCORE, or
+ *    X with one print) and X's secondary prints at the threshold: sure (why gone, second: true)
+ *  - else X's secondary prints at the threshold (none of the normal prints near, or nearer than the normal answer):
+ *    "maybe" for X (why "second") - never sure
+ * The owner's "Ikke X?" faces rule X's secondary prints out too.
+ */
+function withSecond(out, print, second, same, band, opts) {
+  if (out && !out.maybe) return out;
+  let best = null;
+  for (const [name, prints] of Object.entries(second || {})) {
+    if (!prints || !prints.length) continue;
+    const s = personScore(print, prints).score;
+    if (negBlocked(print, (opts.neg || {})[name], s, same)) continue;
+    if (!best || s > best.score) best = { name, score: s };
+  }
+  if (!best || best.score < same) return out;
+  const c2 = Math.round(best.score * 1e5) / 1e5;
+  const faceOk = opts.score === undefined || Number(opts.score) >= SECOND_SCORE;
+  if (out && out.name === best.name && faceOk && ["under", "low_score", "one_print", undefined].includes(out.why)) {
+    const c = Math.max(out.cosine, same);
+    const { why: _w, ...rest } = out;
+    return { ...rest, maybe: false, second: true, second_cosine: c2, confidence: Math.max(0.5, Math.round((0.5 + ((c - same) / (1 - same)) * 0.5) * 100) / 100) };
+  }
+  if (out && out.cosine >= c2) return out;
+  return { name: best.name, cosine: c2, confidence: 0.49, maybe: true, prints: 0, why: "second", second: true, second_cosine: c2 };
 }
 
 /** Is X ruled out for this face by one of X's negatives (see NEG_SAME)? own: the face's score for X's own prints. */
@@ -224,7 +278,7 @@ function scoreAll(print, bank, same = SAME, neg = {}) {
 function voteMatch(frames, bank, band = MAYBE_BAND, opts = {}) {
   const rows = (frames || []).filter((f) => f && Array.isArray(f.print)).map((f) => {
     const same = f.same || SAME;
-    return { m: matchPrint(f.print, bank, same, band, { score: f.score, neg: opts.neg }), all: scoreAll(f.print, bank, same, opts.neg) };
+    return { m: matchPrint(f.print, bank, same, band, { score: f.score, neg: opts.neg, second: opts.second }), all: scoreAll(f.print, bank, same, opts.neg) };
   });
   const votes = rows.filter((r) => r.m);
   if (!votes.length) return null;
@@ -232,6 +286,7 @@ function voteMatch(frames, bank, band = MAYBE_BAND, opts = {}) {
   for (const { m } of votes) {
     const t = tally.get(m.name) || { name: m.name, n: 0, sum: 0, conf: 0, sure: false, prints: m.prints, why: null };
     t.n += 1; t.sum += m.cosine; t.conf += m.confidence; t.sure = t.sure || !m.maybe; t.why = t.why || m.why || null;
+    if (m.second) t.second = true;
     tally.set(m.name, t);
   }
   const [a, b] = [...tally.values()].sort((x, y) => y.n - x.n || y.sum - x.sum);
@@ -239,6 +294,7 @@ function voteMatch(frames, bank, band = MAYBE_BAND, opts = {}) {
   const clear = !b || (a.n >= 2 * b.n && mean(a.name) - mean(b.name) >= VOTE_MARGIN);
   const out = { name: a.name, cosine: Math.round((a.sum / a.n) * 1e5) / 1e5, confidence: Math.round((a.conf / a.n) * 100) / 100,
                 maybe: !(a.sure && clear), prints: a.prints, frames: votes.length, agree: a.n };
+  if (a.second) out.second = true;
   if (out.maybe) { out.why = clear ? a.why || "under" : "vote"; out.confidence = Math.min(out.confidence, 0.49); }
   return out;
 }
@@ -256,6 +312,6 @@ function fullCrop(box, margin = 0) {
   return `crop=w='min(${k(cw)},iw-${k(cx)})':h='min(${k(ch)},ih-${k(cy)})':x='${k(cx)}':y='${k(cy)}'`;
 }
 
-module.exports = { SIZE, TEMPLATE, SAME, OLD_SAME, FACE_MODEL, MAYBE_BAND, SURE_SCORE, LEARN_SCORE, LEARN_NORM, DUP, TOP, NEG_SAME, VOTE_MARGIN,
-                   yunetInput, decodeYunet, nms, similarity, alignToSface, normalize, rawNorm, learnable, poorWhy, dedupe, personScore, cosine,
+module.exports = { SIZE, TEMPLATE, SAME, OLD_SAME, FACE_MODEL, MAYBE_BAND, SURE_SCORE, LEARN_SCORE, LEARN_NORM, SECOND_SCORE, SECOND_NORM, DUP, TOP, NEG_SAME, VOTE_MARGIN,
+                   yunetInput, decodeYunet, nms, similarity, alignToSface, normalize, rawNorm, learnable, poorWhy, secondLearnable, secondPoorWhy, dedupe, personScore, cosine,
                    matchPrint, negBlocked, scoreAll, voteMatch, fullCrop };

@@ -13,11 +13,12 @@
  * (Eufy's counts as 0.9). A match just under the threshold (within 0.1) is "maybe <name>". No name: unknown person.
  */
 const { spawn } = require("node:child_process");
-const { matchPrint, voteMatch, personScore, negBlocked, cosine, SAME, OLD_SAME, SURE_SCORE, learnable, poorWhy, fullCrop,
+const { matchPrint, voteMatch, personScore, negBlocked, cosine, SAME, OLD_SAME, SURE_SCORE, learnable, poorWhy, secondLearnable, fullCrop,
         MAYBE_BAND: NEAR } = require("./faceprint");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const { Corrections } = require("./corrections");
 
 const EUFY_CONFIDENCE = 0.9;
 const MAX_CROPS = 5;  // faces per visit (0.16.0: 5 - several people at the door, each named)
@@ -119,7 +120,9 @@ function combine(eufyNames, crops) {
                            confidence: Math.round(Math.max(EUFY_CONFIDENCE, m.confidence) * 100) / 100, maybe: false });
       continue;
     }
-    add({ name: m.name, source: m.source || "compreface", confidence: Math.round(m.confidence * 100) / 100, maybe: m.maybe });
+    // (its cosine, why it is only "maybe" and whether secondary prints spoke: kept for the corrections log)
+    add({ name: m.name, source: m.source || "compreface", confidence: Math.round(m.confidence * 100) / 100, maybe: m.maybe,
+          ...(Number.isFinite(m.cosine) ? { score: m.cosine } : {}), ...(m.why ? { match_why: m.why } : {}), ...(m.second ? { second: true } : {}) });
   }
   const out = [...people.values()];
   if (!out.length && (unknown || (eufyNames || []).length)) out.push({ name: null, source: unknown ? "compreface" : "eufy", confidence: 0, maybe: false });
@@ -160,6 +163,8 @@ class Faces {
     this.byVisit = new Map();  // visit -> {eufy: [names], sent: n, matches: [], crops: [files], prints: [..]} - memory only
     // the last settings Home Assistant sent, kept: an add-on started (updated) before the integration is back keeps faces
     // on for the cameras that had them (0.14.1 switched them off: "off for this camera" until the entry was reloaded)
+    // what the automatic answer was each time the owner named someone by hand (0.27, corrections.js)
+    this.corrections = new Corrections(dataDir || null);
     this.cfgFile = dataDir ? path.join(dataDir, "faces_config.json") : null;
     this.dataDir = dataDir;
     if (this.cfgFile) {
@@ -219,10 +224,13 @@ class Faces {
    * threshold, the owner's "Ikke X?" faces ruling X out.
    */
   _match(print, score, sn = null) {
-    return matchPrint(print, this.bank.people, this._thr(sn), undefined, { score: score || 0, neg: this._neg() });
+    return matchPrint(print, this.bank.people, this._thr(sn), undefined, { score: score || 0, neg: this._neg(), second: this._second() });
   }
 
   _neg() { return this.bank && this.bank.negPrints ? this.bank.negPrints() : {}; }
+
+  /** The secondary prints (hand-named faces under the gate, 0.27): at most "maybe" alone - faceprint.matchPrint. */
+  _second() { return this.bank && this.bank.secondPrints ? this.bank.secondPrints() : null; }
 
   now() { return Date.now(); }
 
@@ -313,7 +321,7 @@ class Faces {
     }
     for (const list of groups.values()) {
       const b = list.length === 1 ? this._match(list[0].print, list[0].q, list[0].sn)
-        : voteMatch(list.map((m) => ({ print: m.print, score: m.q || 0, same: this._thr(m.sn) })), this.bank.people, undefined, { neg: this._neg() });
+        : voteMatch(list.map((m) => ({ print: m.print, score: m.q || 0, same: this._thr(m.sn) })), this.bank.people, undefined, { neg: this._neg(), second: this._second() });
       out.push({ ...list[0], builtin: b });
       for (const m of list.slice(1)) if (m.cf !== undefined) out.push({ cf: m.cf, crop: m.crop });
       const sure = this._sure(v, b), fids = new Set(list.map((m) => m.fid));
@@ -671,15 +679,25 @@ class Faces {
    * found there that isn't clear enough is not learnt; none found there (or no learn printer): the face's own print, when
    * the face itself was clear. -> {ok, print, score, norm, box, full} | {ok: false, why}
    */
-  async _learnPrint(seen, file) {
-    if (!seen || !seen.print || !learnable(seen)) return { ok: false, why: poorWhy(seen) };
+  async _learnPrint(seen, file, { second = false } = {}) {
+    // second (0.27): a face named by hand that misses the gate - its best print kept as `second` when it passes the
+    // secondary gate (faceprint.secondLearnable): learnt apart, never sure alone
+    const mild = second && !!seen && !!seen.print && secondLearnable(seen);
+    if (!seen || !seen.print || (!learnable(seen) && !mild)) return { ok: false, why: poorWhy(seen) };
     let lp = null;
     if (this.learnPrinter && file && fs.existsSync(file)) { try { lp = await this.learnPrinter(file); } catch (_e) { lp = null; } }
-    if (lp && Array.isArray(lp.print) && lp.print.length === 128) {
-      if (!learnable(lp)) return { ok: false, why: poorWhy(lp), full: true };
-      return { ok: true, print: lp.print, score: lp.score, norm: lp.norm, box: lp.box || null, full: true };
+    const full = lp && Array.isArray(lp.print) && lp.print.length === 128;
+    const cand = full ? { print: lp.print, score: lp.score, norm: lp.norm, box: lp.box || null, full: true }
+      : { print: seen.print, score: seen.score, norm: seen.norm, box: null, full: false };
+    if (learnable(seen) && learnable(cand)) return { ok: true, ...cand };
+    const why = learnable(seen) ? poorWhy(cand) : poorWhy(seen);
+    const out = { ok: false, why, ...(full ? { full: true } : {}) };
+    if (second) {
+      // (the full-resolution print when there is one - else the face's own; the better of the two by the mild gate)
+      const pick = secondLearnable(cand) ? cand : !full ? null : secondLearnable(seen) ? { print: seen.print, score: seen.score, norm: seen.norm, box: null, full: false } : null;
+      if (pick) out.second = pick;
     }
-    return { ok: true, print: seen.print, score: seen.score, norm: seen.norm, box: null, full: false };
+    return out;
   }
 
   /** An auto-learnt print made again from its full-resolution crop (see _learnPrint), and its learnt picture made. */
@@ -741,10 +759,34 @@ class Faces {
   }
 
   /**
+   * The face a name given on the visit goes to: the one tapped (`faceIndex` in facesOf), else the first without a name,
+   * else the first. null: no usable face.
+   */
+  faceFor(visit, faceIndex = null) {
+    const usable = this._usable(this.byVisit.get(visit));
+    if (!usable.length) return null;
+    return (faceIndex !== null && faceIndex !== undefined && usable[Number(faceIndex)]) || usable.find((f) => !f.name) || usable[0];
+  }
+
+  /**
+   * What the face a name goes to was called before (for the corrections log): {name, src} - src "manual" (named by hand
+   * before), "builtin" (our own sure match), "eufy" (Eufy's name placed on it), "compreface"; name null: it had none.
+   */
+  faceGuess(visit, faceIndex = null) {
+    const f = this.faceFor(visit, faceIndex);
+    if (!f) return null;
+    if (f.name) return { name: f.name, src: "manual" };
+    if (f.matched) return { name: f.matched, src: "builtin" };
+    if (f.eufy) return { name: f.eufy, src: "eufy" };
+    if (f.cf) return { name: f.cf, src: "compreface" };
+    return { name: null, src: null };
+  }
+
+  /**
    * teach_face: one of the visit's faces (the one tapped - `faceIndex` in facesOf, else the best) taught to the built-in
    * engine (its print, remembering this visit, with a small picture for the person's gallery) and to CompreFace when set.
    */
-  async teach(visit, name, bestHits, clipFiles = [], faceIndex = null, { mild = true } = {}) {
+  async teach(visit, name, bestHits, clipFiles = [], faceIndex = null, { mild = true, crowd = 0 } = {}) {
     const builtin = !!(this.printer && this.bank), cf = !!(this.cfg.url && this.cfg.key);
     if (!builtin && !cf) throw new Error("no face engine is set up");
     const v = this._v(visit);
@@ -763,7 +805,8 @@ class Faces {
     }
     const usable = this._usable(v);
     if (!usable.length) throw Object.assign(new Error("no face found in the clip"), { code: "no_face" });
-    const face = (faceIndex !== null && faceIndex !== undefined && usable[Number(faceIndex)]) || usable.find((f) => !f.name) || usable[0];
+    const tapped = faceIndex !== null && faceIndex !== undefined && !!usable[Number(faceIndex)];
+    const face = this.faceFor(visit, faceIndex);
     const subject = String(name).trim().slice(0, 60);
     // its camera just missed them (0.26): a little milder there - looked at before the face itself is learnt
     if (mild && subject && (!face.matched || face.matched === subject) && this._nearMiss(face, subject)) this._camStep(face.sn, -CAM_DOWN);
@@ -775,7 +818,10 @@ class Faces {
     const taught = { subject, builtin: false, compreface: false };
     if (builtin && face.print) {
       // the quality gate: a poor face (turned, blurred - or no face at all) names the visit but is never learnt
-      const lp = await this._learnPrint(face, file);
+      // (secondary prints, 0.27: only where the name surely belongs to this face - the face tapped, or the visit's one
+      // face of one person)
+      const clear = tapped || (usable.filter((f) => f.print).length === 1 && !(crowd > 1));
+      const lp = await this._learnPrint(face, file, { second: clear && !!this.bank.addSecond });
       if (lp.ok) {
         const id = this.bank.add(subject, lp.print, { visit, score: lp.score, norm: lp.norm, full: lp.full });
         taught.builtin = true;
@@ -784,6 +830,10 @@ class Faces {
       } else {
         taught.poor = lp.why;
         taught.named = true;  // ("Set to <name> - the face couldn't be learnt from this visit")
+        if (lp.second) {
+          const id = this.bank.addSecond(subject, lp.second.print, { visit, score: lp.second.score, norm: lp.second.norm, full: lp.second.full });
+          if (id) { taught.second = true; taught.id = id; await this._thumb(file, this.bank.thumb(id), lp.second.box); }
+        }
       }
     }
     if (!cf) {

@@ -11,6 +11,7 @@ const os = require("node:os");
 const { suggest, guessRoles, missing } = require("./guide");
 const frigateSetup = require("./frigate_setup");
 const compreSetup = require("./compreface_setup");
+const { noteFix, priorGuess, addedGuess } = require("./corrections");
 
 // the car lookups that need a key, by Home Assistant's country (the Netherlands' RDW needs none)
 const PLATE_KEYS = { DK: "motorapi_key", NO: "vegvesen_key", GB: "dvla_key" };
@@ -133,6 +134,13 @@ class Ui {
     // the learnt face pictures under the quality gate (read-only: delete one with the delete_print action)
     if (p === "/api/faces/poor" && req.method === "GET") {
       try { send(res, 200, rt.poorFaces ? await rt.poorFaces() : { poor: [], checked: 0, unchecked: 0 }); } catch (e) { send(res, 500, { error: String(e.message || e) }); }
+      return;
+    }
+    // the corrections log (read-only): per source how often its name was wrong / it gave none, and the newest entries
+    if (p === "/api/corrections" && req.method === "GET") {
+      const c = rt.faces && rt.faces.corrections;
+      const last = Math.min(500, Math.max(0, Number(url.searchParams.get("last")) || 50));
+      send(res, 200, c ? c.summary({ last }) : { total: 0, kinds: {}, by_source: {}, by_clue: {}, last: [] });
       return;
     }
     if (p === "/api/settings" && req.method === "PUT") {
@@ -442,7 +450,9 @@ class Ui {
         const raw = rt.visits.raw ? rt.visits.raw(String(args.visit || "")) : null;
         const name = String(args.name || "").trim().slice(0, 60);
         if (!raw || !name) throw Object.assign(new Error("no visit or name"), { code: "no_visit" });
+        const prior = addedGuess(raw.people, name);  // (the corrections log: an automatic answer had them, or nobody did)
         rt.visits.people(raw.id, [...(raw.people || []), { name, source: "manual", confidence: 1, maybe: false }], { added: true });
+        if (prior) noteFix({ corrections: rt.faces.corrections, visits: rt.visits, raw, how: "add_name", prior, to: name });
         if (rt.pipeline && rt.pipeline.learnHints) rt.pipeline.learnHints(raw.id, name);
         if (rt.faces.nearMiss) rt.faces.nearMiss(raw.id, name);  // (a camera whose face just missed them: a little milder)
         result = { added: true };
@@ -452,6 +462,10 @@ class Ui {
         if (!raw) throw Object.assign(new Error("no such visit"), { code: "no_visit" });
         const to = args.to ? String(args.to).trim().slice(0, 60) : null;
         const clips = (raw.clips || []).map((c) => ({ id: c.id, file: rt.store.file(c.id) })).filter((c) => c.file);
+        // (the corrections log: the name taken away and where it came from - before anything changes)
+        const g = rt.faces.faceGuess ? rt.faces.faceGuess(raw.id, args.face ?? null) : null;
+        const prior = args.from ? priorGuess(raw.people, { name: String(args.from), faceSrc: g && g.name === String(args.from) ? g.src : null })
+          : g && g.name ? priorGuess(raw.people, { name: g.name, faceSrc: g.src }) : priorGuess(raw.people, { crowd: raw.crowd || 0 });
         let out;
         try {
           out = await rt.faces.correct(raw.id, String(args.from || ""), to, { bestHits: raw.personHits || [], clipFiles: clips, faceIndex: args.face ?? null });
@@ -462,6 +476,7 @@ class Ui {
         let people = (raw.people || []).map((p) => (p.name === args.from ? (to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }) : p));
         if (rt.faces.namedPeople && rt.faces.facesOf && rt.faces.facesOf(raw.id).length) people = rt.faces.namedPeople(raw.id, people.filter((p) => p.name !== args.from), raw.crowd);
         rt.visits.people(raw.id, people.length ? people : [to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }]);
+        noteFix({ corrections: rt.faces.corrections, visits: rt.visits, raw, how: "correct", prior, to });
         if (rt.visits.teachable && rt.faces.teachable) rt.visits.teachable(raw.id, rt.faces.teachable(raw.id));
         const learnt = !!(out.taught && !out.taught.poor);  // (a poor face names the visit but isn't learnt: the gate)
         result = { removed: out.removed, taught: learnt, ...(out.taught && out.taught.poor ? { poor: true } : {}) };
@@ -472,8 +487,10 @@ class Ui {
         // an "Ikke X?" taken back: that face may become X again
         if (!rt.faces.bank || !rt.faces.bank.removeNegative || !rt.faces.bank.removeNegative(String(args.name || ""), String(args.id || ""))) throw new Error("not found");
       } else if (action === "delete_print") {
+        // (a secondary print was never counted as taught by the integration: nothing to count down)
+        const second = !!(rt.faces.bank && rt.faces.bank.isSecond && rt.faces.bank.isSecond(String(args.name || ""), String(args.id || "")));
         if (!rt.faces.bank || !rt.faces.bank.removeId(String(args.name || ""), String(args.id || ""))) throw new Error("not found");
-        api.uiAction("corrected", { from: String(args.name), to: null }).catch(() => {});
+        if (!second) api.uiAction("corrected", { from: String(args.name), to: null }).catch(() => {});
       } else if (action === "set_property") {
         // a camera or HomeBase setting (the same action the integration uses): checked against Eufy's description there
         if (!SN.test(String(args.sn || ""))) throw new Error("bad camera");

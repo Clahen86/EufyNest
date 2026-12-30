@@ -22,6 +22,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { WebSocketServer } = require("ws");
+const { noteFix, priorGuess, addedGuess } = require("./corrections");
 
 function same(a, b) {
   const x = Buffer.from(String(a || "")), y = Buffer.from(String(b || ""));
@@ -332,9 +333,17 @@ class Api {
         if (!raw) throw new Error("no such visit");
         // (the visit's clips too: no person crop at night -> a face from the clip's whole frames)
         const clips = (raw.clips || []).map((c) => ({ id: c.id, file: this.store ? this.store.file(c.id) : null })).filter((c) => c.file);
+        // (what the automatic answer was, before the name replaces it: the corrections log)
+        const fixed = (to) => {
+          const g = this.faces.faceGuess ? this.faces.faceGuess(raw.id, msg.face ?? null) : null;
+          const prior = g && g.name ? priorGuess(before, { name: g.name, faceSrc: g.src }) : priorGuess(before, { crowd: raw.crowd || 0 });
+          return () => noteFix({ corrections: this.faces.corrections, visits: this.visits, raw, how: "teach", prior, to });
+        };
+        const before = (raw.people || []).map((p) => ({ ...p }));
+        const note = fixed(String(msg.name || "").trim().slice(0, 60));
         let taught;
         try {
-          taught = await this.faces.teach(raw.id, msg.name, raw.personHits, clips, msg.face ?? null);
+          taught = await this.faces.teach(raw.id, msg.name, raw.personHits, clips, msg.face ?? null, { crowd: raw.crowd || 0 });
         } catch (e) {
           if (e.code !== "no_face" || !raw.kinds || !(raw.kinds.includes("person") || raw.rang || (raw.people || []).length)) throw e;
           // no face to learn from this visit - but someone was there: the visit gets the name (nothing is taught)
@@ -343,10 +352,12 @@ class Api {
           // several persons seen: the name is added beside the others (one person: it replaces, as a correction)
           const others = (raw.crowd || 0) > 1 ? (raw.people || []).filter((p) => p && p.name && p.name !== name && !(p.maybe && p.source === "hints")) : [];
           this.visits.people(raw.id, [...others, { name, source: "manual", confidence: 1, maybe: false }]);
+          note();
           if (this.pipeline && this.pipeline.learnHints) this.pipeline.learnHints(raw.id, name);
           return { subject: name, builtin: false, compreface: false, named: true };
         }
         // the visit's names: each named face once - the others can still be named (several people at the door)
+        note();
         if (this.faces.namedPeople) this.visits.people(raw.id, this.faces.namedPeople(raw.id, raw.people, raw.crowd));
         if (this.visits.teachable) this.visits.teachable(raw.id, this.faces.teachable(raw.id));
         if (this.pipeline && this.pipeline.learnHints) this.pipeline.learnHints(raw.id, taught.subject);  // (confirming teaches the clues too)
@@ -360,9 +371,14 @@ class Api {
         const i = Number(msg.index), name = String(msg.name || "").trim().slice(0, 60);
         const kind = msg.kind === "animal" ? "animal" : "person";
         if ((!name && !msg.clear) || !(i >= 0 && i < raw.group.boxes.length)) throw new Error("bad person");
+        // (the corrections log: the box's own name before - given by hand - or what the visit's automatic answer had)
+        const wasBox = raw.group.names[i] || null;
+        const prior = kind !== "person" ? null : wasBox && wasBox !== name ? { was: wasBox, src: "manual", score: null, maybe: false }
+          : name ? addedGuess(raw.people, name) : null;
         let next;
         if (this.pipeline && this.pipeline.pickInGroup) next = await this.pipeline.pickInGroup(raw.id, i, name, kind);
         else next = this.visits.nameInGroup(raw.id, i, name, { kind });
+        if (prior) noteFix({ corrections: this.faces && this.faces.corrections, visits: this.visits, raw, how: "name_person", prior, to: name || null });
         const view = this.visits.view(raw).group || {};
         return { next, names: [...raw.group.names], kinds: view.kinds || [] };
       }
