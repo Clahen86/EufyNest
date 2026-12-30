@@ -6,6 +6,9 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.28.1 – 2026-12-30
+- 0.28.0 was never released: its ARM image didn't build. Same content, now built for both: on ARM the real engine is used when it runs, else the browser engine as before
+
 ## 0.28.0 – 2026-12-30
 - Recognition runs on a real engine instead of the browser one: every model is 2–7× faster, so a clip is read in a few seconds and names come sooner
 - Normal and Høj use a stronger detector (YOLOX-tiny) on x64: more people found, also half hidden or far away, and more animals and cars; Let and ARM keep the light one
