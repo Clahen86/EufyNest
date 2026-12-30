@@ -118,9 +118,11 @@ One setting decides how hard EufyNest works. It picks the level your machine can
 | | Light | Normal | High |
 |---|---|---|---|
 | For | Raspberry Pi 4, HA Green | an ordinary mini PC | a strong machine (Intel i5/Ryzen 5 and up) |
+| Detector | NanoDet | YOLOX-tiny on x64 (NanoDet on ARM) | YOLOX-tiny on x64 (NanoDet on ARM) |
+| Frames read per clip | 17, spread over the clip | 2 a second, at most 40 | 2 a second, at most 60 |
 | Faces | yes | yes | yes, more frames searched – the clearest kept |
-| Body and clothes (re-ID) | colours only | yes | yes |
-| Extra time per visit | about 0 | about 0.6 s | a few seconds |
+| Body and clothes (re-ID) | OSNet | OSNet, plus SigLIP2 for who it looks like | SigLIP2 also to count and compare the people in a clip |
+| Time per clip (Intel i5) | about 1 s | 1–3 s | 1–3 s, a few more on long clips |
 
 Under **Advanced** you can turn each part on or off. The level then reads *Custom*. Nothing you taught is lost when you
 change level. When the machine is busy, the heavy parts are skipped for that visit.
@@ -223,10 +225,11 @@ Add a card: *Edit dashboard → Add card* → *EufyNest*, *EufyNest – one came
 ## Performance
 
 - Work happens **only after an event**, never all the time. A battery camera is never woken for it.
-- Detection runs at the lowest priority on the first seconds of a clip: 4 frames a second for 3 seconds, then one a second
-  (at most 7 seconds, 416 px). It is skipped when the machine is busy.
-- On the test machine: about 90 ms a frame for detection, 60 ms a face, and 250 ms a frame for plates.
-- **Body and clothes** (Normal and High): about 0.6 s per clip on an Intel i5, whatever the number of people.
+- Detection runs at the lowest priority on frames spread over the whole clip (see the table above, 416 px), plus its
+  last moment. Light uses one core, Normal and High two. It is skipped when the machine is busy.
+- On the test machine (Intel i5, native engine): about 45–50 ms a frame for detection with either detector, 60 ms a
+  face, and 250 ms a frame for plates. A whole clip is usually read in 1–3 seconds.
+- **Body and clothes**: OSNet is a few ms a person; SigLIP2 (Normal and High) about a second a person.
 - The page shows what it measured on your machine under Settings → Recognition → Advanced. Heavy parts are skipped and
   logged when the machine is busy.
 - **Animals**: about 0.4 s per animal.
