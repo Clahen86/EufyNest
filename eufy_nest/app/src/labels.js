@@ -96,6 +96,64 @@ function personOrAnimal(hits) {
   return drop.size ? hits.filter((h) => !drop.has(h)) : hits;
 }
 
+/**
+ * A horse, a cow or a sheep at a house's door is nearly always a person read wrong (a boy at the doorbell was a "horse" at
+ * 0.66, on the same spot as his own person box). Such a large animal goes when it lies on a person of the same frame (a
+ * third of either box shared) - whatever its score, so it never takes the person with it (personOrAnimal) - and, when a
+ * person is anywhere in the clip, unless it is sure (LARGE_SURE). Without any person: as before. Cats, dogs and birds are
+ * left alone (the dog at its owner's feet, the cat carried in the arms). `framesHits`: every frame's hits, changed in place.
+ */
+const LARGE_ANIMALS = new Set(["horse", "cow", "sheep", "bear", "elephant", "zebra", "giraffe"]);
+const LARGE_SURE = 0.8;
+const LARGE_OVERLAP = 0.3;
+function largeAnimals(framesHits) {
+  const anyone = framesHits.some((h) => h.some((x) => x.label === "person"));
+  for (const h of framesHits) {
+    const persons = h.filter((x) => x.label === "person");
+    for (let i = h.length - 1; i >= 0; i--) {
+      const a = h[i];
+      if (a.label !== "animal" || !LARGE_ANIMALS.has(a.species)) continue;
+      const onPerson = persons.some((p) => {
+        const inter = overlap(p.box, a.box);
+        return inter >= LARGE_OVERLAP * boxArea(a.box) || inter >= LARGE_OVERLAP * boxArea(p.box);
+      });
+      if (onPerson || (anyone && !(a.score >= LARGE_SURE))) h.splice(i, 1);
+    }
+  }
+  return framesHits;
+}
+const boxArea = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
+const overlap = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+
+/**
+ * A person in the window of a parked car: the reflection of someone walking past (a boy's mirror image in a parked car got
+ * its own person box beside his real one). A person box goes when it lies (REFLECT_INSIDE) inside the box of a car that stood
+ * parked the whole clip (`parked[i]`: those cars' boxes in frame i), its feet don't show (its bottom well above the car's bottom and
+ * away from the picture's bottom), it is small beside the car, and another person - one with feet, not in a window - stands
+ * in the same frame: the one it mirrors. A driver in a car that drives in or out is never touched (that car isn't parked).
+ * `framesHits`: every frame's hits, changed in place.
+ */
+const REFLECT_INSIDE = 0.85;  // of the person box inside the car's
+const REFLECT_FEET = 0.2;     // the person's bottom at least this share of the car's height above the car's bottom
+const REFLECT_SIZE = 0.5;     // the person box at most this share of the car box
+const REFLECT_BOTTOM = 0.9;   // (feet this far down the picture: someone right at the camera, never a reflection)
+function reflections(framesHits, parked) {
+  const inCar = (p, c) => {
+    const pa = boxArea(p), ca = boxArea(c), ch = c[2] - c[0];
+    return pa > 0 && overlap(p, c) >= REFLECT_INSIDE * pa && pa <= REFLECT_SIZE * ca &&
+      p[2] <= c[2] - REFLECT_FEET * ch && p[2] < REFLECT_BOTTOM;
+  };
+  framesHits.forEach((h, i) => {
+    const cars = (parked || [])[i] || [];
+    const persons = h.filter((x) => x.label === "person");
+    if (!cars.length || persons.length < 2) return;
+    const ghosts = new Set(persons.filter((p) => cars.some((c) => inCar(p.box, c))));
+    if (!ghosts.size || ghosts.size === persons.length) return;  // (nobody outside the windows to mirror: left alone)
+    for (let k = h.length - 1; k >= 0; k--) if (ghosts.has(h[k])) h.splice(k, 1);
+  });
+  return framesHits;
+}
+
 /** The best hit per label over all frames: the largest box first, then the highest score. */
 function best(framesHits) {
   const out = {};
@@ -117,4 +175,5 @@ function labelsOf(bestByLabel, eufyKinds = []) {
   return ORDER.filter((l) => set.has(l));
 }
 
-module.exports = { CLASSES, THRESHOLDS, ORDER, frameHits, best, labelsOf, carCheck, personOrAnimal, wide, WIDE_EXTRA };
+module.exports = { CLASSES, THRESHOLDS, ORDER, frameHits, best, labelsOf, carCheck, personOrAnimal, largeAnimals, reflections, wide, WIDE_EXTRA,
+                   LARGE_SURE };

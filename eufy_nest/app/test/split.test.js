@@ -218,3 +218,39 @@ test("both visits are kept in visits.json, and a split visit isn't split again",
   w.visits.stop(); again.stop();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// 2026-12-30: one went to the mailbox and back (nobody seen going in at the door), 80 s later another left - one visit before.
+// More than a minute with nothing at all between two clips: two visits, even without "went in".
+test("over a minute with nothing seen between two clips: split, even without anyone going in", async () => {
+  const w = world({ gap: 80, door: OUT });
+  w.analyse();
+  w.visits._close();
+  await tick();
+  assert.equal(w.visits.recent.length, 2);
+  const [later, first] = w.visits.recent;
+  assert.deepEqual(first.clips.map((c) => c.id), ["c1", "c2"]);
+  assert.deepEqual(later.clips.map((c) => c.id), ["c3", "c4", "c5"]);
+  assert.equal(w.visits.splitAt(first.id, ROLES), null, "(not split again)");
+
+  const noDoor = world({ gap: 80, roles: { A: "outside_in", B: "outside_in" } });
+  noDoor.analyse();
+  assert.equal(noDoor.visits.splitAt(noDoor.id, {}), null, "(open: never)");
+  noDoor.visits._close();
+  await tick();
+  assert.equal(noDoor.visits.recent.length, 2, "no door camera needed for the quiet gap");
+});
+
+test("no quiet split: under a minute, or a camera event in the gap (something seen without a clip)", async () => {
+  const short = world({ gap: 55, door: OUT });
+  short.analyse();
+  short.visits._close();
+  await tick();
+  assert.equal(short.visits.recent.length, 1, "55 s: still the same visit");
+
+  const busy = world({ gap: 80, door: OUT });
+  busy.visits.event({ sn: "A", kind: "motion", state: true, at: T0 + 54e3 });  // (40 s after c2 ended, no clip of its own)
+  busy.analyse();
+  busy.visits._close();
+  await tick();
+  assert.equal(busy.visits.recent.length, 1, "an event 40 s into the 80 s gap: never a minute quiet");
+});

@@ -569,7 +569,7 @@ class Pipeline {
         const all = this.store.file(`${visitId}-all`);
         if (all) { try { fs.unlinkSync(all); } catch (_e) { /* never made */ } }
       }
-      console.log(`visit ${visitId}: split - ${n.clips.length} later clip${n.clips.length === 1 ? "" : "s"} became visit ${n.id} (someone went in at the door before)`);
+      console.log(`visit ${visitId}: split - ${n.clips.length} later clip${n.clips.length === 1 ? "" : "s"} became visit ${n.id} (${cut.why === "quiet" ? "nothing seen for over a minute before" : "someone went in at the door before"})`);
       this.visits.touch(n.id);
       this.visits.touch(visitId);
     } finally {

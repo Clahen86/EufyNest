@@ -6,6 +6,11 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.26.2
+- A person is no longer taken for a large animal (a "horse") when the two overlap
+- A person's reflection in a parked car's window is no longer counted as a person
+- A visit is split after more than a minute with nothing seen, so someone leaving isn't merged into an earlier visit
+
 ## 0.26.1 – 2026-12-30
 - "Use for HA's people" works again on newer Home Assistant (2026.12): the people now follow camera and phone together. Before, it did nothing without saying so
 

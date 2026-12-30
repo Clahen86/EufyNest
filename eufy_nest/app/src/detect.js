@@ -12,7 +12,7 @@ const { fork, spawn, execFile } = require("node:child_process");
 const os = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
-const { frameHits, best, THRESHOLDS, personOrAnimal } = require("./labels");
+const { frameHits, best, THRESHOLDS, personOrAnimal, largeAnimals, reflections } = require("./labels");
 const { personTracks, viewsOf, carTracks, iou: iouOf } = require("./tracks");
 const { brighten, cropFit, unfit, padTo, frameChange } = require("./image");
 const ANIMAL_LOW = 0.5, ANIMAL_PET = 0.45;
@@ -229,14 +229,27 @@ class Detector {
     if (!pet && hits.filter((h) => h.some((x) => x.label === "animal")).length < 2) {
       for (const h of hits) for (let i = h.length - 1; i >= 0; i--) if (h[i].label === "animal" && h[i].score < full) h.splice(i, 1);
     }
+    // a horse, cow or sheep on a person, or beside one and not sure: the person read wrong (before personOrAnimal, so such
+    // an "animal" never takes the person with it)
+    largeAnimals(hits);
     // the household's dog read as a person AND a dog on the same spot: only the surer one (after the weak animals went, so
     // a doubtful dog never takes a real person with it)
     for (let i = 0; i < hits.length; i++) hits[i] = personOrAnimal(hits[i]);
-    const ms = Date.now() - t0;
     // each frame's second in the clip; the extra frames of the first seconds count for the labels and the crowd, while the
     // tracks below stay 1 a second (coming/going, the car that left read them so)
     const dense = isImage(file) ? 0 : this.dense;
     const at = hits.map((_h, i) => frameTime(i, dense, step));
+    // the camera's views (a switch from close to wide after 2-3 s) and every car followed within its own view - not only
+    // the largest: a parked car beside the camera, seen from the side, was the largest and its plate is never visible
+    const views = viewsOf(hits.map((_h, i) => (i ? frameChange(frames[i - 1], frames[i]) : 0)), hits.map((h) => h.map((x) => x.box)));
+    const cars = carTracks(hits.map((h) => h.filter((x) => x.label === "car")), at, views);
+    // a person in a parked car's window (a passer-by's reflection): not a person - every car box of a car that stood still
+    // the whole clip (each frame's own box of it: the same spot as its largest)
+    const still = cars.filter((c) => c.motion === "parked");
+    if (still.length) {
+      reflections(hits, hits.map((h, i) => h.filter((x) => x.label === "car" && still.some((c) => c.view === (views[i] || 0) && iouOf(c.box, x.box) > 0.7)).map((x) => x.box)));
+    }
+    const ms = Date.now() - t0;
     const whole = hits.filter((_h, i) => Number.isInteger(at[i]));
     // the person's size frame by frame (the largest box, null without one): growing = coming towards the camera
     const track = whole.map((h) => { const a = h.filter((x) => x.label === "person").map((x) => x.area); return a.length ? Math.round(Math.max(...a) * 10000) / 10000 : null; });
@@ -267,10 +280,6 @@ class Detector {
     // each person followed through every frame read (4 a second at first): people coming out one after another each get a
     // track of their own, with the second and box where they are largest (tracks.js)
     const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at);
-    // the camera's views (a switch from close to wide after 2-3 s) and every car followed within its own view - not only
-    // the largest: a parked car beside the camera, seen from the side, was the largest and its plate is never visible
-    const views = viewsOf(hits.map((_h, i) => (i ? frameChange(frames[i - 1], frames[i]) : 0)), hits.map((h) => h.map((x) => x.box)));
-    const cars = carTracks(hits.map((h) => h.filter((x) => x.label === "car")), at, views);
     return { labels, frames: hits.length, ms, timeout, track, persons, crowdAnimals, personFrames, carFrames, people, body: bodyCrop(hits, at),
              cars, views: views.some(Boolean) ? views : undefined };
   }

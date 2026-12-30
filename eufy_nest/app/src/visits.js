@@ -15,6 +15,9 @@ const BIG_ENOUGH = 0.02;  // a detected thing's box this share of the frame: its
 // one came home through the door, and well after that a car came with two others - within gapMs of each other, so one
 // visit. This long after the door clip where someone went in, with nothing seen in between: a visit of its own (splitAt)
 const SPLIT_GAP_S = 25;
+// and this long with nothing at all - no clip, no camera event - between one clip's end and the next one's start: two visits
+// even without anyone seen going in (a real case: one went to the mailbox and back, 80 s later another left - one visit)
+const QUIET_GAP_S = 60;
 
 const makeId = (at, n) => `${new Date(at).toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${n}`;
 const clipStart = (c) => c.rec_start || c.start || 0;
@@ -436,8 +439,9 @@ class Visits extends EventEmitter {
   /**
    * Where a closed visit is two: the first clip that starts more than SPLIT_GAP_S after the end of a door camera's clip
    * where a person went in (their track came towards it and ended at the picture's border or its bottom - tracks.wentIn),
-   * with no clip of the visit still running then. Only when every clip is analysed. `roles`: sn -> door | outside_in | ...
-   * -> {at, clips: [the ids from there on]} | null
+   * with no clip of the visit still running then - or, without anyone going in, the first clip after more than QUIET_GAP_S
+   * with nothing at all (no clip running, no camera event). Only when every clip is analysed. `roles`: sn -> door | ...
+   * -> {at, clips: [the ids from there on], why: "went_in" | "quiet"} | null
    */
   splitAt(visitId, roles = {}) {
     const v = this.raw(visitId);
@@ -446,9 +450,11 @@ class Visits extends EventEmitter {
     const clips = [...v.clips].sort((a, b) => clipStart(a) - clipStart(b));
     let went = false, until = 0;
     for (const [i, c] of clips.entries()) {
-      if (went && clipStart(c) - until > SPLIT_GAP_S * 1000) {
-        return { at: Math.min(...clips.slice(i).map((x) => x.start || clipStart(x))), clips: clips.slice(i).map((x) => x.id) };
-      }
+      const cut = () => ({ at: Math.min(...clips.slice(i).map((x) => x.start || clipStart(x))), clips: clips.slice(i).map((x) => x.id) });
+      if (went && clipStart(c) - until > SPLIT_GAP_S * 1000) return { ...cut(), why: "went_in" };
+      // (an event of a camera in the gap without a clip of its own: something was seen there - no quiet gap)
+      const seen = Math.max(until, ...v.events.map((e) => e.at).filter((at) => at < clipStart(c)));
+      if (i > 0 && clipStart(c) - seen > QUIET_GAP_S * 1000) return { ...cut(), why: "quiet" };
       until = Math.max(until, clipEnd(c));
       const pt = (v.ptracks || []).find((p) => p.clip === c.id);
       if (roles[c.sn] === "door" && pt && pt.tracks.some((t) => wentIn(t.path))) went = true;
@@ -591,4 +597,4 @@ class Visits extends EventEmitter {
   stop() { if (this.timer) this.clearTimer(this.timer); if (this._saveT) clearTimeout(this._saveT); }
 }
 
-module.exports = { Visits, dedupePeople, trimUnknown, kindAt, crowdOf, trackNames, FACE_SOURCES, SPLIT_GAP_S };
+module.exports = { Visits, dedupePeople, trimUnknown, kindAt, crowdOf, trackNames, FACE_SOURCES, SPLIT_GAP_S, QUIET_GAP_S };
