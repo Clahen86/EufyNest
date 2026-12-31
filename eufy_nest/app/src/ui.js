@@ -479,12 +479,22 @@ class Ui {
       } else if (action === "add_person") {
         const name = String(args.name || "").trim();
         if (!name) throw Object.assign(new Error("no name"), { code: "no_name" });
-        settings.set({ household: [...settings.get().household, name] });
+        // "Bor her" (default) or "Gæst": a guest is named and recognised, but never home/away
+        const s = settings.get(), guests = (s.guests || []).filter((n) => n !== name);
+        settings.set({ household: [...s.household, name], guests: args.guest ? [...guests, name] : guests });
+        api.settingsChanged();
+      } else if (action === "set_guest") {
+        // moved between "Bor her" and "Gæster" with one tap (the integration drops or brings back the person's tracker)
+        const s = settings.get(), name = String(args.name || "");
+        if (!(s.household || []).includes(name)) throw Object.assign(new Error("not in the household"), { code: "no_person" });
+        const rest = (s.guests || []).filter((n) => n !== name);
+        settings.set({ guests: args.guest ? [...rest, name] : rest });
         api.settingsChanged();
       } else if (action === "rename_person") {
         const s = settings.get(), to = String(args.to || "").trim();
         if (!to) throw Object.assign(new Error("no name"), { code: "no_name" });
-        settings.set({ household: s.household.map((n) => (n === args.from ? to : n)) });
+        settings.set({ household: s.household.map((n) => (n === args.from ? to : n)),
+                       guests: (s.guests || []).map((n) => (n === args.from ? to : n)) });
         if (rt.faces.bank) rt.faces.bank.rename(args.from, to);
         api.settingsChanged();
         api.uiAction("rename_person", { from: args.from, to }).catch(() => {});

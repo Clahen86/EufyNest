@@ -53,7 +53,10 @@ const T = {
     delVisitAsk: "Slette hele besøget – klip, billede og navne? Det, der er lært om ansigter, bevares.",
     delAll: "Slet alle klip", delAllAsk: "Slette alle klip og billeder ({x})? Det, der er lært om ansigter, bevares.", freed: "{x} frigjort", noClip: "Klippet er ikke hentet",
     today: "I dag", yesterday: "I går",
-    household: "Husstanden", addName: "Tilføj et navn", add: "Tilføj", rename: "Omdøb", remove: "Slet", save: "Gem", cancel: "Annullér",
+    household: "Husstanden", livesHere: "Bor her", guestsH: "Gæster", guestTag: "Gæst", toGuests: "Flyt til gæster", toHome: "Flyt til bor her",
+    guestsNone: "Ingen gæster endnu. Bedsteforældre og venner kan flyttes hertil – så ved systemet, hvem der bor her.",
+    guestsTxt: "Gæster genkendes som alle andre, men får ikke hjemme/ude, og besøget hedder \"Besøg af …\".",
+    movedGuest: "{n} er flyttet til gæster", movedHome: "{n} bor her nu", addName: "Tilføj et navn", add: "Tilføj", rename: "Omdøb", remove: "Slet", save: "Gem", cancel: "Annullér",
     learnt: "{n} billeder lært ({d} om dagen, {nt} om natten)", nudgeFirst: "Tryk \"Det er …\" på et besøg for at lære det første billede", nudgeNight: "Lær 1 billede om natten – kameraerne ser sort-hvidt der",
     nudgeMore: "Lær et par billeder mere, så genkender den bedre", noPeople: "Skriv husstandens navne, så kan beskederne spørge \"Hvem er det?\"",
     howTeach: "Du lærer ansigter ved at trykke på et navn på et besøg med en ukendt person – her eller i beskeden på telefonen.",
@@ -186,7 +189,10 @@ const T = {
     delVisitAsk: "Delete the whole visit – clip, picture and names? What was learnt about faces is kept.",
     delAll: "Delete all clips", delAllAsk: "Delete all clips and pictures ({x})? What was learnt about faces is kept.", freed: "{x} freed", noClip: "The clip wasn't fetched",
     today: "Today", yesterday: "Yesterday",
-    household: "Household", addName: "Add a name", add: "Add", rename: "Rename", remove: "Delete", save: "Save", cancel: "Cancel",
+    household: "Household", livesHere: "Lives here", guestsH: "Guests", guestTag: "Guest", toGuests: "Move to guests", toHome: "Move to lives here",
+    guestsNone: "No guests yet. Grandparents and friends can be moved here – then the system knows who lives here.",
+    guestsTxt: "Guests are recognised like everyone else, but get no home/away, and their visit says \"Visit from …\".",
+    movedGuest: "{n} moved to guests", movedHome: "{n} lives here now", addName: "Add a name", add: "Add", rename: "Rename", remove: "Delete", save: "Save", cancel: "Cancel",
     learnt: "{n} pictures learnt ({d} by day, {nt} at night)", nudgeFirst: "Tap \"It's …\" on a visit to teach the first picture", nudgeNight: "Teach 1 picture at night – the cameras see in black and white then",
     nudgeMore: "Teach a few more pictures for better recognition", noPeople: "Type your household's names, so notifications can ask \"Who is it?\"",
     howTeach: "You teach faces by tapping a name on a visit with an unknown person – here or in the notification on your phone.",
@@ -439,12 +445,17 @@ function visitWho(v) {
   // which face got which name: a small round picture of that face in the name's chip
   const fi = (n) => (v.face_names || []).indexOf(n);
   const face = (n) => (fi(n) >= 0 ? `<img class="chipface" alt="" src="api/face/${esc(v.id)}.jpg?i=${fi(n)}">` : "");
+  // guests (they don't live here): "Besøg af Mormor" - those who live here by their names, as always
+  const G = guestsOf(S.settings);
+  const guestChip = (names) => `<span class="tag guest">${names.map(face).join("")}${esc(visitFrom(names, lang))}</span>`;
   if (sureNames.length > 1) {
     // several people: "Anna og Bo", "Anna, Bo og Cy" - their faces before the names
-    tags.push(`<span class="tag">${sureNames.map(face).join("")}${esc(joinNames(sureNames))}</span>`);
+    const home = sureNames.filter((n) => !G.has(n)), gst = sureNames.filter((n) => G.has(n));
+    if (home.length) tags.push(`<span class="tag">${home.map(face).join("")}${esc(joinNames(home))}</span>`);
+    if (gst.length) tags.push(guestChip(gst));
     for (const p of people.filter((x) => !x.name || x.maybe)) tags.push(p.name ? `<span class="tag warn">${p.source === "hints" ? t.likely : t.maybe} ${esc(p.name)}${whyText(p)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
   } else if (people && people.length) {
-    for (const p of people) tags.push(p.name ? `<span class="tag ${p.maybe ? "warn" : ""}">${p.maybe ? "" : face(p.name)}${p.maybe ? `${p.source === "hints" ? t.likely : t.maybe} ` : ""}${esc(p.name)}${whyText(p)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
+    for (const p of people) tags.push(p.name && !p.maybe && G.has(p.name) ? guestChip([p.name]) : p.name ? `<span class="tag ${p.maybe ? "warn" : ""}">${p.maybe ? "" : face(p.name)}${p.maybe ? `${p.source === "hints" ? t.likely : t.maybe} ` : ""}${esc(p.name)}${whyText(p)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
   } else if (labels.has("person")) tags.push(`<span class="tag">${t.person}</span>`);
   for (const c of v.cars || []) tags.push(`<span class="tag">${c.name ? esc(c.name) : !c.plate ? `${t.carUnknown}${c.colour && t.colours[c.colour] ? ` (${t.colours[c.colour]})` : ""}` : t.car}</span>`);
   if (labels.has("car") && !(v.cars || []).length) tags.push(`<span class="tag">${t.car}</span>`);
@@ -562,7 +573,7 @@ function pageVisits() {
   const f = [["all", t.all], ["unknown", t.fUnknown], ["people", t.fPeople], ["cars", t.fCars], ["animals", t.fAnimals], ["rang", t.fRang],
     ...(S.visits.some(hasPackage) ? [["packages", t.fPackages]] : [])];  // (packages: only once there is a package visit)
   const terms = searchTerms(query);
-  const list = S.visits.filter(visitMatches).filter((v) => !terms.length || visitMatchesSearch(v, terms, { cars: S.cars || [] }))
+  const list = S.visits.filter(visitMatches).filter((v) => !terms.length || visitMatchesSearch(v, terms, { cars: S.cars || [], guests: [...guestsOf(S.settings)] }))
     .sort((a, b) => (b.start || 0) - (a.start || 0));  // (newest first - each day once)
   const days = [];
   for (const v of list) {
@@ -684,17 +695,31 @@ function avatar(n, big = false) {
     : `<span class="avatar initial${big ? " big" : ""}">${esc((n || "?").charAt(0).toUpperCase())}</span>`;
 }
 
+/** A new name lives here or is a guest: "Bor her" (picked first) / "Gæst" - one choice for every place a name is added. */
+let newKind = "home";
+function kindSeg() {
+  return `<div class="seg kindseg">${[["home", t.livesHere], ["guest", t.guestTag]].map(([k, l]) =>
+    `<button class="${newKind === k ? "on" : ""}" data-newkind="${k}">${l}</button>`).join("")}</div>`;
+}
+
+function personCard(n, guest) {
+  const st = personStats(n), pres = guest ? "" : presenceText(n);
+  return `<div class="pcard${guest ? " guest" : ""}" data-key="${esc(n)}" data-person="${esc(n)}" role="button" tabindex="0">${avatar(n)}
+    <b class="pname">${esc(n)}</b>${pres ? `<span class="pres ${((S.presence || {})[n] || {}).home ? "home" : ""}">${esc(pres)}</span>` : ""}
+    <div class="known"><i class="d" style="width:${st.dayPct * 0.75}%"></i><i class="n" style="width:${st.nightPct * 0.25}%"></i></div>
+    <span class="muted tiny">${fmt(t.learntShort, { n: st.total, nt: st.night })}</span>${st.nudge ? `<span class="nudge">${st.nudge}</span>` : ""}
+    <button class="move" data-moveguest="${esc(n)}" data-guest="${guest ? "0" : "1"}">${guest ? t.toHome : t.toGuests}</button></div>`;
+}
+
 function pagePeople() {
   const names = S.settings.household || [];
-  return `<h2>${t.household}</h2>
-    ${names.length ? `<div class="pgrid">${names.map((n) => {
-      const st = personStats(n), pres = presenceText(n);
-      return `<div class="pcard" data-key="${esc(n)}" data-person="${esc(n)}" role="button" tabindex="0">${avatar(n)}
-        <b class="pname">${esc(n)}</b>${pres ? `<span class="pres ${((S.presence || {})[n] || {}).home ? "home" : ""}">${esc(pres)}</span>` : ""}
-        <div class="known"><i class="d" style="width:${st.dayPct * 0.75}%"></i><i class="n" style="width:${st.nightPct * 0.25}%"></i></div>
-        <span class="muted tiny">${fmt(t.learntShort, { n: st.total, nt: st.night })}</span>${st.nudge ? `<span class="nudge">${st.nudge}</span>` : ""}</div>`;
-    }).join("")}</div>` : `<div class="card muted">${t.noPeople}</div>`}
-    <div class="card"><div class="row"><input id="newname" type="text" placeholder="${t.addName}" autocomplete="off" maxlength="40"><button class="primary" id="addname">${t.addPerson}</button></div></div>
+  const { home, guests } = splitPeople(S.settings);
+  return `<h2>${t.livesHere}${names.length ? ` <span class="muted small">${home.length}</span>` : ""}</h2>
+    ${names.length ? home.length ? `<div class="pgrid">${home.map((n) => personCard(n, false)).join("")}</div>` : "" : `<div class="card muted">${t.noPeople}</div>`}
+    ${names.length ? `<h2>${t.guestsH} <span class="muted small">${guests.length}</span></h2>
+      ${guests.length ? `<div class="pgrid">${guests.map((n) => personCard(n, true)).join("")}</div><p class="muted small" style="margin:6px 4px 0">${t.guestsTxt}</p>`
+        : `<p class="muted small" style="margin:0 4px">${t.guestsNone}</p>`}` : ""}
+    <div class="card"><div class="row"><input id="newname" type="text" placeholder="${t.addName}" autocomplete="off" maxlength="40"><button class="primary" id="addname">${t.addPerson}</button></div>${kindSeg()}</div>
     <p class="muted small" style="margin:6px 4px">${t.howTeach}</p>
     <h2>${t.an.title}</h2>${(S.animals || []).length ? `<div class="pgrid">${S.animals.map((a) => `<div class="pcard" data-key="pet-${esc(a.name)}" data-pet="${esc(a.name)}" role="button" tabindex="0">
       ${a.thumbs[0] ? `<img class="avatar" alt="" src="api/animalpic/${esc(a.thumbs[0])}.jpg">` : `<span class="avatar">🐾</span>`}
@@ -742,8 +767,11 @@ function openPerson(n) {
   const gal = ((S.people.gallery || {})[n] || []).filter((g) => g.picture);
   const negs = ((S.people.negatives || {})[n] || []).filter((g) => g.picture);  // ("Ikke X?": × takes the correction back)
   const visits = S.visits.filter((v) => (v.people || []).some((p) => p.name === n && !p.maybe)).slice(0, 5);
+  const guest = guestsOf(S.settings).has(n);
   $("#sheet").innerHTML = `<div class="panel"><div class="row" style="gap:14px">${avatar(n, true)}<div class="grow"><h3 style="margin:0">${esc(n)}</h3>
-      ${pres ? `<div class="muted small">${esc(pres)}</div>` : ""}<div class="muted small">${fmt(t.learnt, { n: st.total, d: st.day, nt: st.night })}</div></div></div>
+      ${pres && !guest ? `<div class="muted small">${esc(pres)}</div>` : ""}<div class="muted small">${fmt(t.learnt, { n: st.total, d: st.day, nt: st.night })}</div></div></div>
+    <div class="seg kindseg">${[[false, t.livesHere], [true, t.guestTag]].map(([g, l]) =>
+      `<button class="${guest === g ? "on" : ""}" data-moveguest="${esc(n)}" data-guest="${g ? "1" : "0"}" data-insheet="1">${l}</button>`).join("")}</div>
     ${st.nudge ? `<p class="nudge">${st.nudge}</p>` : ""}
     <h2>${t.learntFaces}</h2>${gal.length ? `<div class="gallery">${gal.map((g) => `<span class="thumb"><img alt="" loading="lazy" src="api/learnt/${esc(g.id)}.jpg"><button class="x" data-delprint="${esc(g.id)}" data-pname="${esc(n)}" aria-label="${t.remove}">×</button></span>`).join("")}</div>` : `<p class="muted small">${t.noFacesYet}</p>`}
     ${negs.length ? `<h2>${fmt(t.notFaces, { n })}</h2><div class="gallery">${negs.map((g) => `<span class="thumb"><img alt="" loading="lazy" src="api/learnt/${esc(g.id)}.jpg"><button class="x" data-delneg="${esc(g.id)}" data-pname="${esc(n)}" aria-label="${t.remove}">×</button></span>`).join("")}</div>` : ""}
@@ -1177,13 +1205,15 @@ function openWho(vid, correct = null, keepFace = null, add = false) {
   const v = S.visits.find((x) => x.id === vid);
   const sheet = $("#sheet");
   if (!v) { toast(t.visitGone); return; }
+  if (keepFace === null) newKind = "home";
   const fnames = v.face_names || [];
   // the face being named: the one asked about, else the first still without a name
   const first = correct ? Math.max(0, fnames.indexOf(correct)) : Math.max(0, fnames.findIndex((x) => !x));
   // (adding a person: the first face without a name, else none - a name only on the visit)
   const firstFree = fnames.findIndex((x) => !x);
   who = { vid, face: keepFace !== null ? keepFace : add ? firstFree : first, correct, add };
-  const names = (S.settings.household || []).filter((n) => n !== correct);
+  const names = residentsFirst(S.settings.household || [], S.settings).filter((n) => n !== correct);
+  const G = guestsOf(S.settings);
   const n = Math.max(1, v.faces || 0);
   // one picture per face found (up to 5): tap the face, then the name - a named face shows its name and a tick
   const faces = n > 1 || add ? `<p class="muted small" style="margin:0 0 6px">${t.pickFace}</p><div class="facepick">${Array.from({ length: Math.min(5, v.faces || 0) }, (_x, i) =>
@@ -1197,10 +1227,10 @@ function openWho(vid, correct = null, keepFace = null, add = false) {
     ${v.teachable ? "" : `<p class="muted small">${t.noFaceHere}</p>`}
     ${correct ? `<p class="muted small">${fmt(t.correctTxt, { n: correct })}</p>` : ""}
     <div id="whomsg" class="whomsg" hidden></div>
-    <div class="names">${names.map((x) => `<button class="big" data-teach="${esc(v.id)}" data-name="${esc(x)}">${esc(x)}</button>`).join("")}
+    <div class="names">${names.map((x) => `<button class="big" data-teach="${esc(v.id)}" data-name="${esc(x)}">${esc(x)}${G.has(x) ? ` <span class="muted small">· ${t.guestTag}</span>` : ""}</button>`).join("")}
       ${correct ? `<button class="big" data-teach="${esc(v.id)}" data-name="">${t.unknownBtn}</button>` : ""}</div>
     <div class="row" style="margin-top:12px"><input id="whoname" type="text" placeholder="${t.newPerson}" maxlength="40" autocomplete="off">
-      <button id="whonew" data-visit="${esc(v.id)}">${t.add}</button></div>
+      <button id="whonew" data-visit="${esc(v.id)}">${t.add}</button></div>${kindSeg()}
     <div class="actions"><button data-close>${t.close}</button></div></div>`;
   sheet.hidden = false;
 }
@@ -1262,8 +1292,9 @@ let draft = null;
 function openGuide() {
   guideOpen = true;
   guideStep = 0;
+  newKind = "home";
   const sug = S.suggest || {};
-  draft = { notify: [...(S.settings.notify || [])], household: [...(S.settings.household || [])],
+  draft = { notify: [...(S.settings.notify || [])], household: [...(S.settings.household || [])], guests: [...guestsOf(S.settings)],
             clips: S.settings.guide_done ? S.settings.clips : sug.clips, detect: S.settings.guide_done ? S.settings.detect : sug.detect,
             faces: S.settings.faces, plates: S.settings.plates, presence: S.settings.presence };
   renderGuide();
@@ -1279,8 +1310,8 @@ function renderGuide() {
   } else if (guideStep === 1) {
     body = `<h3>${g.phones}</h3>${(S.phones || []).length ? S.phones.map((p) => `<label class="switch"><div class="txt"><b>${esc(p.name)}</b></div><span class="tg"><input type="checkbox" data-gphone="${esc(p.service)}" ${draft.notify.includes(p.service) ? "checked" : ""}><span></span></span></label>`).join("") : `<p class="muted">${t.s.noPhones}</p>`}`;
   } else if (guideStep === 2) {
-    body = `<h3>${g.names}</h3><p class="muted small">${g.namesTxt}</p>${draft.household.map((n, i) => `<div class="row" style="margin-bottom:6px"><span class="grow">${esc(n)}</span><button class="danger" data-gdel="${i}">${t.remove}</button></div>`).join("")}
-      <div class="row"><input id="gname" type="text" placeholder="${t.addName}" maxlength="40"><button class="primary" id="gadd">${t.add}</button></div>`;
+    body = `<h3>${g.names}</h3><p class="muted small">${g.namesTxt}</p>${draft.household.map((n, i) => `<div class="row" style="margin-bottom:6px"><span class="grow">${esc(n)}</span><button data-gguest="${i}">${draft.guests.includes(n) ? t.guestTag : t.livesHere}</button><button class="danger" data-gdel="${i}">${t.remove}</button></div>`).join("")}
+      <div class="row"><input id="gname" type="text" placeholder="${t.addName}" maxlength="40"><button class="primary" id="gadd">${t.add}</button></div>${kindSeg()}`;
   } else if (guideStep === 3) {
     const rows = [["clips", t.s.clips], ["detect", t.s.detect], ["faces", t.s.faces], ["plates", t.s.plates], ["presence", t.s.presence]];
     body = `<h3>${g.features}</h3><p class="muted small">${g.featuresTxt}</p>${rows.map(([k, [l, x]]) => `<label class="switch"><div class="txt"><b>${l}</b><span class="muted small">${x}</span></div><span class="tg"><input type="checkbox" data-gf="${k}" ${draft[k] ? "checked" : ""}><span></span></span></label>`).join("")}`;
@@ -1288,7 +1319,7 @@ function renderGuide() {
     const phones = (S.phones || []).filter((p) => draft.notify.includes(p.service)).map((p) => p.name);
     const on = ["clips", "detect", "faces", "plates", "presence"].filter((k) => draft[k]).map((k) => t.names[k]);
     body = `<h3>${g.summary}</h3><p>${g.summaryTxt}</p><div class="card"><div class="kv"><span>${phones.length ? fmt(g.sumPhones, { x: phones.join(", ") }) : g.sumNone}</span></div>
-      ${draft.household.length ? `<div class="kv"><span>${fmt(g.sumNames, { x: draft.household.join(", ") })}</span></div>` : ""}
+      ${draft.household.length ? `<div class="kv"><span>${fmt(g.sumNames, { x: draft.household.map((n) => (draft.guests.includes(n) ? `${n} (${t.guestTag.toLowerCase()})` : n)).join(", ") })}</span></div>` : ""}
       ${on.map((x) => `<div class="kv"><span>${esc(x)}</span><span>${OK}</span></div>`).join("")}</div>`;
   }
   sheet.innerHTML = `<div class="panel"><div class="steps">${Array.from({ length: steps }, (_v, i) => `<i class="${i <= guideStep ? "done" : ""}"></i>`).join("")}</div>${body}
@@ -1299,7 +1330,7 @@ function renderGuide() {
 
 async function guideNext() {
   if (guideStep < 4) { guideStep += 1; renderGuide(); return; }
-  const ok = await setSettings({ notify: draft.notify, household: draft.household, clips: !!(draft.clips || draft.detect || draft.faces || draft.plates || draft.presence),
+  const ok = await setSettings({ notify: draft.notify, household: draft.household, guests: draft.guests.filter((n) => draft.household.includes(n)), clips: !!(draft.clips || draft.detect || draft.faces || draft.plates || draft.presence),
                                  detect: !!(draft.detect || draft.faces || draft.plates || draft.presence), faces: !!(draft.faces || draft.presence),
                                  plates: !!draft.plates, presence: !!draft.presence, camera_roles: S.roles, guide_done: true });
   if (ok) closeSheet();
@@ -1417,7 +1448,7 @@ document.addEventListener("click", async (ev) => {
   if (el.id === "whonew") {
     const v = $("#whoname").value.trim();
     if (!v) return;
-    if (!(S.settings.household || []).includes(v) && !(await act("add_person", { name: v }))) return;
+    if (!(S.settings.household || []).includes(v) && !(await act("add_person", { name: v, guest: newKind === "guest" }))) return;
     await teachFromSheet(d.visit, v, true);
     return;
   }
@@ -1451,7 +1482,22 @@ document.addEventListener("click", async (ev) => {
     if (r) toast(fmt(t.freed, { x: gb((r.result || {}).freed || 0) }).replace(/&amp;/g, "&"));
     return;
   }
-  if (el.id === "addname") { const v = $("#newname").value.trim(); if (v) await act("add_person", { name: v }); return; }
+  if (el.id === "addname") { const v = $("#newname").value.trim(); if (v && await act("add_person", { name: v, guest: newKind === "guest" })) newKind = "home"; return; }
+  if (d.newkind) {
+    // "Bor her" / "Gæst" for the name about to be added (the guide keeps its own list)
+    newKind = d.newkind;
+    for (const b of el.parentElement.querySelectorAll("[data-newkind]")) b.classList.toggle("on", b === el);
+    return;
+  }
+  if (d.moveguest !== undefined) {
+    const guest = d.guest === "1", name = d.moveguest;
+    if (guestsOf(S.settings).has(name) === guest) return;
+    if (await act("set_guest", { name, guest })) {
+      toast(fmt(guest ? t.movedGuest : t.movedHome, { n: name }).replace(/&amp;/g, "&"));
+      if (d.insheet) openPerson(name);
+    }
+    return;
+  }
   if (d.rename) { const to = prompt(t.rename, d.rename); if (to && to.trim() && to.trim() !== d.rename) await act("rename_person", { from: d.rename, to: to.trim() }); return; }
   if (d.forget) { if (confirm(fmt(t.confirmRemove, { n: d.forget }).replace(/&[a-z#0-9]+;/g, ""))) await act("forget_person", { name: d.forget }); return; }
   if (d.carrename) { const to = prompt(t.rename, d.name); if (to && to.trim()) await act("rename_plate", { plate: d.carrename, name: to.trim() }); return; }
@@ -1523,7 +1569,18 @@ document.addEventListener("click", async (ev) => {
   if ("gnext" in d) return guideNext();
   if ("gback" in d) { guideStep -= 1; renderGuide(); return; }
   if ("gskip" in d) { await setSettings({ guide_done: true }); closeSheet(); return; }
-  if (el.id === "gadd") { const v = $("#gname").value.trim(); if (v && !draft.household.includes(v)) draft.household.push(v); renderGuide(); return; }
+  if (el.id === "gadd") {
+    const v = $("#gname").value.trim();
+    if (v && !draft.household.includes(v)) { draft.household.push(v); if (newKind === "guest") draft.guests.push(v); }
+    renderGuide();
+    return;
+  }
+  if (d.gguest !== undefined) {
+    const n = draft.household[Number(d.gguest)];
+    draft.guests = draft.guests.includes(n) ? draft.guests.filter((x) => x !== n) : [...draft.guests, n];
+    renderGuide();
+    return;
+  }
   if (d.gdel) { draft.household.splice(Number(d.gdel), 1); renderGuide(); return; }
   if (el.id === "fcopy") { try { await navigator.clipboard.writeText($("#fyaml").textContent); toast(t.f.copied); } catch (_e) { /* select it instead */ } return; }
   if (el.id === "fauto") return frigatePreview();

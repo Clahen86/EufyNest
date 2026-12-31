@@ -27,14 +27,14 @@ DEBOUNCE_S = 3  # the first notification goes this long after the visit begins -
 PICTURE_WAIT_S = 8  # without the visit's own picture yet, the first one waits for it this long at most (then goes without)
 
 TEXT = {
-    "da": {"title": "Besøg", "rang": "ringede på", "clip": "Tryk for klippet", "at": "ved", "and": "og", "maybe": "måske",
+    "da": {"title": "Besøg", "rang": "ringede på", "clip": "Tryk for klippet", "at": "ved", "and": "og", "maybe": "måske", "guest": "gæst",
            "unknown": "Ukendt person",
            "car_unknown": "Bil, ukendt plade", "likely": "sandsynligvis",
            "pkg_delivered": "Pakke leveret ved {c}", "pkg_taken": "Pakken ved {c} blev taget – ukendt person", "pkg_taken_by": "{n} tog pakken",
            "pkg_stranded": "Pakken ligger stadig ved {c}",
            "colours": {"white": "hvid", "black": "sort", "grey": "grå", "red": "rød", "blue": "blå", "green": "grøn", "yellow": "gul", "brown": "brun", "orange": "orange"},
            "labels": {"person": "Person", "car": "Bil", "bicycle": "Cykel", "motorcycle": "Motorcykel", "animal": "Dyr", "motion": "Bevægelse"}},
-    "en": {"title": "Visit", "rang": "rang the bell", "clip": "Tap for the clip", "at": "at", "and": "and", "maybe": "maybe",
+    "en": {"title": "Visit", "rang": "rang the bell", "clip": "Tap for the clip", "at": "at", "and": "and", "maybe": "maybe", "guest": "guest",
            "unknown": "Unknown person",
            "car_unknown": "Car, plate unknown", "likely": "probably",
            "pkg_delivered": "Package delivered at {c}", "pkg_taken": "The package at {c} was taken – unknown person", "pkg_taken_by": "{n} took the package",
@@ -158,9 +158,11 @@ def worth(visit: dict[str, Any], on: list[str], unknown_animal: bool = False) ->
     return bool((visit.get("rang") and "ring" in on) or labels & set(on))
 
 
-def text(lang: str, visit: dict[str, Any], cars: list[dict[str, Any]] | None = None) -> str:
-    """'Person ved Fordør → Hoveddør, ringede på' - or 'Mors bil ved Indkørsel' for a saved car."""
+def text(lang: str, visit: dict[str, Any], cars: list[dict[str, Any]] | None = None, guests: set[str] | None = None) -> str:
+    """'Person ved Fordør → Hoveddør, ringede på' - or 'Mors bil ved Indkørsel' for a saved car; a guest (who doesn't live
+    here) is marked: 'Mormor (gæst) ved Hoveddør, ringede på'."""
     t = TEXT.get((lang or "en")[:2], TEXT["en"])
+    guests = guests or set()
     kinds = visit.get("kinds") or []
     cam = (visit.get("cameras") or [{}])[-1].get("name") or ""
     if "package_taken" in kinds:
@@ -177,7 +179,8 @@ def text(lang: str, visit: dict[str, Any], cars: list[dict[str, Any]] | None = N
     people = visit.get("people")
     if people is not None and (top == "person" or people):
         # faces on: "Mor ved Fordør", "måske Mor ved …", "Ukendt person ved …"
-        named = [(f"{t['likely'] if p.get('source') == 'hints' else t['maybe']} " if p.get("maybe") else "") + p["name"] for p in people if p.get("name")]
+        named = [(f"{t['likely'] if p.get('source') == 'hints' else t['maybe']} " if p.get("maybe") else "") + p["name"]
+                 + (f" ({t['guest']})" if p["name"] in guests else "") for p in people if p.get("name")]
         what = (f"{', '.join(named[:-1])} {t['and']} {named[-1]}" if len(named) > 1 else named[0]) if named else t["unknown"]
         what = what[:1].upper() + what[1:]
     pets = [a["name"] for a in visit.get("animals") or [] if a.get("name") and not a.get("maybe")]
@@ -210,6 +213,7 @@ class Notifier:
         self.skip_known = skip_known  # no notification when everyone in the visit is known (and nobody rang)
         self.actions_for = None  # visit -> the "Det er …" / "Ukendt" buttons (teach.py), when faces can be taught
         self.unknown_animal = False  # an animal nobody has named notifies too (animals_notify_unknown)
+        self.guests: set[str] = set()  # the household's guests: marked "(gæst)" in the notification
         self.quick_for = None  # async visit -> a ring's quick-response buttons (the doorbell's own answers)
         self._last: dict[str, dict[str, Any]] = {}  # visit -> the last notification's data (to replace it)
         self._pending: dict[str, Any] = {}
@@ -315,7 +319,7 @@ class Notifier:
                 self._sent.pop(old, None)
         t = TEXT.get((self.hass.config.language or "en")[:2], TEXT["en"])
         info = summary(self.hass, client, visit)
-        msg = text(self.hass.config.language, visit, info.get("cars"))
+        msg = text(self.hass.config.language, visit, info.get("cars"), self.guests)
         data: dict[str, Any] = {
             "tag": f"eufy_nest_{vid}", "group": "eufy_nest", "alert_once": not first,  # (Android: an update doesn't ring again)
             "apns_headers": {"apns-collapse-id": f"eufy_nest_{vid}"},                  # (iPhone: the same one replaced)

@@ -47,6 +47,9 @@ const SPEC = {
   face_threshold: [0.85, isNum(0.5, 0.99)],
   household: [[], isList((n) => typeof n === "string" && n.trim().length > 0 && n.length <= 40, 20)],
   household_persons: [[], isList(isStr(80), 20)],
+  // the household's guests (grandparents, friends): named and recognised like everyone, but they don't live here - no
+  // home/away, "Besøg af …" on a visit, "(gæst)" in a notification. A subset of household; everyone else lives here.
+  guests: [[], isList((n) => typeof n === "string" && n.trim().length > 0 && n.length <= 40, 20)],
   // home / away
   presence: [false, isBool],
   // home/away also for Home Assistant's people: each linked person follows EufyNest's tracker (camera + phone) - off by default
@@ -141,7 +144,7 @@ class Settings {
     const now = this.get(), next = { ...now }, bad = [];
     for (const [k, v] of Object.entries(incoming || {})) {
       if (!SPEC[k]) continue;
-      let val = k === "household" && Array.isArray(v) ? [...new Set(v.map((n) => String(n).trim()).filter(Boolean))] : v;
+      let val = (k === "household" || k === "guests") && Array.isArray(v) ? [...new Set(v.map((n) => String(n).trim()).filter(Boolean))] : v;
       // the same shape as the integration keeps them: 24.0 is 24, "0.85" is 0.85
       const def = SPEC[k][0];
       if (typeof def === "number" && typeof val === "string" && val.trim() !== "" && Number.isFinite(Number(val))) val = Number(val);
@@ -159,6 +162,8 @@ class Settings {
       }
     }
     if (Object.keys(blocked).length) throw Object.assign(new Error("needed"), { code: "needed", blocked });
+    // a guest is always one of the household's names (renamed or removed there: gone here too)
+    next.guests = (next.guests || []).filter((n) => (next.household || []).includes(n));
     const final = withNeeds(next);
     const changedKeys = Object.keys(SPEC).filter((k) => JSON.stringify(now[k]) !== JSON.stringify(final[k]));
     if (!changedKeys.length && this.saved && (this.hasIntegration() || from !== "integration")) return { changed: {}, settings: final };  // nothing new: not even written

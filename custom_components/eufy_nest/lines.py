@@ -24,13 +24,13 @@ ACTION = "EUFYNEST_BD"  # a notification button: "EUFYNEST_BD|use" / "EUFYNEST_B
 KEEP = 200
 
 TEXT = {
-    "da": {"title": "Grænse", "someone": "En person", "out": "ud", "in": "ind",
+    "da": {"title": "Grænse", "someone": "En person", "guest": "gæst", "out": "ud", "in": "ind",
            "alert": "{who} gik {dir} over {line}", "kids": "{who} gik ud over {line}",
            "car_out": "{car} kørte ud over {line}", "car_in": "{car} kom hjem over {line}", "car": "Bilen",
            "kinds": {"home": "Hjemme/ude", "alert": "Besked", "kids": "Børn", "car": "Bil", "count": "Tæller"},
            "suggest_title": "EufyNest", "suggest": "Jeg har fundet jeres udkørsel – se forslaget",
            "use": "Brug den", "no": "Nej tak", "used": "Stregen er sat ✓", "refused": "Fint – jeg spørger ikke igen"},
-    "en": {"title": "Boundary", "someone": "Someone", "out": "out", "in": "in",
+    "en": {"title": "Boundary", "someone": "Someone", "guest": "guest", "out": "out", "in": "in",
            "alert": "{who} went {dir} over {line}", "kids": "{who} went out over {line}",
            "car_out": "{car} drove out over {line}", "car_in": "{car} came home over {line}", "car": "The car",
            "kinds": {"home": "Home/away", "alert": "Alert", "kids": "Kids", "car": "Car", "count": "Counter"},
@@ -130,6 +130,8 @@ class LineWatch:
             update = key in self._sent
             self._remember(key, c["name"])
             who = c["name"] or t["someone"]
+            if c["name"] and c["name"] in (getattr(self.notifier, "guests", None) or set()):
+                who = f"{who} ({t['guest']})"  # ("Mormor (gæst) gik ud over Indkørsel")
             fmt = t["kids"] if line["kind"] == "kids" else t["alert"]
             msg = fmt.format(who=who, dir=t[c["dir"]] if c["dir"] in ("out", "in") else c["dir"],
                              line=line_name(line, lang, client.devices))

@@ -48,6 +48,7 @@ class Runtime:
     persons: object | None = None  # PersonLinks: names <-> Home Assistant's people, their phones, "Brug til HA's personer"
     presence: dict | None = None  # name -> its home/away tracker (device_tracker.py)
     sync_persons: object | None = None  # () -> the people follow the trackers (or get theirs back), soon
+    guests_changed: object | None = None  # async () -> a guest's tracker goes, one moved back gets it again (device_tracker.py)
     hints_sent: dict | None = None  # the phone hints the page heard last
     lines: object | None = None  # LineWatch: the boundary lines' notifications (Grænser) and the one-time suggestion
 
@@ -201,6 +202,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     notifier = Notifier(hass, list(entry.options.get("notify") or []), entry.options.get("notify_on"),
                         skip_known=bool(entry.options.get("notify_skip_known")))
     notifier.unknown_animal = bool(entry.options.get("animals_notify_unknown"))
+    notifier.guests = set(entry.options.get("guests") or [])  # ("Mormor (gæst) ved Hoveddør")
     from .lines import LineWatch
     from .teach import panel_uri
 
@@ -261,7 +263,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         # a tap only gave "no face engine is set up" in the log
         if not (needs_teaching(visit) and can_teach(client.capabilities, o)):
             return []
-        return teach_actions(visit, teacher.household(), teacher.counts, hass.config.language, panel_uri(hass, client.slug, visit["id"]))
+        g = set(o.get("guests") or [])  # (those who live here first on the buttons)
+        names = sorted(teacher.household(), key=lambda n: n in g)
+        return teach_actions(visit, names, teacher.counts, hass.config.language, panel_uri(hass, client.slug, visit["id"]))
 
     notifier.actions_for = buttons
 
@@ -434,7 +438,7 @@ def normalise(d: dict) -> dict:
                 v = round(float(v), 4)
             elif isinstance(default, list):
                 v = list(v or [])
-                if k == "household":
+                if k in ("household", "guests"):
                     v = list(dict.fromkeys(str(n).strip() for n in v if str(n).strip()))
             elif isinstance(default, dict):
                 v = dict(v or {})
@@ -665,6 +669,9 @@ async def _options_changed(hass: HomeAssistant, entry: EufyNestConfigEntry) -> N
     await send_plates(entry)
     entry.runtime_data.notifier.skip_known = bool(entry.options.get("notify_skip_known"))
     entry.runtime_data.notifier.unknown_animal = bool(entry.options.get("animals_notify_unknown"))
+    entry.runtime_data.notifier.guests = set(entry.options.get("guests") or [])
+    if entry.runtime_data.guests_changed:
+        await entry.runtime_data.guests_changed()  # (moved between "Bor her" and "Gæster": the tracker goes or comes back)
     if entry.runtime_data.sync_persons:
         entry.runtime_data.sync_persons()  # ("Brug til HA's personer" on or off: the people follow, or get theirs back)
     entry.runtime_data.notifier.targets = [t.removeprefix("notify.") for t in entry.options.get("notify") or []]

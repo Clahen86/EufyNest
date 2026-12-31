@@ -8,6 +8,9 @@ starts unknown. Two signals, and the newest clear one wins:
   - the phone: the person's own phone trackers (gps, router, bluetooth - persons.py), not when off or stale. A phone
     leaving home makes the person away at once; a phone coming home makes them home. A camera arriving or leaving newer
     than the phone's last change wins - a phone left at home doesn't keep someone home after the cameras saw them go.
+Guests (settings "guests": grandparents, friends - named and recognised, but they don't live here) never get a tracker
+and never change anyone's home/away. A person moved to the guests loses their tracker (gone from the entity registry);
+moved back, it returns at once (unknown until they are seen again).
 No phone, or its location off: the cameras only. With "Brug til HA's personer" (presence_persons) the linked people of
 Home Assistant follow this tracker (persons.py); otherwise it can be added to a person (Settings → People) like any tracker.
 """
@@ -63,9 +66,10 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
     rt = getattr(entry, "runtime_data", None)
     links = getattr(rt, "persons", None)
     known: dict[str, EufyNestPresence] = {}
+    parked: set[str] = set(saved.get("parked") or [])  # had a tracker, then moved to the guests: it returns when moved back
 
     def data() -> dict[str, Any]:
-        return {"names": sorted(known), "state": {n: t.dump() for n, t in known.items()}}
+        return {"names": sorted(known), "state": {n: t.dump() for n, t in known.items()}, "parked": sorted(parked)}
 
     def save() -> None:
         store.async_delay_save(data, 1)
@@ -73,7 +77,16 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
     async def flush() -> None:
         await store.async_save(data())  # (a reload or restart: a waiting leaving and the names are never lost)
 
+    from homeassistant.helpers import entity_registry as er
+
+    reg = er.async_get(hass)
     for name in saved.get("names", []):
+        if name in guests_of(entry):
+            # (moved to the guests while Home Assistant was away: no tracker - its registry entry goes too)
+            parked.add(name)
+            if eid := reg.async_get_entity_id("device_tracker", DOMAIN, f"{entry.entry_id}_presence_{slug(name)}"):
+                reg.async_remove(eid)
+            continue
         known[name] = EufyNestPresence(entry, name, links, (saved.get("state") or {}).get(name), save)
     add(list(known.values()))
     if rt is not None:
@@ -99,6 +112,37 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
 
     if rt is not None:
         rt.sync_persons = sync_soon
+
+    async def guests_changed() -> None:
+        """Someone moved between "Bor her" and "Gæster": a guest's tracker goes (cleanly, out of the registry); one moved
+        back gets theirs again at once - unknown until the cameras or the phone say otherwise."""
+        g = guests_of(entry)
+        house = set(entry.options.get("household") or [])
+        gone = [n for n in known if n in g]
+        for name in gone:
+            t = known.pop(name)
+            t.stop()
+            parked.add(name)
+            if t.entity_id and reg.async_get(t.entity_id):
+                reg.async_remove(t.entity_id)  # (removes the entity too)
+            elif t.hass is not None:
+                await t.async_remove(force_remove=True)
+        back = [n for n in sorted(parked) if n not in g and n not in known and n in house]
+        for name in back:
+            parked.discard(name)
+            known[name] = EufyNestPresence(entry, name, links, None, save, restore=False)
+        parked.difference_update({n for n in parked if n not in house})  # (forgotten altogether: nothing to bring back)
+        if back:
+            add([known[n] for n in back])
+        if gone or back:
+            save()
+            sync_soon()  # (a linked Home Assistant person gets their own trackers back - or ours again)
+            from . import mirror
+
+            hass.async_create_task(mirror(hass, entry))  # (the page's home/away shows only who lives here)
+
+    if rt is not None:
+        rt.guests_changed = guests_changed
     @callback
     def _stop_sync() -> None:
         for u in unsub_sync:
@@ -113,7 +157,9 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
             return
         v = data["visit"]
         roles = dict(entry.options.get("camera_roles") or {})
-        new = [p["name"] for p in v.get("people") or [] if p.get("name") and not p.get("maybe") and p["name"] not in known]
+        guests = guests_of(entry)  # (a guest is never home or away here - no tracker made, nothing changed)
+        new = [p["name"] for p in v.get("people") or [] if p.get("name") and not p.get("maybe") and p["name"] not in known
+               and p["name"] not in guests]
         for name in new:
             known[name] = EufyNestPresence(entry, name, links, None, save)
         if new:
@@ -127,7 +173,7 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
             if name not in here and t.from_visit(v.get("id")):
                 t.retract(v.get("id"))
         for name, state, info in done:
-            if name in known:
+            if name in known and name not in guests:
                 known[name].camera(state, info, v.get("id"))
         for name, why in skipped:
             if name in known:
@@ -186,6 +232,11 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
         entry.async_on_unload(_forget_started)
 
 
+def guests_of(entry) -> set[str]:
+    """The household's guests (they don't live here): no tracker, no home/away."""
+    return {str(n).strip() for n in (entry.options.get("guests") or []) if str(n).strip()}
+
+
 def phone_hints(hass: HomeAssistant, entry, now: datetime | None = None) -> dict[str, str]:
     """{visit id: name}: a visit of the last half hour with nobody surely named, not leaving, and exactly one household
     person whose phone came home within PHONE_HINT_S of it. The add-on gives that name as "sandsynligvis" (phonehint.js)."""
@@ -221,8 +272,9 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
     _attr_should_poll = False
     _attr_icon = "mdi:account-eye"
 
-    def __init__(self, entry, name: str, links=None, saved: dict[str, Any] | None = None, save=None) -> None:
+    def __init__(self, entry, name: str, links=None, saved: dict[str, Any] | None = None, save=None, restore: bool = True) -> None:
         self.entry, self.person = entry, name
+        self._restore = restore  # (False: back from the guests - starts unknown, not as it was before)
         self.links, self._save = links, save or (lambda: None)
         self._attr_name = f"{name} (EufyNest)"
         self._uid = f"{entry.entry_id}_presence_{slug(name)}"
@@ -376,6 +428,11 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
             self._cancel()
             self._update()
 
+    def stop(self) -> None:
+        """Going away (moved to the guests): a waiting leaving is never applied afterwards."""
+        self._stop_timer()
+        self._pending = None
+
     @callback
     def _stop_timer(self) -> None:
         if self._timer:
@@ -489,7 +546,7 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        if (last := await self.async_get_last_state()) is not None:
+        if self._restore and (last := await self.async_get_last_state()) is not None:
             if self._home is None and last.state in ("home", "not_home"):
                 self._home = last.state == "home"
                 if self._cam is None:  # (from before 0.25: the camera was all there was)

@@ -1,7 +1,7 @@
 /* EufyNest page: free-text search over the kept visits, Danish and English. Every term must match (AND):
  *   a name ("Cy"), a car's name or colour ("hvid bil", "Familiebilen"), a camera ("Baghave"),
  *   a time ("i dag", "i går", "denne uge" / "today", "yesterday", "this week"),
- *   a kind ("dyr", "pakke", "ukendt", "ringede" / "animal", "package", "unknown", "rang"). */
+ *   a kind ("dyr", "pakke", "ukendt", "ringede", "gæst" / "animal", "package", "unknown", "rang", "guest"). */
 "use strict";
 
 const SEARCH_PHRASES = { "i dag": "@today", "i går": "@yesterday", "i gaar": "@yesterday", "denne uge": "@week", "this week": "@week" };
@@ -11,6 +11,7 @@ const SEARCH_WORDS = {
   ukendt: "#unknown", ukendte: "#unknown", unknown: "#unknown", ringede: "#rang", ring: "#rang", rang: "#rang", ringet: "#rang",
   bil: "#car", biler: "#car", car: "#car", cars: "#car", person: "#person", personer: "#person", people: "#person",
   cykel: "#bicycle", bicycle: "#bicycle",
+  gæst: "#guest", gæster: "#guest", gaest: "#guest", guest: "#guest", guests: "#guest",
 };
 // colour words in both languages -> the add-on's colour names (and how the car lookups write them)
 const SEARCH_COLOURS = { hvid: "white", white: "white", sort: "black", black: "black", grå: "grey", graa: "grey", grey: "grey", gray: "grey", sølv: "grey",
@@ -30,8 +31,8 @@ function visitUnknown(v) {
     || (!(v.people || []).length && ((v.kinds || []).includes("person") || (v.labels || []).includes("person") || v.rang));
 }
 
-/** Does one visit match every term? (`cars` - the saved cars, for their names and colours) */
-function visitMatchesSearch(v, terms, { now = Date.now(), cars = [] } = {}) {
+/** Does one visit match every term? (`cars` - the saved cars, for their names and colours; `guests` - who doesn't live here) */
+function visitMatchesSearch(v, terms, { now = Date.now(), cars = [], guests = [] } = {}) {
   const labels = new Set([...(v.labels || []), ...((v.kinds || []).includes("person") ? ["person"] : [])]);
   const vcars = (v.cars || []).map((c) => ({ ...c, ...(cars.find((s) => s.plate && s.plate === c.plate) || {}) }));
   const hay = [...(v.people || []).map((p) => p.name || ""), ...(v.animals || []).map((a) => a.name || ""), ...(v.cameras || []).map((c) => c.name || ""),
@@ -43,6 +44,7 @@ function visitMatchesSearch(v, terms, { now = Date.now(), cars = [] } = {}) {
     if (t === "@week") return v.start >= today - 6 * 864e5;
     if (t === "#unknown") return visitUnknown(v);
     if (t === "#rang") return !!v.rang;
+    if (t === "#guest") return (v.people || []).some((p) => p.name && !p.maybe && guests.includes(p.name));
     if (t === "#package") return (v.kinds || []).some((k) => k.startsWith("package_"));
     if (t === "#car") return labels.has("car") || vcars.length > 0;
     if (t[0] === "#") return labels.has(t.slice(1));
