@@ -138,5 +138,166 @@
     return { out: outN, in: inN };
   }
 
-  return { DEAD, cross, hit, stepCross, dist, clean, crossings, visibleShare, feetOf, near, summary };
+  /** A path's feet without the frames that have none. */
+  const footList = (p) => ((p && p.feet) || []).filter((f) => Array.isArray(f) && Number.isFinite(f[0]) && Number.isFinite(f[1]));
+
+  /** The direction (unit, picture shares) of the line's out side: its segments' normals summed by length. */
+  function outNormal(line) {
+    const L = clean(line);
+    if (!L) return [0, -1];
+    let nx = 0, ny = 0;
+    for (let k = 0; k + 1 < L.points.length; k++) {
+      const a = L.points[k], b = L.points[k + 1];
+      nx += -(b[1] - a[1]); ny += b[0] - a[0];  // (the + side of a -> b)
+    }
+    const n = Math.hypot(nx, ny) || 1;
+    return [(nx / n) * L.out, (ny / n) * L.out];
+  }
+
+  /**
+   * A walk that looks like leaving: from its first feet to its last it went at least `min` (share of the picture) and
+   * clearly toward the out side - whether or not it reached the line.
+   */
+  function leaving(feet, line, { min = 0.15, n = outNormal(line) } = {}) {
+    const f = footList({ feet });
+    if (f.length < 2) return false;
+    const a = f[0], b = f[f.length - 1], dx = b[0] - a[0], dy = b[1] - a[1];
+    return Math.hypot(dx, dy) >= min && dx * n[0] + dy * n[1] >= min * 0.66;
+  }
+
+  /**
+   * How good a line is on the last days' walks: {out, in, leaving (walks that look like leaving), caught (of those, the
+   * ones crossing it outwards), reach (walks crossing it or coming within 0.04), warn} - warn the one thing worth saying:
+   * "reach" (no feet get to the line), "edge" (the line hugs the picture's home-side edge, where the walks begin),
+   * "few" (it catches less than half the walks leaving), or null.
+   */
+  function quality(paths, line) {
+    const L = clean(line), q = { out: 0, in: 0, leaving: 0, caught: 0, reach: 0, warn: null };
+    if (!L) return q;
+    const n = outNormal(L), list = (paths || []).map((p) => footList(p)).filter((f) => f.length >= 2);
+    for (const f of list) {
+      const cr = crossings(f, L);
+      for (const c of cr) { if (c.dir === "out") q.out += 1; else q.in += 1; }
+      if (cr.length || f.some((x) => dist(x, L.points) < 0.04)) q.reach += 1;
+      if (leaving(f, L, { n })) { q.leaving += 1; if (cr.some((c) => c.dir === "out")) q.caught += 1; }
+    }
+    // the edge the walks begin at: the one behind the home side
+    const m = L.points.reduce((s, p) => [s[0] + p[0] / L.points.length, s[1] + p[1] / L.points.length], [0, 0]);
+    const edge = Math.abs(n[1]) >= Math.abs(n[0]) ? (n[1] < 0 ? 1 - m[1] : m[1]) : (n[0] < 0 ? 1 - m[0] : m[0]);
+    if (list.length && !q.reach) q.warn = "reach";
+    else if (edge < 0.1) q.warn = "edge";
+    else if (q.leaving >= 3 && q.caught < q.leaving / 2) q.warn = "few";
+    return q;
+  }
+
+  /** How well a straight line catches walks: each crossing walk counts up to 1, less when it only just gets over it. */
+  function catchScore(list, L, far = 0.08) {
+    let s = 0;
+    for (const f of list) {
+      const cr = crossings(f, L);
+      let w = 0;
+      for (const c of cr) {
+        const k = c.i;
+        let b = 0, a = 0;
+        for (let j = 0; j < f.length; j++) { const d = dist(f[j], L.points); if (j < k) b = Math.max(b, d); else a = Math.max(a, d); }
+        w = Math.max(w, Math.min(1, b / far) * Math.min(1, a / far));
+      }
+      s += w;
+    }
+    return s;
+  }
+
+  /**
+   * A good line from the last days' walks (at least `min` of them), or null: straight and across, tried at heights 0.2
+   * to 0.8 and a few slants, as wide as the walks with a margin. The one catching the most walks well over it wins (a
+   * walk only just over it - where tracks start or vanish - counts less); of the near-best the flattest, in the middle
+   * of their band. Out: the side away from where most of the crossing walks begin. -> {points, out, caught, n}
+   */
+  function suggest(paths, { min = 5 } = {}) {
+    const list = (paths || []).map((p) => footList(p)).filter((f) => f.length >= 2);
+    if (list.length < min) return null;
+    const xs = list.flat().map((f) => f[0]).sort((a, b) => a - b);
+    const qt = (r) => xs[Math.min(xs.length - 1, Math.max(0, Math.round(r * (xs.length - 1))))];
+    let x0 = Math.max(0.02, qt(0.05) - 0.1), x1 = Math.min(0.98, qt(0.95) + 0.1);
+    if (x1 - x0 < 0.4) { const c = Math.min(0.78, Math.max(0.22, (x0 + x1) / 2)); x0 = c - 0.2; x1 = c + 0.2; }
+    const xm = (x0 + x1) / 2, r4 = (v) => Math.round(v * 1e4) / 1e4, cand = [];
+    for (const slope of [0, -0.1, 0.1, -0.2, 0.2, -0.3, 0.3]) {
+      for (let c = 0.2; c <= 0.8001; c += 0.02) {
+        const pts = [[r4(x0), r4(c + slope * (x0 - xm))], [r4(x1), r4(c + slope * (x1 - xm))]];
+        if (pts.some((p) => p[1] < 0.05 || p[1] > 0.95)) continue;
+        cand.push({ slope, c, pts, score: catchScore(list, { points: pts, out: 1 }) });
+      }
+    }
+    const top = Math.max(0, ...cand.map((x) => x.score));
+    if (top <= 0) return null;
+    const good = cand.filter((x) => x.score >= top * 0.97);
+    const flat = Math.min(...good.map((x) => Math.abs(x.slope)));
+    const pickFrom = good.filter((x) => Math.abs(x.slope) === flat).sort((a, b) => a.c - b.c || a.slope - b.slope);
+    const best = pickFrom[Math.floor((pickFrom.length - 1) / 2)];
+    // (the points go left to right: the + side is down the picture - home there when it's a tie)
+    let plus = 0, minus = 0;
+    for (const f of list) {
+      if (!crossings(f, { points: best.pts, out: 1 }).length) continue;
+      if (cross(best.pts[0], best.pts[1], f[0]) > 0) plus += 1; else minus += 1;
+    }
+    const line = { points: best.pts, out: minus > plus ? 1 : -1 };
+    return { ...line, caught: list.filter((f) => crossings(f, line).length).length, n: list.length };
+  }
+
+  /** From p along d (not 0) to the picture's edge. */
+  function toEdge(p, d) {
+    let t = Infinity;
+    for (const ax of [0, 1]) {
+      if (d[ax] > 1e-9) t = Math.min(t, (1 - p[ax]) / d[ax]);
+      else if (d[ax] < -1e-9) t = Math.min(t, -p[ax] / d[ax]);
+    }
+    if (!Number.isFinite(t)) t = 0;
+    return [Math.max(0, Math.min(1, p[0] + t * d[0])), Math.max(0, Math.min(1, p[1] + t * d[1]))];
+  }
+
+  function inPoly(p, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+    }
+    return inside;
+  }
+
+  /**
+   * The picture split in two by the line, its ends carried straight on to the picture's edge: {plus, minus} - the
+   * polygons (0..1) on the line's + and - side (cross > 0: plus), for tinting home and out.
+   */
+  function sides(points) {
+    const P = points || [];
+    if (P.length < 2) return null;
+    const n = P.length, dir = (a, b) => [b[0] - a[0], b[1] - a[1]];
+    const A = toEdge(P[0], dir(P[1], P[0])), B = toEdge(P[n - 1], dir(P[n - 2], P[n - 1]));
+    const e = 1e-6;
+    // the picture's edge as one loop 0..4, clockwise from the top left corner (corner k at k)
+    const per = (q) => (q[1] <= e ? q[0] : q[0] >= 1 - e ? 1 + q[1] : q[1] >= 1 - e ? 3 - q[0] : 4 - q[1]);
+    const C = [[0, 0], [1, 0], [1, 1], [0, 1]], ta = per(A), tb = per(B), fwd = (f, t) => (((t - f) % 4) + 4) % 4;
+    const cw = [0, 1, 2, 3].filter((k) => fwd(tb, k) > 0 && fwd(tb, k) < fwd(tb, ta)).sort((x, y) => fwd(tb, x) - fwd(tb, y)).map((k) => C[k]);
+    const ccw = [0, 1, 2, 3].filter((k) => fwd(k, tb) > 0 && fwd(k, tb) < fwd(ta, tb)).sort((x, y) => fwd(x, tb) - fwd(y, tb)).map((k) => C[k]);
+    const line = [A, ...P, B], one = [...line, ...cw], two = [...line, ...ccw];
+    // which is the + side: a point just off the longest segment's middle
+    let k = 0, best = -1;
+    for (let i = 0; i + 1 < n; i++) { const l = Math.hypot(...dir(P[i], P[i + 1])); if (l > best) { best = l; k = i; } }
+    const a = P[k], b = P[k + 1], l = best || 1, m = [(a[0] + b[0]) / 2 + (-(b[1] - a[1]) / l) * 0.004, (a[1] + b[1]) / 2 + ((b[0] - a[0]) / l) * 0.004];
+    return inPoly(m, one) ? { plus: one, minus: two } : { plus: two, minus: one };
+  }
+
+  /** A polygon's area (0..1 picture) and centre. */
+  function centroid(poly) {
+    let a = 0, cx = 0, cy = 0;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const f = poly[j][0] * poly[i][1] - poly[i][0] * poly[j][1];
+      a += f; cx += (poly[j][0] + poly[i][0]) * f; cy += (poly[j][1] + poly[i][1]) * f;
+    }
+    if (Math.abs(a) < 1e-9) return { area: 0, c: poly[0] || [0.5, 0.5] };
+    return { area: Math.abs(a / 2), c: [cx / (3 * a), cy / (3 * a)] };
+  }
+
+  return { DEAD, cross, hit, stepCross, dist, clean, crossings, visibleShare, feetOf, near, summary, outNormal, leaving, quality, suggest,
+           sides, centroid, inPoly };
 });

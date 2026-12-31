@@ -132,12 +132,19 @@ const T = {
       kinds: { motion: "Bevægelse", person: "Person", ring: "Ringede", pet: "Dyr", vehicle: "Bil" },
     },
     bd: { btn: "Grænse", title: "Grænse – {c}", set: "Grænse sat", none: "Ingen grænse",
-          intro: "Læg linjen hen over stedet, hvor man går ud – fx ved udkørslen. Så er man først ude, når fødderne krydser linjen udad. Uden linje virker alt som før.",
-          hint: "Træk i punkterne · tryk på linjen for et knæk · hold på et punkt for at fjerne det",
+          intro: "Læg stregen hen over stedet, hvor man går ud – fx ved udkørslen. Så er man først ude, når fødderne krydser den udad. Uden streg virker alt som før.",
+          hint: "Træk i punkterne · tryk på stregen for et knæk · hold på et punkt for at fjerne det · tryk på en side for at bytte ude og hjemme",
+          suggest: "Foreslå streg", sugDone: "Streg foreslået ud fra ugens ture – ret den til, og tryk Gem",
+          sugFew: "Der skal mindst 5 ture til et forslag – prøv igen om et par dage", sugNone: "Fandt ingen god streg – tegn den selv",
+          catch: "Fanger {n} af {m} ture ud", outN: "{n} ud", inN: "{n} ind",
+          warn: { reach: "Ingen fødder når stregen – træk den derhen, hvor folk går", edge: "Stregen ligger helt ved kanten, hvor turene starter – træk den lidt længere ud",
+                  few: "Fanger under halvdelen af turene ud – prøv Foreslå streg" },
+          sec: "Hjemme/ude", secTxt: "En grænse ved udkørslen giver færre fejl: man er først ude, når fødderne krydser stregen.",
+          draw: "Tegn", edit: "Ret", tip: "Tegn en grænse ved udkørslen for færre fejl", tipGo: "Tegn grænse", tipNo: "Ikke nu",
           out: "Ude", home: "Hjemme", flip: "Byt om på ude og hjemme", removePt: "Fjern punkt", removed: "Punktet er fjernet",
           paths: "Vis ture", pathsTxt: "Sidste 7 dages ture på kameraet – kun dem, der krydser eller kommer tæt på linjen.",
           noPaths: "Ingen ture de sidste 7 dage endnu – de kommer med de næste klip.",
-          summary: "Sidste 7 dage: {o} gange ud, {i} gange ind", near: "Tæt på – ikke over",
+          near: "Tæt på – ikke over",
           ptz: "Kameraet drejer (pan-tilt)", ptzTxt: "Tegn linjen, mens kameraet står i sin hjemmeposition. Billedet gemmes, og linjen flyttes med, når kameraet drejer.",
           fresh: "Nyt billede", save: "Gem", del: "Slet", delAsk: "Slette grænsen? Så virker hjemme/ude som før.",
           saved: "Grænsen er gemt", deleted: "Grænsen er slettet", dirOut: "ud", dirIn: "ind", someone: "Nogen",
@@ -276,11 +283,18 @@ const T = {
     },
     bd: { btn: "Boundary", title: "Boundary – {c}", set: "Boundary set", none: "No boundary",
           intro: "Put the line across the spot where people leave – the end of the drive, say. Then someone is only away once their feet cross it outwards. Without a line everything works as before.",
-          hint: "Drag the points · tap the line for a bend · hold a point to remove it",
+          hint: "Drag the points · tap the line for a bend · hold a point to remove it · tap a side to swap out and home",
+          suggest: "Suggest line", sugDone: "Line suggested from this week's walks – adjust it and tap Save",
+          sugFew: "A suggestion needs at least 5 walks – try again in a few days", sugNone: "Found no good line – draw it yourself",
+          catch: "Catches {n} of {m} walks out", outN: "{n} out", inN: "{n} in",
+          warn: { reach: "No feet reach the line – drag it to where people walk", edge: "The line is right at the edge where the walks begin – move it out a bit",
+                  few: "Catches under half the walks out – try Suggest line" },
+          sec: "Home/away", secTxt: "A boundary at the end of the drive means fewer mistakes: someone is only away once their feet cross the line.",
+          draw: "Draw", edit: "Edit", tip: "Draw a boundary at the end of the drive for fewer mistakes", tipGo: "Draw boundary", tipNo: "Not now",
           out: "Out", home: "Home", flip: "Swap out and home", removePt: "Remove point", removed: "Point removed",
           paths: "Show walks", pathsTxt: "The last 7 days' walks on this camera – only those crossing or coming close to the line.",
           noPaths: "No walks in the last 7 days yet – they come with the next clips.",
-          summary: "Last 7 days: {o} times out, {i} times in", near: "Close – not across",
+          near: "Close – not across",
           ptz: "The camera turns (pan-tilt)", ptzTxt: "Draw the line while the camera is in its home position. The picture is kept, and the line moves along when the camera turns.",
           fresh: "New picture", save: "Save", del: "Delete", delAsk: "Delete the boundary? Home/away then works as before.",
           saved: "Boundary saved", deleted: "Boundary deleted", dirOut: "out", dirIn: "in", someone: "Someone",
@@ -409,19 +423,46 @@ function camChips(c) {
   if (c.power === "mains") out.push(`<span class="chip">⚡ ${t.mains}</span>`);
   else if (c.battery != null) out.push(`<span class="chip ${c.battery <= 20 ? "low" : ""}">${c.solar ? `☀ ${t.solar}` : t.battery} ${c.battery}%${c.charging ? ` · ${t.charging}` : ""}</span>`);
   if (c.signal != null && c.signal <= 1) out.push(`<span class="chip">${t.signal[c.signal]}</span>`);
-  if (c.boundary) out.push(`<span class="chip bdchip">${t.bd.btn}</span>`);
   return out.join("");
+}
+
+/* The boundary line (Grænse) made easy to find: a button on each camera's tile, a "Hjemme/ude" section in Indstillinger
+ * and, once, a tip when home/away is on and no camera has a line yet. */
+const BD_TIP = "eufynest.bdtip";
+function bdTipShown() {
+  try { if (localStorage.getItem(BD_TIP)) return false; } catch (_e) { /* private mode: shown */ }
+  return !!S.settings.presence && S.cameras.length > 0 && !S.cameras.some((c) => c.boundary);
+}
+/** The camera a first line most likely belongs on: one watching outside, else the first. */
+function bdFirstCam() {
+  return (S.cameras.find((c) => /^outside/.test((S.roles || {})[c.sn] || "")) || S.cameras[0]).sn;
+}
+function bdTip() {
+  if (!bdTipShown()) return "";
+  return `<div class="card bdtip">${BD_ICON}
+    <div class="grow"><b>${t.bd.tip}</b><div class="actions"><button class="primary" data-bd="${esc(bdFirstCam())}">${t.bd.tipGo}</button><button data-bdtipno>${t.bd.tipNo}</button></div></div></div>`;
 }
 
 function pageCams() {
   if (!S.cameras.length) return `<div class="empty">${t.noCams}</div>`;
-  return `<div class="grid">${S.cameras.map((c) => `
+  const bdBtn = !!S.settings.presence;
+  return `${bdTip()}<div class="grid">${S.cameras.map((c) => `<div class="camwrap ${bdBtn || c.boundary ? "hasbd" : ""}">
     <button class="cam ${c.online ? "" : "off"}" data-live="${esc(c.sn)}" aria-label="${esc(c.name)} – ${t.live}">
       <img alt="" loading="lazy" src="api/snapshot/${esc(c.sn)}.jpg?t=${c.snapshot_at || 0}" onerror="this.style.visibility='hidden'">
       <div class="chips">${camChips(c)}</div>
       ${c.online ? "" : `<div class="offtxt">${c.low_offline ? t.lowOff : t.offline}</div>`}
       <div class="name">${esc(c.name)}<div class="small" style="color:#ddd;font-weight:500">${c.snapshot_at ? ago(c.snapshot_at) : ""}</div></div>
-    </button>`).join("")}</div>`;
+    </button>
+    ${bdBtn || c.boundary ? `<button class="bdtile ${c.boundary ? "set" : ""}" data-bd="${esc(c.sn)}" aria-label="${t.bd.btn} – ${esc(c.name)}">${BD_ICON}<span>${t.bd.btn}</span></button>` : ""}</div>`).join("")}</div>`;
+}
+const BD_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15c3-4 6-6 9-6s6 2 9 6" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>`;
+
+/** Indstillinger's "Hjemme/ude": each camera - what it watches and its boundary line, one tap away. */
+function homeAwayRows() {
+  return S.cameras.map((c) => `<div class="hacam"><div class="row"><div class="grow"><b>${esc(c.name)}</b>
+      <div class="small ${c.boundary ? "bdok" : "muted"}">${c.boundary ? `${OK}${t.bd.set}` : t.bd.none}</div></div>
+      <button class="${c.boundary ? "" : "primary"} bdbtn" data-bd="${esc(c.sn)}">${BD_ICON}${c.boundary ? t.bd.edit : t.bd.draw}</button></div>
+    <label class="muted small">${t.s.role}</label><select data-role="${esc(c.sn)}">${Object.entries(t.s.roles).map(([k, l]) => `<option value="${k}" ${(S.roles[c.sn] || "none") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>`).join("");
 }
 
 function visitWho(v) {
@@ -879,7 +920,7 @@ function pageSettings() {
   const camRows = S.cameras.map((c) => `<div class="switch"><div class="txt"><b>${esc(c.name)}</b>
       <span class="muted small">${c.power === "mains" ? `${t.mains} · ${t.s.alwaysLive}` : c.solar ? t.solar : t.battery}</span>
       <div><button class="link" data-cam="${esc(c.sn)}">${t.cs.open}</button></div>
-      ${s.presence ? `<div style="margin-top:8px"><label class="muted small">${t.s.role}</label><select data-role="${esc(c.sn)}">${Object.entries(t.s.roles).map(([k, l]) => `<option value="${k}" ${(S.roles[c.sn] || "none") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}</div>
+</div>
       ${c.power === "mains" ? `<span class="tg" title="${t.s.alwaysLive}"><input type="checkbox" data-live-sw="${esc(c.sn)}" ${c.always_live ? "checked" : ""}><span></span></span>` : ""}</div>`).join("");
   const stationRows = (S.stations || []).filter((x) => Object.keys(x.props_meta || {}).length || (x.commands || []).length)
     .map((x) => `<div class="switch"><div class="txt"><b>${esc(x.name)}</b><span class="muted small">HomeBase</span>
@@ -899,6 +940,7 @@ function pageSettings() {
       <div class="switch mid"><div class="txt"><b>${t.s.keep}</b></div><select data-num="clip_hours" style="width:auto">${[6, 12, 24, 48, 72].map((h) => `<option value="${h}" ${s.clip_hours === h ? "selected" : ""}>${fmt(t.s.hours, { n: h })}</option>`).join("")}</select></div>
       <div class="switch mid"><div class="txt"><b>${t.s.maxMb}</b></div><select data-num="clip_max_mb" style="width:auto">${[250, 500, 1000, 2000].map((m) => `<option value="${m}" ${s.clip_max_mb === m ? "selected" : ""}>${m >= 1000 ? `${m / 1000} GB` : `${m} MB`}</option>`).join("")}</select></div>
     </div>
+    ${s.presence && S.cameras.length ? `<h2 id="homeaway">${t.bd.sec}</h2><div class="card"><p class="muted small" style="margin:0 0 4px">${t.bd.secTxt}</p>${homeAwayRows()}</div>` : ""}
     <h2>${t.s.cams}</h2><div class="card">${camRows || `<div class="muted">${t.noCams}</div>`}${stationRows}
       ${S.cameras.some((c) => c.power === "mains") ? `<p class="muted small" style="margin-bottom:0">${t.s.alwaysLiveTxt}</p>` : ""}</div>
     <h2>${t.s.adv}</h2><div class="card">
@@ -1401,6 +1443,7 @@ document.addEventListener("click", async (ev) => {
   }
   if (d.cam) { openCam(d.cam); return; }
   if (d.bd) { openBoundary(d.bd); return; }
+  if ("bdtipno" in d) { try { localStorage.setItem(BD_TIP, "1"); } catch (_e) { /* not kept */ } render(); return; }
   if (d.station) { openStation(d.station); return; }
   if (d.scmd) {
     if (d.scmd === "reboot" && !confirm(t.cs.rebootAsk)) return;
