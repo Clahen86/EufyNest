@@ -24,7 +24,8 @@ test("the gate's numbers are the face test's: sure needs YuNet 0.85, learning 0.
   assert.equal(SURE_SCORE, 0.85);
   assert.equal(LEARN_SCORE, 0.85);
   assert.equal(LEARN_NORM, 7);
-  assert.equal(learnable({ score: 0.85, norm: 7 }), true);
+  assert.equal(learnable({ score: 0.85, norm: 7 }), false, "0.31.1: strictly over both (a back of a head sat exactly on them)");
+  assert.equal(learnable({ score: 0.86, norm: 7.1 }), true);
   assert.equal(learnable({ score: 0.84, norm: 12 }), false);
   assert.equal(learnable({ score: 0.95, norm: 6.9 }), false);
   assert.equal(learnable({ score: 0.95 }), false, "an unknown norm is never learnt from");

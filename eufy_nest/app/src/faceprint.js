@@ -135,15 +135,41 @@ function rawNorm(v) {
   return Math.round(Math.sqrt(s) * 100) / 100;
 }
 
-/** May a face be learnt from? Only a clear one: YuNet >= LEARN_SCORE and SFace's raw norm >= LEARN_NORM (both known). */
-function learnable(f) {
-  return !!f && Number(f.score) >= LEARN_SCORE && Number(f.norm) >= LEARN_NORM;
+/**
+ * Do YuNet's 5 points look like a face seen from the front or the side (0.31.1)? The back of a head passed the gate once
+ * exactly on it (YuNet 0.85, norm 7.0): its points are YuNet's guess and land anywhere. Along the eyes' line (u) and
+ * across it, downwards (v), with d the eyes' distance - the template has d 35, the nose 20 under the eyes' middle and the
+ * mouth 41 under it: the eyes left to right and at least 15 % of the box apart, the nose under the eyes and no further to
+ * the side than 0.75 d (a face turned well to the side still passes), the mouth under the nose, its corners left to right,
+ * and the mouth 0.5 d - 2.2 d under the eyes. -> true | false (no points: null - not known, as before)
+ */
+function plausible(points, box) {
+  if (!Array.isArray(points) || points.length < 5 || points.some((p) => !Array.isArray(p) || !p.every(Number.isFinite))) return null;
+  const [r, l, n, mr, ml] = points;
+  const ex = l[0] - r[0], ey = l[1] - r[1], d = Math.hypot(ex, ey);
+  const w = Array.isArray(box) && box[2] > 0 ? box[2] : 0;
+  if (!(ex > 0) || !(d > 0) || (w && d < 0.15 * w)) return false;
+  const ux = ex / d, uy = ey / d, mx = (r[0] + l[0]) / 2, my = (r[1] + l[1]) / 2;
+  const at = (p) => [((p[0] - mx) * ux + (p[1] - my) * uy) / d, (-(p[0] - mx) * uy + (p[1] - my) * ux) / d];
+  const [nu, nv] = at(n), a = at(mr), b = at(ml), mv = (a[1] + b[1]) / 2;
+  if (!(nv > 0.1) || Math.abs(nu) > 0.75) return false;
+  if (!(mv > nv) || !(b[0] > a[0]) || mv < 0.5 || mv > 2.2) return false;
+  return true;
 }
 
-/** Why a face can't be learnt from ("low_score", "low_norm") - null when it can. */
+/**
+ * May a face be learnt from? Only a clear one: YuNet over LEARN_SCORE and SFace's raw norm over LEARN_NORM (both known;
+ * strictly over since 0.31.1 - a back of a head sat exactly on both), and its points like a face (plausible - when known).
+ */
+function learnable(f) {
+  return !!f && Number(f.score) > LEARN_SCORE && Number(f.norm) > LEARN_NORM && f.lm !== false;
+}
+
+/** Why a face can't be learnt from ("low_score", "low_norm", "no_face": its points aren't a face's) - null when it can. */
 function poorWhy(f) {
-  if (!f || !(Number(f.score) >= LEARN_SCORE)) return "low_score";
-  if (!(Number(f.norm) >= LEARN_NORM)) return "low_norm";
+  if (!f || !(Number(f.score) > LEARN_SCORE)) return "low_score";
+  if (!(Number(f.norm) > LEARN_NORM)) return "low_norm";
+  if (f.lm === false) return "no_face";
   return null;
 }
 
@@ -313,5 +339,5 @@ function fullCrop(box, margin = 0) {
 }
 
 module.exports = { SIZE, TEMPLATE, SAME, OLD_SAME, FACE_MODEL, MAYBE_BAND, SURE_SCORE, LEARN_SCORE, LEARN_NORM, SECOND_SCORE, SECOND_NORM, DUP, TOP, NEG_SAME, VOTE_MARGIN,
-                   yunetInput, decodeYunet, nms, similarity, alignToSface, normalize, rawNorm, learnable, poorWhy, secondLearnable, secondPoorWhy, dedupe, personScore, cosine,
+                   yunetInput, decodeYunet, nms, similarity, alignToSface, normalize, rawNorm, plausible, learnable, poorWhy, secondLearnable, secondPoorWhy, dedupe, personScore, cosine,
                    matchPrint, negBlocked, scoreAll, voteMatch, fullCrop };

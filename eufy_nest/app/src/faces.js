@@ -14,7 +14,7 @@
  */
 const { spawn } = require("node:child_process");
 const { matchPrint, voteMatch, personScore, negBlocked, cosine, SAME, OLD_SAME, SURE_SCORE, learnable, poorWhy, secondLearnable, fullCrop,
-        MAYBE_BAND: NEAR } = require("./faceprint");
+        FACE_MODEL, MAYBE_BAND: NEAR } = require("./faceprint");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -37,6 +37,23 @@ const EUFY_GAP = 3600e3;  // ms between two of them per person
 // halves every CAM_HALF without new corrections (a camera moved or got cleaned: it shouldn't stay off forever)
 const CAM_UP = 0.01, CAM_DOWN = 0.005, CAM_MAX_UP = 0.05, CAM_MAX_DOWN = 0.03;
 const CAM_HALF = 30 * 86400e3;
+// each visit's faces kept in /data (0.31.1: memory only before - every restart or update left the visits faceless, nothing
+// to name or correct): as many visits as the visit list and the clips' week can hold, written a second after a change
+const KEEP_VISITS = 200;
+const SAVE_MS = 1000;
+const VISITS_FILE = "faces_visits.json";
+
+/**
+ * A print on disk: its numbers as float32, base64 (684 characters for SFace's 128, not ~1 100 as text). Read back rounded to
+ * 5 decimals - the precision faceprint.normalize gives them - so a print read back is the very print that was written.
+ */
+function packPrint(p) { return Buffer.from(Float32Array.from(p).buffer).toString("base64"); }
+function unpackPrint(s) {
+  const b = Buffer.from(String(s), "base64");
+  const f = new Float32Array(b.buffer, b.byteOffset, Math.floor(b.length / 4));
+  return Array.from(f, (x) => Math.round(x * 1e5) / 1e5);
+}
+const isPrint = (a) => Array.isArray(a) && a.length >= 32 && a.every((x) => typeof x === "number");
 
 /** The person box's IoU - boxes as [y0, x0, y1, x1] (0..1), as the tracks keep them (visits.js). */
 function boxIou(a, b) {
@@ -160,7 +177,7 @@ class Faces {
     this.fetch = fetchFn;
     this._crop = cropFn;
     this.cfg = { enabled: false, url: null, key: null, threshold: 0.85, cameras: {}, engines: "builtin", builtin_threshold: SAME };
-    this.byVisit = new Map();  // visit -> {eufy: [names], sent: n, matches: [], crops: [files], prints: [..]} - memory only
+    this.byVisit = new Map();  // visit -> {eufy: [names], sent: n, matches: [], crops: [files], prints: [..]} - kept in /data (VISITS_FILE)
     // the last settings Home Assistant sent, kept: an add-on started (updated) before the integration is back keeps faces
     // on for the cameras that had them (0.14.1 switched them off: "off for this camera" until the entry was reloaded)
     // what the automatic answer was each time the owner named someone by hand (0.27, corrections.js)
@@ -170,7 +187,107 @@ class Faces {
     if (this.cfgFile) {
       try { this.configure(JSON.parse(fs.readFileSync(this.cfgFile, "utf8")), { keep: false }); } catch (_e) { /* first start */ }
     }
+    this.visitsFile = dataDir ? path.join(dataDir, VISITS_FILE) : null;
+    this._saveT = null;
+    this._written = null;
+    this.visitIds = null;  // () -> the visit list's ids (runtime): the faces of the others let go when written
+    this._load();
   }
+
+  /** The visits' faces from /data (none yet - an add-on from before 0.31.1 - or prints of another kind: none, as before). */
+  _load() {
+    if (!this.visitsFile) return;
+    let saved = null;
+    try { saved = JSON.parse(fs.readFileSync(this.visitsFile, "utf8")); } catch (_e) { return; }
+    if (!saved || saved.model !== FACE_MODEL || !Array.isArray(saved.visits)) return;
+    const table = Array.isArray(saved.prints) ? saved.prints.map(unpackPrint) : [];
+    // (one print shared by a face, its votes and the visit's list is written once and read back as one array again)
+    const back = (x) => {
+      if (Array.isArray(x)) return x.map(back);
+      if (x && typeof x === "object") {
+        if (Object.keys(x).length === 1 && Number.isInteger(x.$p)) return table[x.$p] || null;
+        return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, back(v)]));
+      }
+      return x;
+    };
+    for (const [id, v] of saved.visits.slice(-KEEP_VISITS)) {
+      if (!id || !v || !Array.isArray(v.faces)) continue;
+      const one = back(v);
+      this.byVisit.set(id, { eufy: [], sent: 0, matches: [], crops: [], prints: [], ...one });
+    }
+    for (const v of this.byVisit.values()) for (const f of v.faces) if (Number(f.id) > this._fid) this._fid = Number(f.id);
+    this._sweep();
+    this._written = this._json();
+  }
+
+  /**
+   * Faces whose crop has gone (the clip's hours are over) taken out, with their frames' votes; a visit with nothing left
+   * goes. known: the visits that still exist (the visit list) - the others go too. -> how many visits went
+   */
+  _sweep(known = null) {
+    let gone = 0;
+    for (const [id, v] of [...this.byVisit]) {
+      if (known && !known.has(id)) { this.byVisit.delete(id); gone += 1; continue; }
+      const has = (crop) => { const f = crop ? this.store && this.store.file(crop, "jpg") : null; return !!f && fs.existsSync(f); };
+      const keep = v.faces.filter((f) => has(f.crop));
+      if (keep.length !== v.faces.length) {
+        const ids = new Set(keep.map((f) => f.id));
+        v.matches = (v.matches || []).filter((m) => (m.fid != null ? ids.has(m.fid) : has(m.crop)));
+        v.faces = keep;
+        v.crops = (v.crops || []).filter((c) => keep.some((f) => f.crop === c));
+        v.prints = keep.map((f) => f.print).filter(Boolean);
+      }
+      if (!v.faces.length && !(v.eufy || []).length && !(v.matches || []).length) { this.byVisit.delete(id); gone += 1; }
+    }
+    return gone;
+  }
+
+  /** The visits that still exist (the visit list, after a start): the faces of the others are let go. */
+  prune(ids) {
+    const n = this._sweep(new Set(ids || []));
+    this._saveSoon();
+    return n;
+  }
+
+  _json() {
+    const table = [], at = new Map();
+    const pack = (x) => {
+      if (isPrint(x)) {
+        if (!at.has(x)) { at.set(x, table.length); table.push(packPrint(x)); }
+        return { $p: at.get(x) };
+      }
+      if (Array.isArray(x)) return x.map(pack);
+      if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined).map(([k, v]) => [k, pack(v)]));
+      return x;
+    };
+    const visits = [...this.byVisit].map(([id, v]) => [id, pack(v)]);
+    return JSON.stringify({ version: 1, model: FACE_MODEL, visits, prints: table });
+  }
+
+  /** Written a second after a change (once for many), atomically; nothing when nothing changed. */
+  _saveSoon() {
+    if (!this.visitsFile || this._saveT) return;
+    this._saveT = setTimeout(() => { this._saveT = null; this.save(); }, SAVE_MS);
+    if (this._saveT.unref) this._saveT.unref();
+  }
+
+  save() {
+    if (!this.visitsFile) return false;
+    if (this._saveT) { clearTimeout(this._saveT); this._saveT = null; }
+    // (visitIds: the visit list's ids, when told - the faces of visits that fell off it aren't kept)
+    if (this.visitIds) { try { const ids = this.visitIds(); if (Array.isArray(ids) && ids.length) this._sweep(new Set(ids)); } catch (_e) { /* all kept */ } }
+    const out = this._json();
+    if (out === this._written) return false;
+    try {
+      fs.writeFileSync(`${this.visitsFile}.tmp`, out, { mode: 0o600 });
+      fs.renameSync(`${this.visitsFile}.tmp`, this.visitsFile);
+      this._written = out;
+      return true;
+    } catch (_e) { return false; /* next time */ }
+  }
+
+  /** The add-on stopping: what is still to be written, written now. */
+  stop() { this.save(); }
 
   /** Home Assistant's settings: on/off, CompreFace (url + key), threshold, and which cameras may. */
   configure(c, { keep = true } = {}) {
@@ -190,19 +307,24 @@ class Faces {
 
   _v(visit) {
     if (!this.byVisit.has(visit)) this.byVisit.set(visit, { eufy: [], sent: 0, matches: [], crops: [], prints: [], faces: [] });
-    if (this.byVisit.size > 50) this.byVisit.delete(this.byVisit.keys().next().value);
+    if (this.byVisit.size > KEEP_VISITS) this.byVisit.delete(this.byVisit.keys().next().value);
+    this._saveSoon();
     return this.byVisit.get(visit);
   }
 
   /** A face found on the visit: its crop and (built-in) print kept together - so the one tapped is the one taught. */
-  _push(v, crop, print, front = false, size = 0, matched = null, score = 0, spot = null, norm = 0, sn = null) {
-    this._last = null;  // (the face this one is - new, or the one it was merged into: its frame votes with it)
+  _push(v, crop, print, front = false, size = 0, matched = null, score = 0, spot = null, norm = 0, sn = null, lm = null) {
+    this._last = null;
+    this._saveSoon();  // (the face this one is - new, or the one it was merged into: its frame votes with it)
     if (v.faces.some((f) => f.crop === crop)) return false;
     // the same person seen twice (two clips, the person box and the whole frame): one face - the larger kept
     if (print) {
       const same = v.faces.find((f) => f.print && cosine(f.print, print) >= this.cfg.builtin_threshold);
       if (same) {
-        if (size > (same.size || 0)) { same.crop = crop; same.print = print; same.size = size; same.score = score || same.score || 0; same.norm = norm || same.norm || 0; }
+        if (size > (same.size || 0)) {
+          same.crop = crop; same.print = print; same.size = size; same.score = score || same.score || 0; same.norm = norm || same.norm || 0;
+          if (lm === true || lm === false) same.lm = lm; else delete same.lm;
+        }
         if (matched && !same.matched) same.matched = matched;
         if (spot) same.spots = [...(same.spots || []), spot].slice(-8);
         this._last = same;
@@ -213,6 +335,7 @@ class Faces {
     // id: stays while its crop may be swapped for a larger one; sn: its camera (that camera's own threshold)
     const f = { id: ++this._fid, crop, print: print || null, size: size || 0, matched: matched || null, score: score || 0, norm: norm || 0, eufy: null,
                 spots: spot ? [spot] : [], sn: sn || null };
+    if (lm === true || lm === false) f.lm = lm;  // (whether its points look like a face - the learn gate, faceprint.plausible)
     this._last = f;
     if (front) { v.faces.unshift(f); v.crops.unshift(crop); if (print) v.prints.unshift(print); }
     else { v.faces.push(f); v.crops.push(crop); if (print) v.prints.push(print); }
@@ -325,7 +448,7 @@ class Faces {
       out.push({ ...list[0], builtin: b });
       for (const m of list.slice(1)) if (m.cf !== undefined) out.push({ cf: m.cf, crop: m.crop });
       const sure = this._sure(v, b), fids = new Set(list.map((m) => m.fid));
-      for (const f of v.faces) if (fids.has(f.id)) f.matched = sure;
+      for (const f of v.faces) if (fids.has(f.id) && f.matched !== sure) { f.matched = sure; this._saveSoon(); }
     }
     return out;
   }
@@ -341,6 +464,7 @@ class Faces {
     const v = this.byVisit.get(visit);
     if (!v || !name) return false;
     v.veto = [...new Set([...(v.veto || []), name])];
+    this._saveSoon();
     for (const f of v.faces) if (f.matched === name) f.matched = null;
     return true;
   }
@@ -359,8 +483,9 @@ class Faces {
       if (f.size < MIN_FACE) { try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ } continue; }
       const m = this._match(f.print, f.score, sn);
       const crop = path.basename(f.crop, ".jpg");
-      const vote = { builtin: m, crop, print: f.print, q: f.score || 0, sn: sn || null };  // (its frame, for the vote: _voted)
-      if (this._push(v, crop, f.print, false, f.size, this._sure(v, m), f.score || 0, null, f.norm || 0, sn)) {
+      // (its frame, for the vote: _voted - its size, norm and points too: a face of its own after a split, _twin)
+      const vote = { builtin: m, crop, print: f.print, q: f.score || 0, sn: sn || null, size: f.size || 0, norm: f.norm || 0, ...(f.lm === true || f.lm === false ? { lm: f.lm } : {}) };
+      if (this._push(v, crop, f.print, false, f.size, this._sure(v, m), f.score || 0, null, f.norm || 0, sn, f.lm)) {
         v.matches.push({ ...vote, fid: this._last.id });
         n += 1;
       } else {
@@ -392,7 +517,7 @@ class Faces {
   /** A face's name on this visit (the one taught to it, or corrected): set, or cleared with null. */
   nameFace(visit, faceIndex, name) {
     const f = this._usable(this.byVisit.get(visit))[Number(faceIndex) || 0];
-    if (f) f.name = name || null;
+    if (f) { f.name = name || null; this._saveSoon(); }
     return !!f;
   }
 
@@ -425,7 +550,10 @@ class Faces {
 
   /**
    * A visit split in two (visits.split): the faces found on the moved clips (their crops and spots are named after the
-   * clip), with their matches, go to the new visit; Eufy's names from `at` on too. -> whether there was anything to move
+   * clip), with their matches, go to the new visit; Eufy's names from `at` on too. Each frame's vote goes with the clip it
+   * was seen in (its crop) - one without a crop (before 0.25.5) with its face. One person seen on both parts (one face, its
+   * frames on both): the part without the face gets a face of its own from those frames (_twin). -> whether there was
+   * anything to move
    */
   split(from, to, clipIds, at) {
     const v = this.byVisit.get(from);
@@ -433,15 +561,17 @@ class Faces {
     const ids = [...(clipIds || [])];
     const mine = (f) => !!f && ids.some((id) => String(f).startsWith(`${id}-`));
     const n = this._v(to);
-    const go = v.faces.filter((f) => mine(f.crop));
+    const go = v.faces.filter((f) => mine(f.crop)), goIds = new Set(go.map((f) => f.id));
     v.faces = v.faces.filter((f) => !go.includes(f));
     n.faces.push(...go);
-    // (each match knows its face's crop since 0.25.5 - an older one without stays)
-    n.matches.push(...v.matches.filter((m) => mine(m.crop)));
-    v.matches = v.matches.filter((m) => !mine(m.crop));
+    const goes = (m) => (m.crop ? mine(m.crop) : m.fid != null && goIds.has(m.fid));
+    n.matches.push(...v.matches.filter(goes));
+    v.matches = v.matches.filter((m) => !goes(m));
     const crops = new Set(go.map((f) => f.crop));
     n.crops.push(...v.crops.filter((c) => crops.has(c) || mine(c)));
     v.crops = v.crops.filter((c) => !(crops.has(c) || mine(c)));
+    this._twin(v, n, mine);
+    this._twin(n, v, (c) => !mine(c));
     n.prints = n.faces.map((f) => f.print).filter(Boolean);
     v.prints = v.faces.map((f) => f.print).filter(Boolean);
     n.sent = go.length;
@@ -455,6 +585,29 @@ class Faces {
     v.eufyAt = when.filter((_x, i) => !later[i]);
     n.eufyPics = [...(v.eufyPics || [])];
     return true;
+  }
+
+  /**
+   * After a split: a face on `home` whose frames' votes went to `other` (the same person seen on both parts) - `other` gets
+   * a face of its own for them: the best of those frames (a crop still there first, then YuNet's score), the votes now
+   * its own, and the face's spots on `other`'s clips with it. Its name comes from its votes (_voted), as on any visit.
+   */
+  _twin(home, other, onOther) {
+    for (const f of home.faces) {
+      const votes = (other.matches || []).filter((m) => m.fid === f.id && m.print);
+      if (!votes.length) continue;
+      const has = (m) => { const file = m.crop ? this.store && this.store.file(m.crop, "jpg") : null; return !!file && fs.existsSync(file); };
+      const best = votes.slice().sort((a, b) => (has(b) - has(a)) || ((b.q || 0) - (a.q || 0)))[0];
+      const spots = (f.spots || []).filter((x) => x && onOther(x.file));
+      f.spots = (f.spots || []).filter((x) => !spots.includes(x));
+      if (best.crop && other.faces.some((g) => g.crop === best.crop)) { const g = other.faces.find((x) => x.crop === best.crop); for (const m of votes) m.fid = g.id; continue; }
+      const t = { id: ++this._fid, crop: best.crop || `${f.crop}-split`, print: best.print, size: best.size || 0, matched: null, score: best.q || 0,
+                  norm: best.norm || 0, eufy: null, spots: spots.length ? spots : best.spot ? [best.spot] : [], sn: best.sn || f.sn || null };
+      if (best.lm === true || best.lm === false) t.lm = best.lm;
+      for (const m of votes) m.fid = t.id;
+      other.faces.push(t);
+      if (best.crop && !(other.crops || []).includes(best.crop)) other.crops.push(best.crop);
+    }
   }
 
   /** After a clip's detection: its person crop through the engines in use (built-in, CompreFace), within MAX_CROPS. */
@@ -472,7 +625,7 @@ class Faces {
       if (!out || !(await this.crop(this.store.file(h.file, "jpg"), h.box, out))) continue;
       v.sent += 1;
       const r = { crop: name };  // (which face it is: a visit split later moves the match with its face)
-      let print = null, size = 0, score = 0, norm = 0;
+      let print = null, size = 0, score = 0, norm = 0, lm = null;
       if (this.useBuiltin()) {
         const fp = await this.printer(out);
         if (fp && fp.size >= MIN_FACE) {
@@ -480,13 +633,14 @@ class Faces {
           size = fp.size;
           score = fp.score || 0;
           norm = fp.norm || 0;
+          lm = fp.lm;
           r.builtin = this._match(fp.print, score, sn);
         }
       }
       const spot = h.box && h.frame != null ? { file: h.file, t: h.frame, box: [...h.box] } : null;
       // (its frame kept for the vote: the print, YuNet's score, the camera and where the person was - _voted)
-      if (print) Object.assign(r, { print, q: score, sn: sn || null, spot });
-      if (!this._push(v, name, print, false, size, this._sure(v, r.builtin), score, spot, norm, sn) && print) {
+      if (print) Object.assign(r, { print, q: score, sn: sn || null, spot, size, norm, ...(lm === true || lm === false ? { lm } : {}) });
+      if (!this._push(v, name, print, false, size, this._sure(v, r.builtin), score, spot, norm, sn, lm) && print) {
         // the same person as a face already on this visit: not counted twice - but this frame votes with that face
         if (this._last && this._last.id) v.matches.push({ ...r, fid: this._last.id });
         continue;
@@ -531,7 +685,7 @@ class Faces {
     if (fp.size < MIN_FACE) { why("too small", fp.size); return false; }
     if (!out || !fs.existsSync(out)) { why("found, but its picture couldn't be kept", fp.size); return false; }
     const v = this._v(visit);
-    this._push(v, name, fp.print, true, fp.size, null, fp.score || 0, null, fp.norm || 0, sn);
+    this._push(v, name, fp.print, true, fp.size, null, fp.score || 0, null, fp.norm || 0, sn, fp.lm);
     const fid = this._last ? this._last.id : null;
     if (this.useBuiltin()) v.matches.push({ builtin: this._match(fp.print, fp.score, sn), crop: name, ...(fp.print && fid ? { print: fp.print, q: fp.score || 0, sn: sn || null, fid } : {}) });
     why("found", fp.size);
@@ -615,6 +769,7 @@ class Faces {
     const faces = this._usable(v);
     const hows = [], teach = [];
     v.openEufy = [];
+    this._saveSoon();
     for (const n of names) {
       if (faces.some((f) => f.name === n || f.matched === n || f.eufy === n)) { hows.push("agrees"); continue; }
       const free = faces.filter((f) => !f.name && !f.matched && !f.eufy);
@@ -669,7 +824,7 @@ class Faces {
       this._auto[name] = [...times, now];
       out.push(name);
     }
-    if (out.length) this._saveAuto();
+    if (out.length) { this._saveAuto(); this._saveSoon(); }
     this.refining = Promise.all(refine);  // (tests wait for it)
     return out;
   }
@@ -856,7 +1011,7 @@ class Faces {
   async correct(visit, from, to, { bestHits = [], clipFiles = [], faceIndex = null } = {}) {
     const removed = this.bank ? this.bank.removeFrom(visit, from || null) : 0;
     const v = this.byVisit.get(visit);
-    if (v) v.matches = [];  // (the old answer isn't trusted any more)
+    if (v) { v.matches = []; this._saveSoon(); }  // (the old answer isn't trusted any more)
     // the face that had the wrong name (the one asked about, else the one named `from`) loses it
     const usable = this._usable(v);
     const face = (faceIndex !== null && faceIndex !== undefined && usable[Number(faceIndex)]) || usable.find((f) => f.name === from);

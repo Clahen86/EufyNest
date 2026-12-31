@@ -71,8 +71,9 @@ process.on("message", async (msg) => {
       const face = faces.sort((a, b) => b.box[2] * b.box[3] - a.box[2] * a.box[3])[0];  // the largest face
       const sface = await faceSession("sface", msg.sface, msg.threads);
       const emb = await sface.run({ data: sface.tensor("float32", fp.alignToSface(rgb, fp.SIZE, fp.SIZE, face.points), [1, 3, 112, 112]) });
+      // (lm: whether its 5 points look like a face - the quality gate, faceprint.plausible)
       reply({ id: msg.id, ok: true, faces: faces.length, score: face.score, size: Math.round(face.box[2]), box: face.box.map((n) => Math.round(n)),
-                     print: fp.normalize(emb.fc1.data), norm: fp.rawNorm(emb.fc1.data),  // (the raw length: the quality gate)
+                     print: fp.normalize(emb.fc1.data), norm: fp.rawNorm(emb.fc1.data), lm: fp.plausible(face.points, face.box),  // (the raw length: the quality gate)
                      ms: Date.now() - t0 });
       return;
     }
@@ -88,7 +89,7 @@ process.on("message", async (msg) => {
       const res = [];
       for (const face of faces) {
         const emb = await sface.run({ data: sface.tensor("float32", fp.alignToSface(rgb, fp.SIZE, fp.SIZE, face.points), [1, 3, 112, 112]) });
-        res.push({ score: face.score, size: Math.round(face.box[2]), box: face.box.map((n) => Math.round(n)), print: fp.normalize(emb.fc1.data), norm: fp.rawNorm(emb.fc1.data) });
+        res.push({ score: face.score, size: Math.round(face.box[2]), box: face.box.map((n) => Math.round(n)), print: fp.normalize(emb.fc1.data), norm: fp.rawNorm(emb.fc1.data), lm: fp.plausible(face.points, face.box) });
       }
       reply({ id: msg.id, ok: true, faces: res });
       return;

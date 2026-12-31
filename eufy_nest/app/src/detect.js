@@ -579,7 +579,7 @@ class Detector {
     // strict (prints made again): the engine failing is an error, not "no face" - so nothing learnt is let go by mistake
     if (strict && !r.ok) throw new Error(r.error || "face engine failed");
     if (!r.ok || !r.faces) return null;
-    return { print: r.print, score: r.score, size: r.size, norm: r.norm, box: r.box, ms: r.ms };
+    return { print: r.print, score: r.score, size: r.size, norm: r.norm, lm: r.lm, box: r.box, ms: r.ms };
   }
 
   /**
@@ -622,7 +622,7 @@ class Detector {
       const rgb = brighten(raw.subarray(i, i + one));  // (a dark frame brightened first; a bright one untouched)
       const r = await this._ask({ cmd: "faceprint", rgb: Buffer.from(rgb).toString("base64"), yunet: this.yunet, sface: this.sface, threads: this.threads,
                                   minScore: 0.6 }, this.limitMs);
-      if (r.ok && r.faces && (!best || r.size > best.size)) best = { print: r.print, score: r.score, size: r.size, norm: r.norm, box: r.box, sec: i / one, rgb };
+      if (r.ok && r.faces && (!best || r.size > best.size)) best = { print: r.print, score: r.score, size: r.size, norm: r.norm, lm: r.lm, box: r.box, sec: i / one, rgb };
     }
     if (!best) return null;
     // the face and a margin round it, from that frame at the clip's full resolution (the print it is learnt from); the
@@ -642,7 +642,7 @@ class Detector {
         p.stdin.end(Buffer.from(best.rgb));
       });
     }
-    return { print: best.print, score: best.score, size: best.size, norm: best.norm, sec: best.sec, full };
+    return { print: best.print, score: best.score, size: best.size, norm: best.norm, lm: best.lm, sec: best.sec, full };
   }
 
   /**
@@ -721,14 +721,14 @@ class Detector {
       const cw = Math.min(S - cx, Math.round(w * (1 + 2 * m))), ch = Math.min(S - cy, Math.round(h * (1 + 2 * m)));
       const crop = cropPath(i);
       // (from the picture at its full resolution - the print a face is learnt from; the small picture's crop if that fails)
-      if (await this.cropFull(file, f.box, crop, { margin: m })) { out.push({ print: f.print, size: f.size, score: f.score, norm: f.norm, crop, full: true }); continue; }
+      if (await this.cropFull(file, f.box, crop, { margin: m })) { out.push({ print: f.print, size: f.size, score: f.score, norm: f.norm, lm: f.lm, crop, full: true }); continue; }
       await new Promise((ok) => {
         const p = spawn(this.ffmpeg, ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${S}x${S}`, "-i", "pipe:0",
           "-vf", `crop=${cw}:${ch}:${cx}:${cy}`, "-frames:v", "1", "-q:v", "3", crop], { stdio: ["pipe", "ignore", "ignore"] });
         p.on("exit", () => ok()); p.on("error", () => ok()); p.stdin.on("error", () => {});
         p.stdin.end(Buffer.from(rgb));
       });
-      out.push({ print: f.print, size: f.size, score: f.score, norm: f.norm, crop });
+      out.push({ print: f.print, size: f.size, score: f.score, norm: f.norm, lm: f.lm, crop });
     }
     return out;
   }

@@ -50,6 +50,9 @@ class Runtime {
       allFaces: (pic, cropPath) => (this.detectOn && this.detector.facesInImage ? this.detector.facesInImage(pic, cropPath) : null),
       // a face about to be learnt, printed again from its full-resolution crop (not skipped when busy)
       learnPrinter: (f) => (this.detectOn ? this.detector.faceprint(f, { learn: true }) : null) });
+    // (the visits' faces kept in /data since 0.31.1: those of visits no longer in the list let go)
+    if (this.faces.prune) this.faces.prune((this.visits.recent || []).map((v) => v.id));
+    this.faces.visitIds = () => (this.visits.recent || []).map((v) => v.id);
     const { Animals } = require("./animals");
     this.animals = new Animals({ dataDir, store: this.store,
       printer: (frame, box, out) => (this.detectOn && this.detector.animalPrint ? this.detector.animalPrint(frame, box, out) : null) });
@@ -264,7 +267,7 @@ class Runtime {
 
   stop() {
     this.live.stopAll(); this.watchdog.stop(); this.pipeline.stop(); if (this.rtsp) this.rtsp.stop(); this.detector.stop();
-    this.visits.stop(); this.queue.stop(); if (this.boundaries) this.boundaries.stop();
+    this.visits.stop(); this.queue.stop(); if (this.faces && this.faces.stop) this.faces.stop(); if (this.boundaries) this.boundaries.stop();
   }
 }
 
