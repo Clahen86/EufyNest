@@ -179,6 +179,17 @@ function make(opts = {}) {
       rt.boundaries.log.push({ sn: drive, clip: `c-w${k}`, k: 0, visit: null, at: now - (k * 6 + 1) * H, t: feet.map((_f, i) => i), feet });
     }
     rt.boundaries.log.push({ sn: drive, clip: "c-far", k: 0, visit: null, at: now - 30 * H, t: [0, 1, 2], feet: [[0.6, 0.2], [0.65, 0.25], [0.7, 0.3]] });
+    // Grænser 2.0: a few more lines (an alert at the door, a count on the drive, a car line) and names on the walks
+    rt.boundaries.create({ sn: cams[0].sn, kind: "alert", name: en ? "Front door" : "Hoveddøren", points: [[0.2, 0.62], [0.8, 0.6]], out: 1, night_only: true });
+    const cnt = rt.boundaries.create({ sn: drive, kind: "count", name: en ? "Path" : "Stien", points: [[0.3, 0.45], [0.75, 0.42]], out: -1 });
+    rt.boundaries.s.counts[cnt.id] = { day: require("../src/lines").dayOf(now), in: 4, out: 6, last: { dir: "out", at: now - 600e3 } };
+    rt.boundaries.create({ sn: drive, kind: "car", name: en ? "Drive" : "Indkørslen", points: [[0.1, 0.9], [0.95, 0.88]], out: -1, enabled: false });
+    for (let k = 0; k < 5; k++) {
+      const feet = Array.from({ length: 5 }, (_v, i) => [0.5 + i * 0.02, (k % 2 ? 0.6 + i * 0.09 : 0.98 - i * 0.09)].map((v) => Math.round(v * 1e3) / 1e3));
+      rt.boundaries.log.push({ sn: drive, clip: `c-car${k}`, k: "c0", car: true, visit: null, at: now - (k * 20 + 3) * H, t: feet.map((_f, i) => i), feet });
+    }
+    const who = en ? ["Anna", "Ben", "Anna", "Cy"] : ["Anna", "Bo", "Anna", "Cy"], paths0 = rt.boundaries.paths.bind(rt.boundaries);
+    rt.boundaries.paths = (sn, o = {}) => paths0(sn, o).map((p, i) => (o.cars ? p : { ...p, name: p.name || (i % 5 === 4 ? null : who[i % 4]) }));
     const v1 = visits.find((v) => v.id === "v-0006");
     v1.person_tracks = [{ sn: drive, clip: "c-0006", name: "Anna", first: v1.start, last: v1.start + 5000, crossed: { dir: "out", at: v1.start + 4000 },
                           feet: [[0.56, 0.93], [0.55, 0.86], [0.52, 0.77], [0.5, 0.68], [0.47, 0.6], [0.45, 0.52]] }];

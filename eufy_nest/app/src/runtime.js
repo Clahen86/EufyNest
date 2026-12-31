@@ -83,7 +83,9 @@ class Runtime {
     this.faces.tracksOf = (id) => ((this.visits.raw && this.visits.raw(id)) || {}).ptracks || [];  // (a person's frames voted per track)
     // the boundary lines (Grænse, optional per camera): kept in /data, used on each clip and told with each visit
     const { Boundaries } = require("./boundary");
-    this.boundaries = new Boundaries({ dataDir, model: (sn) => (bridge.device(sn) || {}).model });
+    this.boundaries = new Boundaries({ dataDir, model: (sn) => (bridge.device(sn) || {}).model, zone: () => bridge.timeZone || null,
+                                       roles: () => (this.pipeline.roles ? this.pipeline.roles() : {}),
+                                       cams: () => [...(bridge.devices ? bridge.devices.keys() : [])].filter((sn) => (bridge.device(sn) || {}).camera) });
     this.visits.boundaries = this.boundaries;
     this.pipeline.boundaries = this.boundaries;
     const { Hints } = require("./hints");

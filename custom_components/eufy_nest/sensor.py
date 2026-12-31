@@ -8,6 +8,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, Sen
 from homeassistant.const import PERCENTAGE, SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .entity import EufyNestEntity
 from .props import PROPS, PropMixin, found, label, unit as prop_unit
@@ -34,7 +35,26 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
     out += [EufyNestLastVisit(entry, sn) for sn in client.stations]
     out += [EufyNestDetectTime(entry, sn) for sn in client.stations]
     out += [EufyNestClipMethod(entry, sn) for sn in client.stations]
+    # Grænser: one sensor per count line (today's crossings, in and out) - a line made later gets its own at once
+    made: set[str] = set()
+
+    def lines_now() -> list[SensorEntity]:
+        new = [EufyNestLineCount(entry, i) for i, x in (getattr(client, "lines", None) or {}).items() if x.get("kind") == "count" and i not in made]
+        made.update(e.line_id for e in new)
+        return new
+
+    out += lines_now()
     add(out)
+    from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+    from .const import SIGNAL_UPDATE
+
+    @callback
+    def _more(kind: str, _data: dict) -> None:
+        if kind in ("boundary_lines", "online") and (new := lines_now()):
+            add(new)
+
+    entry.async_on_unload(async_dispatcher_connect(hass, SIGNAL_UPDATE.format(entry.entry_id), _more))
 
 
 class EufyNestBattery(EufyNestEntity, SensorEntity):
@@ -454,4 +474,69 @@ class EufyNestDriver(_HouseSensor):
             return {}
         car, d = last[0]
         # (car names only - never a plate)
-        return {"car": car, "at": d.get("at"), "probably": d.get("maybe"), "cars": {n: {"driver": " & ".join(x["names"]), "at": x.get("at"), "probably": x.get("maybe")} for n, x in last}}
+        rt = getattr(self.entry, "runtime_data", None)
+        saved = {c.get("name"): c for c in (rt.plates.saved if rt and rt.plates else {}).values()}
+        # (a car line, Grænser: when each car last drove out and came home)
+        moves = lambda n: {k: saved[n][k] for k in ("out_at", "home_at") if saved.get(n, {}).get(k)}  # noqa: E731
+        return {"car": car, "at": d.get("at"), "probably": d.get("maybe"),
+                "cars": {n: {"driver": " & ".join(x["names"]), "at": x.get("at"), "probably": x.get("maybe"), **moves(n)} for n, x in last}}
+
+
+class EufyNestLineCount(_HouseSensor):
+    """A count line (Grænser, drawn on the add-on's page): how many crossed it today - in and out as attributes. From local
+    midnight: the add-on's count is of its day; a count of yesterday shows 0 until someone crosses."""
+
+    _attr_icon = "mdi:counter"
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, entry, line_id: str) -> None:
+        super().__init__(entry)
+        self.line_id = line_id
+        self._attr_unique_id = f"{entry.entry_id}_line_{line_id}"
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        from homeassistant.helpers.event import async_track_time_change
+
+        # (midnight: today's count starts at 0 even when nobody crosses)
+        self.async_on_remove(async_track_time_change(self.hass, lambda _now: self.async_write_ha_state(), hour=0, minute=0, second=5))
+
+    @callback
+    def _changed(self, kind: str, data: dict[str, Any]) -> None:
+        if kind in ("boundary_lines", "online"):
+            self.async_write_ha_state()
+
+    @property
+    def _line(self) -> dict[str, Any] | None:
+        return (getattr(self.client, "lines", None) or {}).get(self.line_id)
+
+    @property
+    def name(self) -> str:
+        from .lines import line_name
+
+        line = self._line or {}
+        return f"EufyNest {line_name({**line, 'kind': 'count'}, self.hass.config.language if self.hass else None, self.client.devices)}"
+
+    @property
+    def available(self) -> bool:
+        return self.client.online and self._line is not None
+
+    def _today(self) -> dict[str, Any]:
+        c = (self._line or {}).get("count") or {}
+        if c.get("day") != dt_util.now().date().isoformat():
+            return {"in": 0, "out": 0}
+        return c
+
+    @property
+    def native_value(self) -> int:
+        c = self._today()
+        return int(c.get("in") or 0) + int(c.get("out") or 0)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        c, line = self._today(), self._line or {}
+        cam = (self.client.devices.get(line.get("sn")) or {}).get("name")
+        last = c.get("last") or None
+        return {"in": int(c.get("in") or 0), "out": int(c.get("out") or 0), "camera": cam, "enabled": bool(line.get("enabled", True)),
+                "last_direction": last.get("dir") if last else None,
+                "last_at": dt_util.utc_from_timestamp(last["at"] / 1000).isoformat(timespec="seconds") if last and last.get("at") else None}

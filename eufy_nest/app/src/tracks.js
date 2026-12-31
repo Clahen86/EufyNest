@@ -181,7 +181,8 @@ function carTracks(hits, at, views, ir = null) {
       const mine = new Map(t.boxes.map((b) => [idx[b.frame], b.box]));
       const frames = whole.map((i) => mine.get(i) || null);
       const c = { box: big.box, area: area(big.box), score: h.score || 0, frame: sec(idx[big.frame]), view: v, from, to, cut,
-                  motion: carMotion(frames), frames, gone: sec(idx[t.boxes[t.boxes.length - 1].frame]) };
+                  motion: carMotion(frames), frames, gone: sec(idx[t.boxes[t.boxes.length - 1].frame]),
+                  ts: whole.map(sec), fi: whole };  // (each frame's second and the clip's frame index - a car line, Grænser)
       if (ir && ir[idx[big.frame]]) c.ir = true;  // (a night picture: no colour)
       ends.set(c, { first: area(t.boxes[0].box), last: area(t.boxes[t.boxes.length - 1].box), start: sec(idx[t.boxes[0].frame]),
                     lastFrame: t.boxes[t.boxes.length - 1].frame === idx.length - 1, firstFrame: t.boxes[0].frame === 0 });

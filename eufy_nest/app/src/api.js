@@ -82,6 +82,12 @@ class Api {
     bridge.on("auth", (a) => push("auth", { auth: a ? { type: a.type, image: a.image } : null }));
     bridge.on("connected", (c) => push("connected", { connected: c }));
     if (watchdog) watchdog.on("status", (sn, st) => push("health", { sn, health: st }));
+    // Grænser: the lines (their settings, a count line's today) and the one-time suggestion - Home Assistant notifies
+    const bd = runtime && runtime.boundaries;
+    if (bd && bd.on) {
+      bd.on("lines", (lines) => push("boundary_lines", { lines }));
+      bd.on("suggest", (s) => push("boundary_suggest", { suggest: s }));
+    }
     if (visits) visits.on("visit", (v) => push("visit", { visit: v }));
     if (visits) visits.on("gone", (id) => push("visit_gone", { id }));
     if (queue) queue.on("clip", (c) => push("clip", { clip: c,
@@ -89,6 +95,24 @@ class Api {
   }
 
   get rtsp() { return this.runtime ? this.runtime.rtsp : this._rtsp; }
+
+  _bd() { return this.runtime && this.runtime.boundaries ? this.runtime.boundaries : null; }
+
+  /** A line made from the notification: the camera's snapshot kept as its picture (and read small for matching). */
+  async _linePicture(sn) {
+    const b = this._bd();
+    const kept = b.refFile(sn, "day");
+    if (!kept || fs.existsSync(kept)) return;
+    b.keepPicture(sn, this.bridge.snapshotFile(sn), "day");
+    if (this.detector && typeof this.detector.frames === "function") {
+      try {
+        const { W, H } = require("./detect");
+        const { isIR } = require("./image");
+        const [rgb] = await this.detector.frames(kept, 1);
+        if (rgb) b.setRef(sn, isIR(rgb) ? "ir" : "day", rgb, W, H);
+      } catch (_e) { /* matched once a picture can be read */ }
+    }
+  }
 
   /** A page action the integration carries out (teach, a car renamed …): sent to it, its answer awaited. */
   uiAction(action, args = {}, ms = 30e3) {
@@ -279,7 +303,18 @@ class Api {
                  clip_methods: Object.fromEntries(this.bridge.stations().map((sn) => [sn, this.methods ? this.methods.of(sn) : "none"])),
                  detect: this.detector ? this.detector.stats : null,
                  // what this add-on can do now - the integration offers only what works (no teach buttons without a face engine)
-                 capabilities: this._caps(), slug: this.slug || null };
+                 capabilities: this._caps(), slug: this.slug || null,
+                 // Grænser: every line as Home Assistant needs it, and the one-time suggestion when it waits
+                 boundary_lines: this._bd() ? this._bd().forHa() : [], boundary_suggest: this._bd() ? this._bd().pending() : null };
+      case "boundary_suggestion": {
+        // the suggestion's notification: sent ("sent"), or its buttons - "use" (the line made) / "refuse" (never again)
+        const b = this._bd();
+        if (!b) return { line: null };
+        const what = ["use", "refuse", "sent"].includes(msg.answer) ? msg.answer : "refuse";
+        const line = b.answer(what);
+        if (line) await this._linePicture(line.sn);
+        return { line };
+      }
       case "health":
         return this.watchdog ? this.watchdog.all() : {};
       case "login":

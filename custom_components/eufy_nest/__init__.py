@@ -49,6 +49,7 @@ class Runtime:
     presence: dict | None = None  # name -> its home/away tracker (device_tracker.py)
     sync_persons: object | None = None  # () -> the people follow the trackers (or get theirs back), soon
     hints_sent: dict | None = None  # the phone hints the page heard last
+    lines: object | None = None  # LineWatch: the boundary lines' notifications (Grænser) and the one-time suggestion
 
 
 type EufyNestConfigEntry = ConfigEntry[Runtime]
@@ -200,6 +201,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
     notifier = Notifier(hass, list(entry.options.get("notify") or []), entry.options.get("notify_on"),
                         skip_known=bool(entry.options.get("notify_skip_known")))
     notifier.unknown_animal = bool(entry.options.get("animals_notify_unknown"))
+    from .lines import LineWatch
+    from .teach import panel_uri
+
+    def _lines_page(sn: str | None) -> str | None:
+        # (the add-on's page opened at the suggested line: ?eufynest_line=<camera>)
+        uri = panel_uri(hass, client.slug, "x")
+        return uri.replace("eufynest_visit=x", f"eufynest_line={sn or ''}") if uri else None
+
+    linewatch = LineWatch(hass, notifier, _lines_page)
 
     def changed(kind: str, data: dict) -> None:
         if kind == "settings" and client.addon_settings is not None:
@@ -208,7 +218,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         if kind == "ui_action":
             hass.async_create_task(ui_action(hass, entry, data))
             return
+        if kind == "boundary_suggest":
+            linewatch.suggest(client, data.get("suggest"))
         if kind == "online" and data.get("online"):
+            linewatch.suggest(client, getattr(client, "boundary_suggest", None))  # (one waiting since before: told now)
             hass.async_create_task(sync_settings(hass, entry))  # the add-on (re)started: it hears the settings again
             hass.async_create_task(mirror(hass, entry))
             _faces_issue(hass, entry)
@@ -235,6 +248,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         if rt and rt.post and rt.post.observe(visit):
             hass.async_create_task(mirror(hass, entry))  # (the page's "Posten kommer nok …")
         notifier.visit(client, visit)
+        linewatch.visit(client, visit)  # (Grænser: an alert/kids line crossed, a car over a car line)
         async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry.entry_id), "visit", {"visit": visit})
 
     teacher = Teacher(hass, entry)
@@ -280,6 +294,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
             _LOGGER.warning("EufyNest: the quick response couldn't be played: %s", err)
 
     entry.async_on_unload(hass.bus.async_listen("mobile_app_notification_action", quick_pressed))
+
+    async def line_pressed(event) -> None:
+        """The suggested line's buttons on the phone: "Brug den" / "Nej tak"."""
+        await linewatch.pressed(client, str(event.data.get("action") or ""))
+
+    entry.async_on_unload(hass.bus.async_listen("mobile_app_notification_action", line_pressed))
     plates = Plates(hass, entry)
     await plates.load()
 
@@ -300,6 +320,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         post.observe(v)  # (the add-on's last visits, at a start)
     entry.runtime_data = Runtime(client, client.listen(changed), notifier, teacher, plates, frigate)
     entry.runtime_data.post = post
+    entry.runtime_data.lines = linewatch
+    linewatch.suggest(client, getattr(client, "boundary_suggest", None))  # (waiting at the start: one notification)
     from .persons import PersonLinks
 
     entry.runtime_data.persons = PersonLinks(hass, entry)

@@ -121,6 +121,9 @@ class Ui {
       suggest: suggest(cams), roles: guessRoles(cams, s.camera_roles),
       missing: missing(s, caps, { loggedIn: !!st.connected, needsCode: !!st.auth, country: m.country }),
       status: status.get(), frigate_ha: !!m.frigate,
+      // Grænser: every line (each camera's), the automatic parts' switches and the one-time suggestion waiting
+      lines: rt.boundaries ? rt.boundaries.list() : [], lines_auto: rt.boundaries ? rt.boundaries.auto() : null,
+      lines_suggest: rt.boundaries ? rt.boundaries.pending() : null,
     };
   }
 
@@ -162,6 +165,7 @@ class Ui {
     up = /^\/api\/people\/([^/]{1,60})\/photo\/choose$/.exec(p);
     if (up && req.method === "POST") return this._photoChoose(decodeURIComponent(up[1]), await json(req), res);
     // the boundary line (Grænse): its picture, the line and the persons' paths of the last 7 days; saved and deleted here
+    if (p === "/api/lines" || p.startsWith("/api/lines/")) return this._lines(p.slice("/api/lines".length), req, res);
     let bm = /^\/api\/boundary\/([A-Za-z0-9]{6,32})(\.jpg)?$/.exec(p);
     if (bm) return this._boundary(bm[1], !!bm[2], req, res, url);
     let m = /^\/api\/snapshot\/([^/]+)\.jpg$/.exec(p);
@@ -348,28 +352,89 @@ class Ui {
         const t = v && (v.person_tracks || []).find((x) => x.clip === clip && Math.abs((x.first || 0) - at) < 1500);
         return (t && (t.name || t.like)) || null;
       };
-      send(res, 200, { line: b.get(sn), ptz_guess: b.ptzGuess(sn), picture: !!(kept && fs.existsSync(kept)), paths: b.paths(sn, { visits: raw, nameOf }) });
+      send(res, 200, { line: b.get(sn), ptz_guess: b.ptzGuess(sn), ptz: b.ptzOf(sn), picture: !!(kept && fs.existsSync(kept)), paths: b.paths(sn, { visits: raw, nameOf }),
+                       car_paths: b.paths(sn, { cars: true }), lines: b.list().filter((l) => l.sn === sn) });
       return;
     }
     if (req.method === "DELETE") { b.remove(sn); send(res, 200, { ok: true }); return; }
     if (req.method !== "PUT") { send(res, 405, { error: "method" }); return; }
     let body;
     try { body = await json(req); } catch (_e) { send(res, 400, { error: "not json", code: "invalid" }); return; }
-    let line;
-    try { line = b.set(sn, body || {}); } catch (e) { send(res, 400, { error: e.message, code: e.code || "invalid" }); return; }
-    // the picture it was drawn on kept (the first time, or asked anew); a turning camera's frames are matched against it
-    if (body.fresh || !(kept && fs.existsSync(kept))) {
-      b.keepPicture(sn, snap, "day");
-      if (line.ptz && rt.detector && typeof rt.detector.frames === "function") {
-        try {
-          const { W, H } = require("./detect");
-          const { isIR } = require("./image");
-          const [rgb] = await rt.detector.frames(kept, 1);
-          if (rgb) b.setRef(sn, isIR(rgb) ? "ir" : "day", rgb, W, H);
-        } catch (_e) { /* no ffmpeg: matched once a picture can be read */ }
-      }
-    }
+    try { b.set(sn, body || {}); } catch (e) { send(res, 400, { error: e.message, code: e.code || "invalid" }); return; }
+    await this._keepPicture(sn, !!body.fresh);
     send(res, 200, { line: b.get(sn), picture: !!(kept && fs.existsSync(kept)) });
+  }
+
+  /**
+   * The picture a camera's lines are drawn on kept (the first time, or asked anew) - and read small for matching: a turning
+   * camera's frames are placed on it, a fixed one's tell when it turned after all (auto pan-tilt).
+   */
+  async _keepPicture(sn, fresh) {
+    const { rt, bridge } = this.c;
+    const b = rt.boundaries, kept = b.refFile(sn, "day");
+    if (!fresh && kept && fs.existsSync(kept)) return;
+    b.keepPicture(sn, bridge.snapshotFile(sn), "day");
+    if (rt.detector && typeof rt.detector.frames === "function") {
+      try {
+        const { W, H } = require("./detect");
+        const { isIR } = require("./image");
+        const [rgb] = await rt.detector.frames(kept, 1);
+        if (rgb) b.setRef(sn, isIR(rgb) ? "ir" : "day", rgb, W, H);
+      } catch (_e) { /* no ffmpeg: matched once a picture can be read */ }
+    }
+  }
+
+  /**
+   * Grænser 2.0 - the lines (boundary.js, lines.js):
+   *   GET    /api/lines                {lines, auto, suggest}
+   *   POST   /api/lines                {sn, kind, name, points, out, dir, night_only, notify, persons, ptz, fresh} -> {line}
+   *   PUT    /api/lines/<id>           what changed -> {line} (fresh: a new picture for the camera)
+   *   DELETE /api/lines/<id>
+   *   PUT    /api/lines/auto           {suggest, recheck, ptz} -> {auto}
+   *   POST   /api/lines/suggestion     {answer: "use"|"refuse"} -> {line}
+   *   POST   /api/lines/<id>/better    {answer: "use"|"dismiss"} - the weekly re-check's better line
+   */
+  async _lines(rest, req, res) {
+    const { rt, bridge } = this.c;
+    const b = rt.boundaries;
+    if (!b) { send(res, 404, { error: "no lines" }); return; }
+    const body = req.method === "GET" || req.method === "DELETE" ? {} : await json(req).catch(() => null);
+    if (body === null) { send(res, 400, { error: "not json", code: "invalid" }); return; }
+    const fail = (e) => send(res, e.code === "exists" ? 409 : 400, { error: e.message, code: e.code || "invalid" });
+    if (rest === "" && req.method === "GET") { send(res, 200, { lines: b.list(), auto: b.auto(), suggest: b.pending() }); return; }
+    if (rest === "" && req.method === "POST") {
+      if (!(bridge.devices && bridge.devices.has(String(body.sn || "")))) { send(res, 404, { error: "no such camera" }); return; }
+      let line;
+      try { line = b.create(body); } catch (e) { fail(e); return; }
+      await this._keepPicture(line.sn, !!body.fresh);
+      send(res, 200, { line: b.line(line.id) });
+      return;
+    }
+    if (rest === "/auto" && req.method === "PUT") { send(res, 200, { auto: b.setAuto(body) }); return; }
+    if (rest === "/suggestion" && req.method === "POST") {
+      const line = b.answer(body.answer === "use" ? "use" : "refuse");
+      if (line) await this._keepPicture(line.sn, false);
+      send(res, 200, { line });
+      return;
+    }
+    const m = /^\/([a-z0-9]{4,24})(\/better)?$/.exec(rest);
+    if (!m) { send(res, 404, { error: "not found" }); return; }
+    const id = m[1];
+    if (m[2] && req.method === "POST") {
+      const l = b.line(id);
+      if (!l) { send(res, 404, { error: "no such line" }); return; }
+      if (body.answer === "use" && l.better) b.update(id, { points: l.better.points, out: l.better.out });
+      else b.dismissBetter(id);
+      send(res, 200, { line: b.line(id) });
+      return;
+    }
+    if (req.method === "DELETE") { send(res, b.delete(id) ? 200 : 404, { ok: true }); return; }
+    if (req.method !== "PUT") { send(res, 405, { error: "method" }); return; }
+    let line;
+    try { line = b.update(id, body); } catch (e) { fail(e); return; }
+    if (!line) { send(res, 404, { error: "no such line" }); return; }
+    if (body.fresh) await this._keepPicture(line.sn, true);
+    send(res, 200, { line: b.line(id) });
   }
 
   /** The visit's face picture (what teaching would use) - for the page's "Who is it?". */

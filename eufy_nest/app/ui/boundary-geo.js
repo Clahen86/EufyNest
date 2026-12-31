@@ -298,6 +298,74 @@
     return { area: Math.abs(a / 2), c: [cx / (3 * a), cy / (3 * a)] };
   }
 
+
+  /** Where the step p -> q goes through the line: the point on it (the first segment it goes through), or null. */
+  function crossPoint(p, q, pts) {
+    for (let k = 0; k + 1 < pts.length; k++) {
+      const u = hit(p, q, pts[k], pts[k + 1]);
+      if (u !== null) return [pts[k][0] + u * (pts[k + 1][0] - pts[k][0]), pts[k][1] + u * (pts[k + 1][1] - pts[k][1])];
+    }
+    return null;
+  }
+
+  /** The nearest spot on the line to p. */
+  function nearestOn(p, pts) {
+    let best = null, m = Infinity;
+    for (let k = 0; k + 1 < pts.length; k++) {
+      const a = pts[k], b = pts[k + 1], dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
+      const t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0;
+      const q = [a[0] + t * dx, a[1] + t * dy], d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+      if (d < m) { m = d; best = q; }
+    }
+    return best;
+  }
+
+  /**
+   * The editor's dots instead of whole paths: one where each walk crossed the line ({x, y, dir, at, id, name}), and a faint
+   * one ({near: true}) where a walk came within `near` of it without crossing. A path's `t` (seconds per feet) times the
+   * crossing; without it the walk's own start (`at`) is used.
+   */
+  function dots(paths, line, { near: r = 0.05 } = {}) {
+    const L = clean(line), out = [];
+    if (!L) return out;
+    for (const p of paths || []) {
+      const feet = (p && p.feet) || [];
+      const cr = crossings(feet, L);
+      const tOf = (i) => (Array.isArray(p.t) && Number.isFinite(p.t[i]) && Number.isFinite(p.t[0]) ? Math.round((p.at || 0) + (p.t[i] - p.t[0]) * 1000) : p.at || 0);
+      for (const c of cr) {
+        let j = c.i - 1;
+        while (j >= 0 && !(feet[j] && Number.isFinite(feet[j][0]))) j -= 1;
+        const pt = (j >= 0 && crossPoint(feet[j], feet[c.i], L.points)) || nearestOn(feet[c.i], L.points);
+        out.push({ id: p.id, name: p.name || null, dir: c.dir, at: tOf(c.i), x: pt[0], y: pt[1] });
+      }
+      if (cr.length) continue;
+      let best = null, m = Infinity;
+      feet.forEach((f, i) => { if (f && Number.isFinite(f[0])) { const d = dist(f, L.points); if (d < m) { m = d; best = i; } } });
+      if (best !== null && m < r) {
+        const q = nearestOn(feet[best], L.points);
+        out.push({ id: p.id, name: p.name || null, dir: null, near: true, at: tOf(best), x: (q[0] + feet[best][0]) / 2, y: (q[1] + feet[best][1]) / 2 });
+      }
+    }
+    return out;
+  }
+
+  /** A walk's position at a share s (0..1) of its time, between its feet (frames without feet skipped). */
+  function along(p, s) {
+    const f = [], ts = [];
+    ((p && p.feet) || []).forEach((x, i) => { if (x && Number.isFinite(x[0])) { f.push(x); ts.push(Array.isArray(p.t) && Number.isFinite(p.t[i]) ? p.t[i] : i); } });
+    if (!f.length) return null;
+    if (f.length === 1 || s <= 0) return f[0];
+    if (s >= 1) return f[f.length - 1];
+    const T = ts[0] + s * (ts[ts.length - 1] - ts[0]);
+    for (let k = 1; k < f.length; k++) {
+      if (ts[k] >= T) {
+        const w = ts[k] === ts[k - 1] ? 1 : (T - ts[k - 1]) / (ts[k] - ts[k - 1]);
+        return [f[k - 1][0] + w * (f[k][0] - f[k - 1][0]), f[k - 1][1] + w * (f[k][1] - f[k - 1][1])];
+      }
+    }
+    return f[f.length - 1];
+  }
+
   return { DEAD, cross, hit, stepCross, dist, clean, crossings, visibleShare, feetOf, near, summary, outNormal, leaving, quality, suggest,
-           sides, centroid, inPoly };
+           sides, centroid, inPoly, crossPoint, nearestOn, dots, along };
 });

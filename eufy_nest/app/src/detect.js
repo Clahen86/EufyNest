@@ -398,8 +398,10 @@ class Detector {
     // that turns), only frames with a person - the feet are then placed on that picture
     let offs = null;
     if (typeof align === "function") {
-      try { offs = align(frames.slice(0, hits.length), ir, views, W, H, hits.map((h) => h.some((x) => x.label === "person"))); } catch (_e) { offs = null; }
+      try { offs = align(frames.slice(0, hits.length), ir, views, W, H, hits.map((h) => h.some((x) => x.label === "person" || x.label === "car"))); } catch (_e) { offs = null; }
     }
+    // (each car's frames get their shift too: a car line on a turning camera)
+    if (offs) for (const c of cars) if (Array.isArray(c.fi)) c.offs = c.fi.map((i) => (offs[i] === undefined ? null : offs[i]));
     const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at, ir, offs);
     return { labels, frames: hits.length, ms, timeout, track, persons, crowdAnimals, personFrames, carFrames, people, body: bodyCrop(hits, at),
              cars, views: views.some(Boolean) ? views : undefined, ...(lowAnimal ? { lowAnimal } : {}), ...(secondLook ? { secondLook } : {}),

@@ -359,11 +359,29 @@ class Plates:
         self._save()
         return True
 
+    @callback
+    def moved(self, visit: dict[str, Any]) -> bool:
+        """A saved car over a car line (Grænser): when it last drove out (out_at) and came home (home_at)."""
+        changed = False
+        for m in visit.get("car_moves") or []:
+            car = self.saved.get(self.resolve(m.get("plate")))
+            if not car or m.get("dir") not in ("out", "in"):
+                continue
+            at = dt_util.utc_from_timestamp((m.get("at") or visit.get("start") or 0) / 1000).isoformat(timespec="seconds")
+            key = "out_at" if m["dir"] == "out" else "home_at"
+            if (car.get(key) or "") < at:
+                car[key] = at
+                changed = True
+        if changed:
+            self._save()
+        return changed
+
     def visit(self, visit: dict[str, Any]) -> None:
         """Saved cars: last seen. A new plate (sure enough, not muted, not asked yet): one notification."""
         if not self.on:
             return
         self.drove(visit)
+        self.moved(visit)
         now = dt_util.utcnow().isoformat(timespec="seconds")
         for c in visit.get("cars") or []:
             p = self.resolve(c.get("plate"))

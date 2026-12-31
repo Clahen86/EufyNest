@@ -12,6 +12,7 @@ const { labelsOf, ORDER } = require("./labels");
 const { wentIn } = require("./tracks");
 const { trackVerdict } = require("./across");
 const geo = require("../ui/boundary-geo");
+const { PERSON_KINDS } = require("./lines");
 
 // a person track -> its body print {p, area, sn} (OSNet-AIN, pipeline trackLooks): in memory only, never in visits.json
 // (a split moves the track objects, the prints go with them; after a restart: none - an unnamed track is then "unsure")
@@ -97,6 +98,9 @@ function personTracksView(v, spots, bounds = null) {
   const out = [];
   for (const c of v.ptracks || []) {
     const line = bounds && bounds.get ? bounds.get(c.sn) : null;
+    // (Grænser 2.0: the camera's other person lines - alert, kids, count - each crossing told per track)
+    const others = bounds && bounds.linesOf ? bounds.linesOf(c.sn, PERSON_KINDS) : [];
+    const ptz = !!(others.length && bounds.ptzOf && bounds.ptzOf(c.sn));
     for (const t of c.tracks) {
       const hit = (spots || []).find((s) => s.file && s.file.startsWith(`${c.clip}-`) &&
         t.path.some((p) => Math.abs(p.t - s.t) < 0.13 && boxIou(p.box, s.box) > 0.5));
@@ -106,7 +110,8 @@ function personTracksView(v, spots, bounds = null) {
                  t: p.map((x) => x.t), areas: p.map((x) => r4((x.box[2] - x.box[0]) * (x.box[3] - x.box[1]))),
                  centers: p.map((x) => [r4((x.box[1] + x.box[3]) / 2), r4((x.box[0] + x.box[2]) / 2)]),
                  bottoms: p.map((x) => r4(x.box[2])), edges: p.map((x) => atEdge(x.box)),
-                 edge_start: atEdge(p[0].box), edge_end: atEdge(p[p.length - 1].box), ...boundaryOf(line, p, at), _src: t });
+                 edge_start: atEdge(p[0].box), edge_end: atEdge(p[p.length - 1].box), ...boundaryOf(line, p, at),
+                 ...linesOf(others, ptz, p, at), _src: t });
     }
   }
   // an unnamed track against each named person's own tracks (body and clothes, across.js trackVerdict): "same" for one
@@ -138,6 +143,21 @@ function boundaryOf(line, p, at) {
   const cr = geo.crossings(feet, line).map((c) => ({ dir: c.dir, at: at(p[c.i].t) }));
   if (!cr.length) return { bounded: true };
   return { bounded: true, crossed: cr[cr.length - 1], crossings: cr, feet: feet.map((f) => (f ? [Math.round(f[0] * 1e3) / 1e3, Math.round(f[1] * 1e3) / 1e3] : null)) };
+}
+
+/**
+ * A track against the camera's other person lines (alert, kids, count): lines - every crossing [{id, kind, dir, at}] in
+ * time order (none: left out). Home Assistant notifies from these (lines.py); presence never reads them.
+ */
+function linesOf(others, ptz, p, at) {
+  if (!others.length || (ptz && !p.some((x) => x.off !== undefined))) return {};
+  const out = [];
+  for (const l of others) {
+    const feet = geo.feetOf(p, l);
+    if (feet.filter(Boolean).length < 2) continue;
+    for (const c of geo.crossings(feet, l)) out.push({ id: l.id, kind: l.kind, dir: c.dir, at: at(p[c.i].t) });
+  }
+  return out.length ? { lines: out.sort((a, b) => a.at - b.at) } : {};
 }
 
 /**
@@ -589,6 +609,19 @@ class Visits extends EventEmitter {
     if (v) v.parked = true;
   }
 
+  /**
+   * A car crossed a car line (Grænser): {line, name, dir "out" (kørte) | "in" (kom hjem), at, clip, plate} - once per line
+   * and clip (the last crossing of the clip wins).
+   */
+  carMove(visitId, m) {
+    const v = this.raw(visitId);
+    if (!v) return;
+    v.car_moves = (v.car_moves || []).filter((x) => !(x.line === m.line && x.clip === m.clip));
+    v.car_moves.push({ line: m.line, name: m.name || "", dir: m.dir === "out" ? "out" : "in", at: m.at || v.start, clip: m.clip || null, plate: m.plate || null });
+    v.car_moves = v.car_moves.slice(-6);
+    this.emit("visit", this.view(v));
+  }
+
   /** A saved car left during the visit, and who drove it: {plate, names, maybe, at}. */
   drove(visitId, d) {
     const v = this.raw(visitId);
@@ -655,6 +688,8 @@ class Visits extends EventEmitter {
              animals: this.animalsOf ? this.animalsOf(v.id) : [],
              // who drove a saved car away: {plate, names, maybe, at}
              drove: v.drove ? { ...v.drove, names: [...v.drove.names] } : null,
+             // a car over a car line (Grænser): "kørte" (out) / "kom hjem" (in) - [{line, name, dir, at, plate}]
+             car_moves: (v.car_moves || []).map(({ clip: _c, ...m }) => m),
              // every sure name (several people: "Anna og Bo"); `name` stays the first, for what read only one
              names: [...new Set((v.people || []).filter((p) => p && p.name && !p.maybe).map((p) => p.name))],
              name: ((v.people || []).find((p) => p && p.name && !p.maybe) || {}).name || null };

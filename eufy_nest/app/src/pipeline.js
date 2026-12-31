@@ -229,15 +229,16 @@ class Pipeline {
    * in the same visit (a sure name; else the "sandsynligvis" one), or on the same camera just before (10 minutes).
    * -> the visit's `drove` {plate, names, maybe, at} ("Bo kørte Familiebilen 08.12").
    */
-  _drove(v, clip, res) {
+  _drove(v, clip, res, crossed = null) {
     const { carMotion } = require("./tracks");
     // (detect's cars: each judged within its own view - the camera's switch to wide is no car leaving)
-    const gone = Array.isArray(res.cars) ? res.cars.find((c) => c.motion === "left") : null;
-    if (Array.isArray(res.cars) ? !gone : carMotion(res.carFrames) !== "left") return;
+    // (a car line crossed outwards says so too - its moment is when it crossed)
+    const gone = crossed ? null : Array.isArray(res.cars) ? res.cars.find((c) => c.motion === "left") : null;
+    if (!crossed && (Array.isArray(res.cars) ? !gone : carMotion(res.carFrames) !== "left")) return;
     const ctx = this.context ? this.context() : {};
     const plate = (v.cars || []).map((c) => c.plate).find((p) => p && (ctx.saved || []).includes(p));
     if (!plate) return;
-    const at = (clip.start || v.start) + (gone ? Math.round(gone.gone * 1000)
+    const at = crossed ? crossed.at : (clip.start || v.start) + (gone ? Math.round(gone.gone * 1000)
       : Math.max(0, res.carFrames.findIndex((b, i) => b && !res.carFrames.slice(i + 1).some(Boolean))) * 1000);
     const pick = (people) => {
       const sure = [...new Set((people || []).filter((p) => p.name && !p.maybe).map((p) => p.name))];
@@ -253,6 +254,33 @@ class Pipeline {
     if (!who) return;
     if (this.visits.drove) this.visits.drove(v.id, { plate, names: who.names, maybe: who.maybe, at });
     console.log(`clip of visit ${v.id}: a saved car left (${who.maybe ? "probably " : ""}${who.names.length} driver${who.names.length === 1 ? "" : "s"})`);
+  }
+
+  /**
+   * The camera's car lines (Grænser): each moving car of the clip crossing one - out "kørte", in "kom hjem" - kept on the
+   * visit (visits.carMove), with the visit's saved car when there is one. -> the moves [{line, dir, at}]
+   */
+  _carLines(v, clip, res) {
+    const lines = this.boundaries && this.boundaries.linesOf ? this.boundaries.linesOf(clip.sn, new Set(["car"])) : [];
+    if (!lines.length || !Array.isArray(res.cars) || !res.cars.length) return [];
+    const { carCrossings } = require("./lines");
+    const ptz = this.boundaries.ptzOf(clip.sn);
+    const ctx = this.context ? this.context() : {};
+    const plate = (v.cars || []).map((c) => c.plate).find((p) => p && (ctx.saved || []).includes(p)) || null;
+    const out = [];
+    for (const l of lines) {
+      const cr = [];
+      for (const c of res.cars) {
+        if (ptz && !Array.isArray(c.offs)) continue;  // (a turning camera: only frames placed on the line's picture)
+        cr.push(...carCrossings(c, l, clip.rec_start || clip.start || v.start));
+      }
+      if (!cr.length) continue;
+      const last = cr.sort((a, b) => a.at - b.at)[cr.length - 1];
+      out.push({ line: l.id, dir: last.dir, at: last.at });
+      if (this.visits.carMove) this.visits.carMove(v.id, { line: l.id, name: l.name, dir: last.dir, at: last.at, clip: clip.id, plate });
+    }
+    if (out.length) console.log(`clip of visit ${v.id}: a car crossed ${out.length} car line${out.length === 1 ? "" : "s"} (${out.map((m) => m.dir).join(", ")})`);
+    return out;
   }
 
   /** "Ikke Bo?": every clue (height, clothes, habit, car, body) that visit taught Bo is taken back. */
@@ -635,8 +663,10 @@ class Pipeline {
       if (out && await this.detector.saveFrame(file, hit.frame, out)) hit.file = `${clip.id}-${label}`;
     }
     // the persons' feet kept for the page's boundary line (where people really walk, 7 days)
-    if (this.boundaries && Array.isArray(res.people) && res.people.length) {
-      try { this.boundaries.record(clip.sn, clip.id, clip.rec_start || clip.start, res.people, clip.visit || null); } catch (_e) { /* only for the page */ }
+    // (and the moving cars', for a car line; a count line counts the persons' crossings here)
+    if (this.boundaries && ((Array.isArray(res.people) && res.people.length) || (Array.isArray(res.cars) && res.cars.length))) {
+      try { this.boundaries.record(clip.sn, clip.id, clip.rec_start || clip.start, res.people || [], clip.visit || null, res.cars || []); } catch (_e) { /* only for the page */ }
+      try { this.boundaries.check({ visits: this.visits.recent || [] }); } catch (_e) { /* next clip */ }
     }
     const v = clip.visit ? this.visits.detected(clip.visit, clip.sn, res, { id: clip.id, start: clip.rec_start || clip.start }) : null;
     // the clip's best person frame read for a face FIRST, and told at once: the name reaches the phone's notification
@@ -717,7 +747,8 @@ class Pipeline {
       this.visits.teachable(v.id, this.faces.teachable(v.id));
     }
     if (v && res.labels && res.labels.person) await this._clues(v, clip.sn, res.labels.person, { clip: file, body: res.body });
-    if (v && (res.carFrames || []).some(Boolean)) this._drove(v, clip, res);
+    const moves = v ? this._carLines(v, clip, res) : [];
+    if (v && (res.carFrames || []).some(Boolean)) this._drove(v, clip, res, moves.find((m) => m.dir === "out") || null);
     if (v && v.picture_frame) this._copy(this.store.file(v.picture_frame, "jpg"), this.store.file(v.id, "jpg"));
     this.bridge.emit("detected", { sn: clip.sn, visit: clip.visit, labels: Object.keys(res.labels || {}), ms: res.ms, skipped: res.skipped || null,
                                    at: this.now() });

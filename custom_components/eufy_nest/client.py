@@ -41,6 +41,8 @@ class AddonClient:
         self.plates = None  # plates.Plates: the saved cars (set by the integration)
         self.clip_methods: dict[str, str] = {}  # station -> "database" / "events" / "none": how its clips are found
         self.capabilities: dict[str, bool] = {}  # what the add-on can do now (clips, detect, face_builtin, face_crops …)
+        self.lines: dict[str, dict[str, Any]] = {}  # Grænser: id -> line (kind, name, camera, notify, a count line's today)
+        self.boundary_suggest: dict[str, Any] | None = None  # the one-time suggestion of the drive's line, while it waits
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._ids = itertools.count(1)
         self._wait: dict[int, asyncio.Future] = {}
@@ -88,6 +90,8 @@ class AddonClient:
         self.clip_methods = dict(st.get("clip_methods") or {})
         self.capabilities = dict(st.get("capabilities") or {})
         self.slug = st.get("slug")  # the add-on's own page: /hassio/ingress/<slug>
+        self.lines = {x["id"]: x for x in st.get("boundary_lines") or [] if isinstance(x, dict) and x.get("id")}
+        self.boundary_suggest = st.get("boundary_suggest")
 
     async def call(self, cmd: str, **args: Any) -> dict[str, Any]:
         if not self._ws or self._ws.closed:
@@ -174,6 +178,10 @@ class AddonClient:
             self.clip_methods = dict(d["clip_methods"])
         elif ev == "detected" and d.get("stats"):
             self.detect = d["stats"]
+        elif ev == "boundary_lines":
+            self.lines = {x["id"]: x for x in d.get("lines") or [] if isinstance(x, dict) and x.get("id")}
+        elif ev == "boundary_suggest":
+            self.boundary_suggest = d.get("suggest")
         elif ev == "snapshot" and d.get("sn") in self.devices:
             self.devices[d["sn"]]["snapshot_at"] = d.get("at")
         self._tell(ev, d)

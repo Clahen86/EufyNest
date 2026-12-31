@@ -131,24 +131,7 @@ const T = {
       alarmOff: "Stop alarmen", done: "Sendt", wakes: "En ændring sendes til kameraet – et batterikamera vækkes én gang.",
       kinds: { motion: "Bevægelse", person: "Person", ring: "Ringede", pet: "Dyr", vehicle: "Bil" },
     },
-    bd: { btn: "Grænse", title: "Grænse – {c}", set: "Grænse sat", none: "Ingen grænse",
-          intro: "Læg stregen hen over stedet, hvor man går ud – fx ved udkørslen. Så er man først ude, når fødderne krydser den udad. Uden streg virker alt som før.",
-          hint: "Træk i punkterne · tryk på stregen for et knæk · hold på et punkt for at fjerne det · tryk på en side for at bytte ude og hjemme",
-          suggest: "Foreslå streg", sugDone: "Streg foreslået ud fra ugens ture – ret den til, og tryk Gem",
-          sugFew: "Der skal mindst 5 ture til et forslag – prøv igen om et par dage", sugNone: "Fandt ingen god streg – tegn den selv",
-          catch: "Fanger {n} af {m} ture ud", outN: "{n} ud", inN: "{n} ind",
-          warn: { reach: "Ingen fødder når stregen – træk den derhen, hvor folk går", edge: "Stregen ligger helt ved kanten, hvor turene starter – træk den lidt længere ud",
-                  few: "Fanger under halvdelen af turene ud – prøv Foreslå streg" },
-          sec: "Hjemme/ude", secTxt: "En grænse ved udkørslen giver færre fejl: man er først ude, når fødderne krydser stregen.",
-          draw: "Tegn", edit: "Ret", tip: "Tegn en grænse ved udkørslen for færre fejl", tipGo: "Tegn grænse", tipNo: "Ikke nu",
-          out: "Ude", home: "Hjemme", flip: "Byt om på ude og hjemme", removePt: "Fjern punkt", removed: "Punktet er fjernet",
-          paths: "Vis ture", pathsTxt: "Sidste 7 dages ture på kameraet – kun dem, der krydser eller kommer tæt på linjen.",
-          noPaths: "Ingen ture de sidste 7 dage endnu – de kommer med de næste klip.",
-          near: "Tæt på – ikke over",
-          ptz: "Kameraet drejer (pan-tilt)", ptzTxt: "Tegn linjen, mens kameraet står i sin hjemmeposition. Billedet gemmes, og linjen flyttes med, når kameraet drejer.",
-          fresh: "Nyt billede", save: "Gem", del: "Slet", delAsk: "Slette grænsen? Så virker hjemme/ude som før.",
-          saved: "Grænsen er gemt", deleted: "Grænsen er slettet", dirOut: "ud", dirIn: "ind", someone: "Nogen",
-          crossedOut: "{n} krydsede grænsen – ude kl. {t}", crossedIn: "{n} krydsede grænsen – hjemme kl. {t}" },
+    bd: { btn: "Grænse", tip: "Tegn en grænse ved udkørslen for færre fejl", tipGo: "Tegn grænse", tipNo: "Ikke nu", lines: "{n} streger", line1: "1 streg", none: "Ingen streger" },
     err: { no_ha: "Home Assistant er ikke forbundet til appen lige nu.", needed: "Kan ikke slås fra, fordi det bruges af: {x}", failed: "Det lykkedes ikke: {x}" },
     ago: { s: "lige nu", m: "{n} min. siden", h: "{n} t. siden", d: "{n} d. siden" },
   },
@@ -281,24 +264,7 @@ const T = {
       alarmOff: "Stop the alarm", done: "Sent", wakes: "A change is sent to the camera – a battery camera is woken once.",
       kinds: { motion: "Motion", person: "Person", ring: "Rang", pet: "Animal", vehicle: "Vehicle" },
     },
-    bd: { btn: "Boundary", title: "Boundary – {c}", set: "Boundary set", none: "No boundary",
-          intro: "Put the line across the spot where people leave – the end of the drive, say. Then someone is only away once their feet cross it outwards. Without a line everything works as before.",
-          hint: "Drag the points · tap the line for a bend · hold a point to remove it · tap a side to swap out and home",
-          suggest: "Suggest line", sugDone: "Line suggested from this week's walks – adjust it and tap Save",
-          sugFew: "A suggestion needs at least 5 walks – try again in a few days", sugNone: "Found no good line – draw it yourself",
-          catch: "Catches {n} of {m} walks out", outN: "{n} out", inN: "{n} in",
-          warn: { reach: "No feet reach the line – drag it to where people walk", edge: "The line is right at the edge where the walks begin – move it out a bit",
-                  few: "Catches under half the walks out – try Suggest line" },
-          sec: "Home/away", secTxt: "A boundary at the end of the drive means fewer mistakes: someone is only away once their feet cross the line.",
-          draw: "Draw", edit: "Edit", tip: "Draw a boundary at the end of the drive for fewer mistakes", tipGo: "Draw boundary", tipNo: "Not now",
-          out: "Out", home: "Home", flip: "Swap out and home", removePt: "Remove point", removed: "Point removed",
-          paths: "Show walks", pathsTxt: "The last 7 days' walks on this camera – only those crossing or coming close to the line.",
-          noPaths: "No walks in the last 7 days yet – they come with the next clips.",
-          near: "Close – not across",
-          ptz: "The camera turns (pan-tilt)", ptzTxt: "Draw the line while the camera is in its home position. The picture is kept, and the line moves along when the camera turns.",
-          fresh: "New picture", save: "Save", del: "Delete", delAsk: "Delete the boundary? Home/away then works as before.",
-          saved: "Boundary saved", deleted: "Boundary deleted", dirOut: "out", dirIn: "in", someone: "Someone",
-          crossedOut: "{n} crossed the boundary – out at {t}", crossedIn: "{n} crossed the boundary – home at {t}" },
+    bd: { btn: "Boundary", tip: "Draw a boundary at the end of the drive for fewer mistakes", tipGo: "Draw boundary", tipNo: "Not now", lines: "{n} lines", line1: "1 line", none: "No lines" },
     err: { no_ha: "Home Assistant isn't connected to the app right now.", needed: "Can't be turned off: it's used by {x}", failed: "That didn't work: {x}" },
     ago: { s: "just now", m: "{n} min ago", h: "{n} h ago", d: "{n} d ago" },
   },
@@ -431,7 +397,7 @@ function camChips(c) {
 const BD_TIP = "eufynest.bdtip";
 function bdTipShown() {
   try { if (localStorage.getItem(BD_TIP)) return false; } catch (_e) { /* private mode: shown */ }
-  return !!S.settings.presence && S.cameras.length > 0 && !S.cameras.some((c) => c.boundary);
+  return !!S.settings.presence && S.cameras.length > 0 && !(S.lines || []).length;
 }
 /** The camera a first line most likely belongs on: one watching outside, else the first. */
 function bdFirstCam() {
@@ -440,30 +406,24 @@ function bdFirstCam() {
 function bdTip() {
   if (!bdTipShown()) return "";
   return `<div class="card bdtip">${BD_ICON}
-    <div class="grow"><b>${t.bd.tip}</b><div class="actions"><button class="primary" data-bd="${esc(bdFirstCam())}">${t.bd.tipGo}</button><button data-bdtipno>${t.bd.tipNo}</button></div></div></div>`;
+    <div class="grow"><b>${t.bd.tip}</b><div class="actions"><button class="primary" data-bdkind="home" data-bdsn="${esc(bdFirstCam())}">${t.bd.tipGo}</button><button data-bdtipno>${t.bd.tipNo}</button></div></div></div>`;
 }
 
 function pageCams() {
   if (!S.cameras.length) return `<div class="empty">${t.noCams}</div>`;
   const bdBtn = !!S.settings.presence;
-  return `${bdTip()}<div class="grid">${S.cameras.map((c) => `<div class="camwrap ${bdBtn || c.boundary ? "hasbd" : ""}">
+  const mine = (c) => (S.lines || []).filter((l) => l.sn === c.sn);
+  const lit = (c) => mine(c).some((l) => l.enabled);
+  return `${bdTip()}<div class="grid">${S.cameras.map((c) => `<div class="camwrap ${bdBtn || mine(c).length ? "hasbd" : ""}">
     <button class="cam ${c.online ? "" : "off"}" data-live="${esc(c.sn)}" aria-label="${esc(c.name)} – ${t.live}">
       <img alt="" loading="lazy" src="api/snapshot/${esc(c.sn)}.jpg?t=${c.snapshot_at || 0}" onerror="this.style.visibility='hidden'">
       <div class="chips">${camChips(c)}</div>
       ${c.online ? "" : `<div class="offtxt">${c.low_offline ? t.lowOff : t.offline}</div>`}
       <div class="name">${esc(c.name)}<div class="small" style="color:#ddd;font-weight:500">${c.snapshot_at ? ago(c.snapshot_at) : ""}</div></div>
     </button>
-    ${bdBtn || c.boundary ? `<button class="bdtile ${c.boundary ? "set" : ""}" data-bd="${esc(c.sn)}" aria-label="${t.bd.btn} – ${esc(c.name)}">${BD_ICON}<span>${t.bd.btn}</span></button>` : ""}</div>`).join("")}</div>`;
+    ${bdBtn || mine(c).length ? `<button class="bdtile ${lit(c) ? "set" : ""}" data-bd="${esc(c.sn)}" aria-label="${t.bd.btn} – ${esc(c.name)}">${BD_ICON}<span>${t.bd.btn}</span></button>` : ""}</div>`).join("")}</div>`;
 }
 const BD_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15c3-4 6-6 9-6s6 2 9 6" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>`;
-
-/** Indstillinger's "Hjemme/ude": each camera - what it watches and its boundary line, one tap away. */
-function homeAwayRows() {
-  return S.cameras.map((c) => `<div class="hacam"><div class="row"><div class="grow"><b>${esc(c.name)}</b>
-      <div class="small ${c.boundary ? "bdok" : "muted"}">${c.boundary ? `${OK}${t.bd.set}` : t.bd.none}</div></div>
-      <button class="${c.boundary ? "" : "primary"} bdbtn" data-bd="${esc(c.sn)}">${BD_ICON}${c.boundary ? t.bd.edit : t.bd.draw}</button></div>
-    <label class="muted small">${t.s.role}</label><select data-role="${esc(c.sn)}">${Object.entries(t.s.roles).map(([k, l]) => `<option value="${k}" ${(S.roles[c.sn] || "none") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>`).join("");
-}
 
 function visitWho(v) {
   const people = v.people;
@@ -940,7 +900,7 @@ function pageSettings() {
       <div class="switch mid"><div class="txt"><b>${t.s.keep}</b></div><select data-num="clip_hours" style="width:auto">${[6, 12, 24, 48, 72].map((h) => `<option value="${h}" ${s.clip_hours === h ? "selected" : ""}>${fmt(t.s.hours, { n: h })}</option>`).join("")}</select></div>
       <div class="switch mid"><div class="txt"><b>${t.s.maxMb}</b></div><select data-num="clip_max_mb" style="width:auto">${[250, 500, 1000, 2000].map((m) => `<option value="${m}" ${s.clip_max_mb === m ? "selected" : ""}>${m >= 1000 ? `${m / 1000} GB` : `${m} MB`}</option>`).join("")}</select></div>
     </div>
-    ${s.presence && S.cameras.length ? `<h2 id="homeaway">${t.bd.sec}</h2><div class="card"><p class="muted small" style="margin:0 0 4px">${t.bd.secTxt}</p>${homeAwayRows()}</div>` : ""}
+    ${typeof bdSection === "function" ? bdSection() : ""}
     <h2>${t.s.cams}</h2><div class="card">${camRows || `<div class="muted">${t.noCams}</div>`}${stationRows}
       ${S.cameras.some((c) => c.power === "mains") ? `<p class="muted small" style="margin-bottom:0">${t.s.alwaysLiveTxt}</p>` : ""}</div>
     <h2>${t.s.adv}</h2><div class="card">
@@ -1106,6 +1066,7 @@ function openLive(sn) {
 function closeSheet() {
   clearInterval(openLive.timer);
   if (liveSession) { liveSession.stop(); liveSession = null; }  // (stopped at once - the camera goes back to sleep)
+  if (typeof bdClosed === "function") bdClosed();  // (the boundary editor: its playback stopped)
   $("#sheet").hidden = true;
   $("#sheet").innerHTML = "";
   guideOpen = false;
@@ -1183,8 +1144,9 @@ function openCam(sn) {
     c.signal != null ? `<div class="kv"><span>${cs.signal}</span><span>${t.signal[c.signal] || c.signal}${c.rssi != null ? ` · ${esc(c.rssi)} dBm` : ""}</span></div>` : "",
   ].join("");
   // the boundary line (Grænse): optional - with one, away needs the feet crossing it outwards
-  const bd = `<div class="card bdcard"><div class="row"><div class="grow"><b>${t.bd.btn}</b><div class="muted small">${c.boundary ? t.bd.set : t.bd.none}</div></div>
-      <button class="${c.boundary ? "on" : "primary"}" data-bd="${esc(sn)}">${t.bd.btn}</button></div></div>`;
+  const nl = (S.lines || []).filter((l) => l.sn === sn).length;
+  const bd = `<div class="card bdcard"><div class="row"><div class="grow"><b>${t.bd.btn}</b><div class="muted small">${nl ? (nl === 1 ? t.bd.line1 : fmt(t.bd.lines, { n: nl })) : t.bd.none}</div></div>
+      <button class="${nl ? "on" : "primary"}" data-bd="${esc(sn)}">${t.bd.btn}</button></div></div>`;
   $("#sheet").innerHTML = `<div class="panel"><h3>${esc(c.name)}</h3>${bd}<div class="card">${top}${rows.info}</div>
     ${rows.controls ? `<div class="card">${rows.controls}</div><p class="muted small">${c.power !== "mains" ? cs.wakes : ""}</p>` : ""}
     <div class="actions"><button data-close>${t.close}</button></div></div>`;
@@ -1283,6 +1245,7 @@ function askedVisit() {
 }
 
 function route() {
+  if (typeof bdRoute === "function") bdRoute();  // (?eufynest_line=: the suggested line's editor)
   const id = askedVisit();
   if (!id || route.done === id) return;
   route.done = id;
@@ -1442,7 +1405,7 @@ document.addEventListener("click", async (ev) => {
     return;
   }
   if (d.cam) { openCam(d.cam); return; }
-  if (d.bd) { openBoundary(d.bd); return; }
+  if (d.bd) { openCamLines(d.bd); return; }
   if ("bdtipno" in d) { try { localStorage.setItem(BD_TIP, "1"); } catch (_e) { /* not kept */ } render(); return; }
   if (d.station) { openStation(d.station); return; }
   if (d.scmd) {
