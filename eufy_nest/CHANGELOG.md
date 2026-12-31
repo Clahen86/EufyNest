@@ -6,6 +6,11 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.32.0 – 2026-12-31
+- Faces found on a visit are now kept across restarts and updates - before, every restart forgot them, so older visits showed no face and couldn't be named or corrected. 200 visits are kept instead of 50
+- When a visit is split in two, each face follows the part it was seen in
+- Stricter learning: a face is only learnt when eyes, nose and mouth sit where a face's would - no more backs of heads
+
 ## 0.31.0 – 2026-12-31
 - People are split into "Lives here" and "Guests". Move someone with one tap; everyone starts as living here, and a new name asks which
 - Guests show as "Visit from X" on visits and "(guest)" in notifications, and they never get a home/away tracker. Moving someone to guests removes their tracker; moving them back brings it back
