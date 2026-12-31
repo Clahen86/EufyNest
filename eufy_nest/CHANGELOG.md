@@ -6,6 +6,14 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.30.0 – 2026-12-31
+- Boundaries 2.0: several lines per camera, each with its own kind and on/off switch. Your existing line becomes a Home/away line by itself
+- Five kinds: Home/away (as before), Alert (a notification with a picture when someone crosses, optionally only at night), Kids (a notification only when chosen people walk out), Car (a car crossing out or in counts as "drove off" / "came home") and Count (a sensor with today's crossings in and out)
+- New full-screen editor: the picture edge to edge, crossings shown as dots (tap one to see who and when), "17 of 17 walks out" at the top, and Suggest, Play the week, More and Save at the bottom
+- Play the week: the last 7 days' walks run across the picture in about 10 seconds, flashing with a name when they cross. Move the line while it plays to see who it catches
+- Automatic, all switchable: a one-time suggestion of your driveway line ("Use it" / "No thanks"), an optional weekly check of whether a line still catches the walks, and pan-tilt cameras detected by themselves
+- Everything lives in Settings → Boundaries. Without any lines EufyNest works as before
+
 ## 0.29.1 – 2026-12-31
 - "Suggest line": EufyNest finds a good boundary line from your last 7 days' walks, including which side is out. A new line starts from the suggestion
 - While drawing you see how many walks out the line catches, with a warning if no feet reach it, it is too close to the door, or it misses most walks
