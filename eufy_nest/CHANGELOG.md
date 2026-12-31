@@ -6,6 +6,13 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.29.0 – 2026-12-31
+- New: Boundary line ("Grænse"). On a camera you can draw a line where people leave, e.g. at the end of the driveway. With a line, someone is only set away once their feet cross it outwards - stepping out of the door or going into the garden no longer sets anyone away. Crossing it inwards sets them home
+- Drawing the line: big handles, tap the line for a bend, hold a point to remove it, tap the arrow to flip which side is out. The last 7 days' walks near the line are shown faintly (green in, orange out) with a live count, so you can see the line is in the right place
+- Pan-tilt cameras: draw the line in the home position and the line follows when the camera turns. If it can't be placed, the old rules decide
+- The visit shows "X crossed the boundary - away at HH.MM", and each person's tracker says why they are home or away (reason, crossed)
+- Without a line everything works as before
+
 ## 0.28.1 – 2026-12-30
 - 0.28.0 was never released: its ARM image didn't build. Same content, now built for both: on ARM the real engine is used when it runs, else the browser engine as before
 
