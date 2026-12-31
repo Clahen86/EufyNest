@@ -6,6 +6,12 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.29.1 – 2026-12-31
+- "Suggest line": EufyNest finds a good boundary line from your last 7 days' walks, including which side is out. A new line starts from the suggestion
+- While drawing you see how many walks out the line catches, with a warning if no feet reach it, it is too close to the door, or it misses most walks
+- New look: the out side is tinted orange and the home side green, tap a side to flip them; one glowing line with marks drifting outwards; a magnifier while you drag a point
+- Easier to find: a "Home/away" section in Settings with every camera's line and role, a Boundary button on each camera, and a one-time tip when no camera has a line
+
 ## 0.29.0 – 2026-12-31
 - New: Boundary line ("Grænse"). On a camera you can draw a line where people leave, e.g. at the end of the driveway. With a line, someone is only set away once their feet cross it outwards - stepping out of the door or going into the garden no longer sets anyone away. Crossing it inwards sets them home
 - Drawing the line: big handles, tap the line for a bend, hold a point to remove it, tap the arrow to flip which side is out. The last 7 days' walks near the line are shown faintly (green in, orange out) with a live count, so you can see the line is in the right place
