@@ -47,7 +47,7 @@ const BDT = {
     warn: { reach: "Ingen når stregen", edge: "Tæt på kanten", few: "Fanger under halvdelen" },
     out: "Ude", home: "Hjemme", outS: "Ud", inS: "Ind", dirOut: "ud", dirIn: "ind", near: "tæt på", someone: "Nogen", aCar: "Bil",
     sugDone: "Streg foreslået ud fra ugens ture", sugFew: "Der skal flere ture til – prøv igen om et par dage", sugNone: "Fandt ingen god streg – tegn den selv",
-    hints: [["↔", "Træk i punkterne"], ["+", "Tryk på stregen for et knæk"], ["⏱", "Hold på et punkt for at fjerne det"],
+    hints: [["↔", "Træk i punkterne"], ["+", "Tryk på stregen for et knæk"], ["×", "Tryk på et punkt og så på × for at fjerne det"],
             ["⇅", "Tryk på en side for at vende ude og hjemme"], ["●", "Prikkerne: hvor ugens ture krydsede (orange ud, grøn ind)"], ["▶", "Afspil ugen viser turene"]],
     flipIO: "Tryk på en side for at vende ud og ind", removed: "Punktet er fjernet", saved: "Stregen er gemt", deleted: "Stregen er slettet", delAsk: "Slette stregen?",
     // the Mere sheet
@@ -83,7 +83,7 @@ const BDT = {
     warn: { reach: "Nobody reaches the line", edge: "Close to the edge", few: "Catches under half" },
     out: "Out", home: "Home", outS: "Out", inS: "In", dirOut: "out", dirIn: "in", near: "close", someone: "Someone", aCar: "Car",
     sugDone: "Line suggested from this week's walks", sugFew: "Needs more walks – try again in a few days", sugNone: "Found no good line – draw it yourself",
-    hints: [["↔", "Drag the points"], ["+", "Tap the line for a bend"], ["⏱", "Hold a point to remove it"],
+    hints: [["↔", "Drag the points"], ["+", "Tap the line for a bend"], ["×", "Tap a point, then × to remove it"],
             ["⇅", "Tap a side to swap out and home"], ["●", "The dots: where this week's walks crossed (orange out, green in)"], ["▶", "Play week shows the walks"]],
     flipIO: "Tap a side to swap out and in", removed: "Point removed", saved: "Line saved", deleted: "Line deleted", delAsk: "Delete the line?",
     name: "Name", namePh: "e.g. Driveway", dir: "When", dirs: { both: "Both ways", out: "Only out", in: "Only in" },
@@ -487,8 +487,7 @@ function bdWire() {
       st.classList.add("dragging");
       bdVibe(10);
       bdDraw();
-      // hold still on a point: it goes (a line keeps at least two)
-      BD.drag.timer = setTimeout(() => { if (BD.drag && !BD.drag.moved) { const k = BD.drag.i; endDrag(); bdRemove(k); } }, 600);
+      // (holding still does nothing: on a phone the finger often rests a moment before dragging - a point goes only by its ×)
       return;
     }
     const dot = ev.target.closest("[data-bddot]");
@@ -706,7 +705,7 @@ function bdMore() {
   if (k === "home") own = `<p class="bdnote">${b.homeTxt}${S.settings.presence ? "" : `<br><b>${b.presenceOff}</b>`}</p>`;
   if (k === "alert") own = `${dirs()}${sw("bdnight", b.night, d.night_only)}${targets()}`;
   if (k === "kids") {
-    const names = S.settings.household || [];
+    const names = residentsFirst(S.settings.household || [], S.settings);
     own = `<div class="bdsub">${b.who}</div>${names.length ? `<div class="bdchipset">${names.map((n) => `<button class="${d.persons.includes(n) ? "on" : ""}" data-bdperson="${esc(n)}">${esc(n)}</button>`).join("")}</div>` : `<p class="bdnote">${b.whoNone}</p>`}
       ${sw("bdnight", b.night, d.night_only)}${targets()}`;
   }
