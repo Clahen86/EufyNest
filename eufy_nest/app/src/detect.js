@@ -250,7 +250,7 @@ class Detector {
    * Detect on one clip. -> {labels: {person: {score, frame, area, box}}, frames, ms, skipped?: "busy"|"error", timeout?}
    * Nothing found on any frame: labels {} (the visit may be "ingen" - nothing).
    */
-  async detect(file, { pet = false } = {}) {
+  async detect(file, { pet = false, align = null } = {}) {
     if (this.busy()) {
       this.stats.skipped += 1;
       this.stats.last_skip = "busy";
@@ -394,7 +394,13 @@ class Detector {
     // each person followed through every frame read (4 a second at first): people coming out one after another each get a
     // track of their own, with the second and box where they are largest (tracks.js)
     // (each track marked ir when its largest box is in a night picture: its print is never held against a day one)
-    const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at, ir);
+    // a camera with a boundary line (boundary.js): each frame's shift against the picture the line was drawn on (a camera
+    // that turns), only frames with a person - the feet are then placed on that picture
+    let offs = null;
+    if (typeof align === "function") {
+      try { offs = align(frames.slice(0, hits.length), ir, views, W, H, hits.map((h) => h.some((x) => x.label === "person"))); } catch (_e) { offs = null; }
+    }
+    const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at, ir, offs);
     return { labels, frames: hits.length, ms, timeout, track, persons, crowdAnimals, personFrames, carFrames, people, body: bodyCrop(hits, at),
              cars, views: views.some(Boolean) ? views : undefined, ...(lowAnimal ? { lowAnimal } : {}), ...(secondLook ? { secondLook } : {}),
              ...(ir.some(Boolean) ? { ir } : {}) };

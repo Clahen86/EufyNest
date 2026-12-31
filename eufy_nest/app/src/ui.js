@@ -78,6 +78,7 @@ class Ui {
       temperature: d.batteryTemperature ?? null, rssi: d.wifiRssi ?? null,
       packages: !!d.packages,  // (Eufy's own package detection: delivered / taken / still there)
       voices: d.doorbell ? this._voices(d.sn) : [],  // (a doorbell's own quick responses - for "Hurtige svar")
+      boundary: this.c.rt.boundaries ? this.c.rt.boundaries.get(d.sn) : null,  // (its boundary line, Grænse - null: none)
     }));
   }
 
@@ -160,6 +161,9 @@ class Ui {
     if (up && req.method === "POST") return this._animalPhoto(decodeURIComponent(up[1]), url.searchParams.get("kind"), req, res);
     up = /^\/api\/people\/([^/]{1,60})\/photo\/choose$/.exec(p);
     if (up && req.method === "POST") return this._photoChoose(decodeURIComponent(up[1]), await json(req), res);
+    // the boundary line (Grænse): its picture, the line and the persons' paths of the last 7 days; saved and deleted here
+    let bm = /^\/api\/boundary\/([A-Za-z0-9]{6,32})(\.jpg)?$/.exec(p);
+    if (bm) return this._boundary(bm[1], !!bm[2], req, res, url);
     let m = /^\/api\/snapshot\/([^/]+)\.jpg$/.exec(p);
     if (m && SN.test(m[1])) return this._file(req, res, this.c.bridge.snapshotFile(m[1]), "image/jpeg");
     m = /^\/api\/visit\/([^/]+)\.jpg$/.exec(p);
@@ -315,6 +319,57 @@ class Ui {
         .finally(() => this.joining.delete(visitId)));
     }
     return this.joining.get(visitId);
+  }
+
+  /**
+   * The boundary line of one camera (boundary.js):
+   *   GET    /api/boundary/<sn>.jpg   the picture the line is drawn on (the kept one; ?fresh=1 or none kept: the snapshot)
+   *   GET    /api/boundary/<sn>       {line, ptz_guess, picture, paths: [{id, at, name, feet}]} - read only
+   *   PUT    /api/boundary/<sn>       {points, out, ptz, fresh} -> the line kept (fresh: the snapshot becomes its picture)
+   *   DELETE /api/boundary/<sn>       the line and its pictures gone
+   */
+  async _boundary(sn, picture, req, res, url) {
+    const { rt, bridge } = this.c;
+    const b = rt.boundaries;
+    if (!b || !(bridge.devices && bridge.devices.has(sn))) { send(res, 404, { error: "no such camera" }); return; }
+    const snap = bridge.snapshotFile(sn), kept = b.refFile(sn, "day");
+    if (picture) {
+      const f = url.searchParams.get("fresh") !== "1" && kept && fs.existsSync(kept) ? kept : snap;
+      let type = "image/jpeg";
+      try { const fd = fs.openSync(f, "r"), h = Buffer.alloc(5); fs.readSync(fd, h, 0, 5, 0); fs.closeSync(fd); if (/^<(svg|\?xm)/.test(h.toString())) type = "image/svg+xml"; } catch (_e) { /* 404 below */ }
+      return this._file(req, res, f, type);
+    }
+    if (req.method === "GET") {
+      const raw = rt.visits.recent || (rt.visits.list ? rt.visits.list() : []);
+      const views = rt.visits.list ? rt.visits.list() : [];
+      // (a path's name: the visit's track it is - its face's name, or the one the body re-ID is sure of)
+      const nameOf = (vid, clip, at) => {
+        const v = views.find((x) => x.id === vid);
+        const t = v && (v.person_tracks || []).find((x) => x.clip === clip && Math.abs((x.first || 0) - at) < 1500);
+        return (t && (t.name || t.like)) || null;
+      };
+      send(res, 200, { line: b.get(sn), ptz_guess: b.ptzGuess(sn), picture: !!(kept && fs.existsSync(kept)), paths: b.paths(sn, { visits: raw, nameOf }) });
+      return;
+    }
+    if (req.method === "DELETE") { b.remove(sn); send(res, 200, { ok: true }); return; }
+    if (req.method !== "PUT") { send(res, 405, { error: "method" }); return; }
+    let body;
+    try { body = await json(req); } catch (_e) { send(res, 400, { error: "not json", code: "invalid" }); return; }
+    let line;
+    try { line = b.set(sn, body || {}); } catch (e) { send(res, 400, { error: e.message, code: e.code || "invalid" }); return; }
+    // the picture it was drawn on kept (the first time, or asked anew); a turning camera's frames are matched against it
+    if (body.fresh || !(kept && fs.existsSync(kept))) {
+      b.keepPicture(sn, snap, "day");
+      if (line.ptz && rt.detector && typeof rt.detector.frames === "function") {
+        try {
+          const { W, H } = require("./detect");
+          const { isIR } = require("./image");
+          const [rgb] = await rt.detector.frames(kept, 1);
+          if (rgb) b.setRef(sn, isIR(rgb) ? "ir" : "day", rgb, W, H);
+        } catch (_e) { /* no ffmpeg: matched once a picture can be read */ }
+      }
+    }
+    send(res, 200, { line: b.get(sn), picture: !!(kept && fs.existsSync(kept)) });
   }
 
   /** The visit's face picture (what teaching would use) - for the page's "Who is it?". */

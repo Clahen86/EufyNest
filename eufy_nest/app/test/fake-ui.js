@@ -165,6 +165,24 @@ function make(opts = {}) {
     } },
     get rtsp() { return settings.get().frigate ? { paths: Object.fromEntries(cams.map((c) => [c.sn, c.name.toLowerCase().replace(/ø/g, "oe")])), creds: { read: { user: "frigate", pass: "x" } }, port: 8554 } : null; },
   };
+  // the boundary line (Grænse): real, kept in the test's folder - in screenshots a line on the drive and a week of walks
+  const { Boundaries } = require("../src/boundary");
+  rt.boundaries = new Boundaries({ dataDir: dir, now: () => now, model: (sn) => (devices.get(sn) || {}).model });
+  if (opts.rich) {
+    const drive = cams[1].sn;
+    rt.boundaries.set(drive, { points: [[0.12, 0.8], [0.5, 0.7], [0.9, 0.76]], out: -1, ptz: false });
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let k = 0; k < 26; k++) {
+      const out = k % 3 !== 0, x0 = 0.25 + rnd() * 0.5, x1 = x0 + (rnd() - 0.5) * 0.3, n = 6;
+      const feet = Array.from({ length: n }, (_v, i) => { const f = i / (n - 1), y = out ? 0.95 - f * 0.45 : 0.5 + f * 0.45; return [Math.round((x0 + (x1 - x0) * f + (rnd() - 0.5) * 0.02) * 1e3) / 1e3, Math.round(y * 1e3) / 1e3]; });
+      rt.boundaries.log.push({ sn: drive, clip: `c-w${k}`, k: 0, visit: null, at: now - (k * 6 + 1) * H, t: feet.map((_f, i) => i), feet });
+    }
+    rt.boundaries.log.push({ sn: drive, clip: "c-far", k: 0, visit: null, at: now - 30 * H, t: [0, 1, 2], feet: [[0.6, 0.2], [0.65, 0.25], [0.7, 0.3]] });
+    const v1 = visits.find((v) => v.id === "v-0006");
+    v1.person_tracks = [{ sn: drive, clip: "c-0006", name: "Anna", first: v1.start, last: v1.start + 5000, crossed: { dir: "out", at: v1.start + 4000 },
+                          feet: [[0.56, 0.93], [0.55, 0.86], [0.52, 0.77], [0.5, 0.68], [0.47, 0.6], [0.45, 0.52]] }];
+  }
   const actions = [];
   const corrections = [];
   const photos = [];

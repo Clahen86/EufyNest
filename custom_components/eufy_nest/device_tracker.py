@@ -348,7 +348,7 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
 
     @staticmethod
     def _slim(info: dict[str, Any]) -> dict[str, Any]:
-        return {k: info.get(k) for k in ("camera", "direction", "how", "confidence")}
+        return {k: info.get(k) for k in ("camera", "direction", "how", "confidence", "crossed") if k != "crossed" or info.get(k)}
 
     def from_visit(self, visit: str | None) -> bool:
         """Did this visit set (or start a waiting leaving for) this person's camera signal?"""
@@ -467,7 +467,25 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
                 "camera_state": (self._cam or {}).get("state"), "camera_when": (self._cam or {}).get("at"),
                 "phone_state": phone["state"] if phone else None, "phone_when": _iso(phone["at"]) if phone else None,
                 "phone": phone["entity"] if phone else None, "source": self._source, "last_change": self._since,
-                "linked_person": self.linked(), "leaving_pending": (self._pending or {}).get("due")}
+                "linked_person": self.linked(), "leaving_pending": (self._pending or {}).get("due"),
+                # why it is home/away: crossed_boundary (the feet crossed the boundary line), seen_leaving, seen_arriving,
+                # phone - and the crossing itself {dir, at, camera} when it was the line
+                "reason": self._reason(), "crossed": self._crossed()}
+
+    def _crossed(self) -> dict[str, Any] | None:
+        c = (self._cam or {}).get("crossed") if self._source == "camera" else None
+        if not c:
+            return None
+        when = _dt(c.get("at"))
+        return {"dir": c.get("dir"), "camera": c.get("camera"), "when": _iso(when) if when else None}
+
+    def _reason(self) -> str | None:
+        if self._source == "phone":
+            return "phone"
+        cam = self._cam or {}
+        if cam.get("how") == "crossed":
+            return "crossed_boundary"
+        return {"not_home": "seen_leaving", "home": "seen_arriving"}.get(cam.get("state"))
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -495,7 +513,9 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
     @callback
     def uncertain(self, why: str, visit: dict[str, Any]) -> None:
         """Seen, but not sure enough to change anything: said in the attributes, the state stays."""
-        if why in ("out_and_back", "maybe_back"):  # (maybe_back: an unnamed walk back may be them - never away on it)
+        # (maybe_back: an unnamed walk back may be them - never away on it; no_crossing: a boundary line in the house and
+        # their feet never crossed it outwards - an earlier clip's leaving of this visit is dropped)
+        if why in ("out_and_back", "maybe_back", "no_crossing"):
             self.cancel_visit(visit.get("id"))
         cams = [c.get("name") for c in visit.get("cameras") or []]
         self._info = {**self._info, "uncertain": why, "uncertain_seen": cams[-1] if cams else None,

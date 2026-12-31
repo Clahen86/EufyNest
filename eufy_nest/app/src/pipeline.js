@@ -623,7 +623,9 @@ class Pipeline {
 
   async _detectOne(clip, file) {
     const raw = clip.visit && this.visits.raw ? this.visits.raw(clip.visit) : null;
-    const res = await this.detector.detect(file, { pet: !!(raw && (raw.kinds || []).includes("pet")) });
+    // (a camera with a boundary line: each frame placed on the line's picture - boundary.js)
+    const align = this.boundaries ? this.boundaries.aligner(clip.sn) : null;
+    const res = await this.detector.detect(file, { pet: !!(raw && (raw.kinds || []).includes("pet")), ...(align ? { align } : {}) });
     if (this._parkedCar(clip.sn, res, false)) {
       delete res.labels.car;  // (only parked: not on the visit, no plate read)
       if (clip.visit && this.visits.parked) this.visits.parked(clip.visit);
@@ -631,6 +633,10 @@ class Pipeline {
     for (const [label, hit] of Object.entries(res.labels || {})) {
       const out = this.store && this.store.file(`${clip.id}-${label}`, "jpg");
       if (out && await this.detector.saveFrame(file, hit.frame, out)) hit.file = `${clip.id}-${label}`;
+    }
+    // the persons' feet kept for the page's boundary line (where people really walk, 7 days)
+    if (this.boundaries && Array.isArray(res.people) && res.people.length) {
+      try { this.boundaries.record(clip.sn, clip.id, clip.rec_start || clip.start, res.people, clip.visit || null); } catch (_e) { /* only for the page */ }
     }
     const v = clip.visit ? this.visits.detected(clip.visit, clip.sn, res, { id: clip.id, start: clip.rec_start || clip.start }) : null;
     // the clip's best person frame read for a face FIRST, and told at once: the name reaches the phone's notification

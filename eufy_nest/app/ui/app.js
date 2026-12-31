@@ -131,6 +131,17 @@ const T = {
       alarmOff: "Stop alarmen", done: "Sendt", wakes: "En ændring sendes til kameraet – et batterikamera vækkes én gang.",
       kinds: { motion: "Bevægelse", person: "Person", ring: "Ringede", pet: "Dyr", vehicle: "Bil" },
     },
+    bd: { btn: "Grænse", title: "Grænse – {c}", set: "Grænse sat", none: "Ingen grænse",
+          intro: "Læg linjen hen over stedet, hvor man går ud – fx ved udkørslen. Så er man først ude, når fødderne krydser linjen udad. Uden linje virker alt som før.",
+          hint: "Træk i punkterne · tryk på linjen for et knæk · hold på et punkt for at fjerne det",
+          out: "Ude", home: "Hjemme", flip: "Byt om på ude og hjemme", removePt: "Fjern punkt", removed: "Punktet er fjernet",
+          paths: "Vis ture", pathsTxt: "Sidste 7 dages ture på kameraet – kun dem, der krydser eller kommer tæt på linjen.",
+          noPaths: "Ingen ture de sidste 7 dage endnu – de kommer med de næste klip.",
+          summary: "Sidste 7 dage: {o} gange ud, {i} gange ind", near: "Tæt på – ikke over",
+          ptz: "Kameraet drejer (pan-tilt)", ptzTxt: "Tegn linjen, mens kameraet står i sin hjemmeposition. Billedet gemmes, og linjen flyttes med, når kameraet drejer.",
+          fresh: "Nyt billede", save: "Gem", del: "Slet", delAsk: "Slette grænsen? Så virker hjemme/ude som før.",
+          saved: "Grænsen er gemt", deleted: "Grænsen er slettet", dirOut: "ud", dirIn: "ind", someone: "Nogen",
+          crossedOut: "{n} krydsede grænsen – ude kl. {t}", crossedIn: "{n} krydsede grænsen – hjemme kl. {t}" },
     err: { no_ha: "Home Assistant er ikke forbundet til appen lige nu.", needed: "Kan ikke slås fra, fordi det bruges af: {x}", failed: "Det lykkedes ikke: {x}" },
     ago: { s: "lige nu", m: "{n} min. siden", h: "{n} t. siden", d: "{n} d. siden" },
   },
@@ -263,6 +274,17 @@ const T = {
       alarmOff: "Stop the alarm", done: "Sent", wakes: "A change is sent to the camera – a battery camera is woken once.",
       kinds: { motion: "Motion", person: "Person", ring: "Rang", pet: "Animal", vehicle: "Vehicle" },
     },
+    bd: { btn: "Boundary", title: "Boundary – {c}", set: "Boundary set", none: "No boundary",
+          intro: "Put the line across the spot where people leave – the end of the drive, say. Then someone is only away once their feet cross it outwards. Without a line everything works as before.",
+          hint: "Drag the points · tap the line for a bend · hold a point to remove it",
+          out: "Out", home: "Home", flip: "Swap out and home", removePt: "Remove point", removed: "Point removed",
+          paths: "Show walks", pathsTxt: "The last 7 days' walks on this camera – only those crossing or coming close to the line.",
+          noPaths: "No walks in the last 7 days yet – they come with the next clips.",
+          summary: "Last 7 days: {o} times out, {i} times in", near: "Close – not across",
+          ptz: "The camera turns (pan-tilt)", ptzTxt: "Draw the line while the camera is in its home position. The picture is kept, and the line moves along when the camera turns.",
+          fresh: "New picture", save: "Save", del: "Delete", delAsk: "Delete the boundary? Home/away then works as before.",
+          saved: "Boundary saved", deleted: "Boundary deleted", dirOut: "out", dirIn: "in", someone: "Someone",
+          crossedOut: "{n} crossed the boundary – out at {t}", crossedIn: "{n} crossed the boundary – home at {t}" },
     err: { no_ha: "Home Assistant isn't connected to the app right now.", needed: "Can't be turned off: it's used by {x}", failed: "That didn't work: {x}" },
     ago: { s: "just now", m: "{n} min ago", h: "{n} h ago", d: "{n} d ago" },
   },
@@ -387,6 +409,7 @@ function camChips(c) {
   if (c.power === "mains") out.push(`<span class="chip">⚡ ${t.mains}</span>`);
   else if (c.battery != null) out.push(`<span class="chip ${c.battery <= 20 ? "low" : ""}">${c.solar ? `☀ ${t.solar}` : t.battery} ${c.battery}%${c.charging ? ` · ${t.charging}` : ""}</span>`);
   if (c.signal != null && c.signal <= 1) out.push(`<span class="chip">${t.signal[c.signal]}</span>`);
+  if (c.boundary) out.push(`<span class="chip bdchip">${t.bd.btn}</span>`);
   return out.join("");
 }
 
@@ -600,6 +623,7 @@ function openVisit(vid, clipIndex = null) {
     <div class="vmeta"><b>${dayLabel(v.start)} ${hhmm(v.start)}</b><div class="muted vpath">${(v.cameras || []).map((c) => esc(c.name)).join(ARROW)}</div>
       <div class="chips" style="margin-top:6px">${visitWho(v)}</div>${v.deleted ? `<div class="muted small">${t.clipDeleted}</div>` : ""}
       ${v.drove ? `<div class="drove">🔑 ${esc(droveText(v.drove))}</div>` : ""}
+      ${typeof bdVisitLines === "function" ? bdVisitLines(v) : ""}
       ${(v.cars || []).length ? `<div class="carbtns">${v.cars.map((c, k) => `<button data-vcar="${k}" data-vid="${esc(v.id)}">${esc(carLabel(c))} · ${t.fixPlate}</button>`).join("")}</div>` : ""}</div>
     ${acts ? `<div class="actions">${acts}</div>` : ""}<div class="actions"><button data-close>${t.close}</button></div></div>`;
   $("#sheet").hidden = false;
@@ -1116,7 +1140,10 @@ function openCam(sn) {
     c.temperature != null ? `<div class="kv"><span>${cs.temperature}</span><span>${esc(c.temperature)} °C</span></div>` : "",
     c.signal != null ? `<div class="kv"><span>${cs.signal}</span><span>${t.signal[c.signal] || c.signal}${c.rssi != null ? ` · ${esc(c.rssi)} dBm` : ""}</span></div>` : "",
   ].join("");
-  $("#sheet").innerHTML = `<div class="panel"><h3>${esc(c.name)}</h3><div class="card">${top}${rows.info}</div>
+  // the boundary line (Grænse): optional - with one, away needs the feet crossing it outwards
+  const bd = `<div class="card bdcard"><div class="row"><div class="grow"><b>${t.bd.btn}</b><div class="muted small">${c.boundary ? t.bd.set : t.bd.none}</div></div>
+      <button class="${c.boundary ? "on" : "primary"}" data-bd="${esc(sn)}">${t.bd.btn}</button></div></div>`;
+  $("#sheet").innerHTML = `<div class="panel"><h3>${esc(c.name)}</h3>${bd}<div class="card">${top}${rows.info}</div>
     ${rows.controls ? `<div class="card">${rows.controls}</div><p class="muted small">${c.power !== "mains" ? cs.wakes : ""}</p>` : ""}
     <div class="actions"><button data-close>${t.close}</button></div></div>`;
   $("#sheet").hidden = false;
@@ -1373,6 +1400,7 @@ document.addEventListener("click", async (ev) => {
     return;
   }
   if (d.cam) { openCam(d.cam); return; }
+  if (d.bd) { openBoundary(d.bd); return; }
   if (d.station) { openStation(d.station); return; }
   if (d.scmd) {
     if (d.scmd === "reboot" && !confirm(t.cs.rebootAsk)) return;

@@ -17,6 +17,14 @@ other goes out. Per person:
 A name that can't be tied to a track gets the visit's direction (the old rule: ring, the cameras' order, the largest
 person's size). Anything unclear, or a name that is only "maybe", never changes anyone's state. Unknown persons get
 nothing. Someone leaving by a door without a camera isn't seen.
+
+The boundary line ("Grænse", optional, drawn per camera on the add-on's page): the visit says which cameras have one
+(visit["boundary"]) and, per track, whether the line could be used on it (bounded) and when its feet crossed it
+(crossed / crossings: {dir: "out"|"in", at}). With a line anywhere in the house, a person is only leaving once their own
+feet crossed it outwards - stepping out of the front door and straight back (the clip ended before the return) is no
+longer away ("no_crossing": nothing changes). Crossing it inwards is arriving. Arriving without crossing (at the door, a
+ring) is arriving as before. When the line's cameras saw the person but the line couldn't be used on any of their frames
+(a turning camera that couldn't be matched), the old rules decide that visit. No line anywhere: everything as before.
 """
 
 from __future__ import annotations
@@ -28,7 +36,7 @@ GROW = 1.3  # the last size over the first: this much bigger is towards the came
 MOVE = 0.12  # the feet (the box's bottom) this share of the picture's height lower: towards the camera (higher: away)
 SIDE = 0.2  # a box last seen at the border this close to the left/right side walked out of the picture sideways
 LEAVE_GRACE_S = 600  # "leaving" counts after 10 minutes without being seen arriving again (or at once: the phone left too)
-CONF = {"ring": 0.95, "order": 0.85, "size": 0.7, "move": 0.6, "both": 0.8}
+CONF = {"ring": 0.95, "order": 0.85, "size": 0.7, "move": 0.6, "both": 0.8, "crossed": 0.95}
 
 
 def _towards_means(role: str) -> str | None:
@@ -190,6 +198,50 @@ def infer(visit: dict[str, Any], roles: dict[str, str]) -> dict[str, Any]:
     return {"direction": None, "how": "unclear", "camera": last, "confidence": 0.0}
 
 
+def _crossings(tracks: list[dict[str, Any]], lines: set) -> list[tuple[float, str, str]]:
+    """Every crossing of the tracks on the cameras with a line: [(at, "out"|"in", sn)], oldest first."""
+    out = []
+    for t in tracks or []:
+        if t.get("sn") not in lines:
+            continue
+        for c in t.get("crossings") or ([t["crossed"]] if t.get("crossed") else []):
+            if (c or {}).get("dir") in ("out", "in"):
+                out.append((c.get("at") or t.get("last") or 0, c["dir"], t.get("sn")))
+    return sorted(out, key=lambda x: x[0])
+
+
+def boundary(visit: dict[str, Any], tracks: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The boundary line on this visit for these tracks: None - no line in the house, or the line's cameras saw the tracks but
+    the line couldn't be used on any of them (the old rules then); else {dir: "out"|"in"|None (no crossing), at, camera}."""
+    lines = set(visit.get("boundary") or [])
+    if not lines:
+        return None
+    on_line = [t for t in tracks or [] if t.get("sn") in lines]
+    if on_line and not any(t.get("bounded") for t in on_line):
+        return None  # (seen there, but no frame the line could be placed on)
+    names = {c.get("sn"): c.get("name") or c.get("sn") for c in visit.get("cameras") or []}
+    cr = _crossings(tracks, lines)
+    if not cr:
+        return {"dir": None, "at": None, "camera": None}
+    at, d, sn = cr[-1]
+    return {"dir": d, "at": at, "camera": names.get(sn) or sn}
+
+
+def _bounded(info: dict[str, Any], b: dict[str, Any] | None, own: bool) -> dict[str, Any]:
+    """A direction with the boundary line taken into account. Own tracks: their last crossing decides (out: leaving, in:
+    arriving); no crossing makes a leaving nothing. Not their own (an untied name): a leaving needs someone's crossing out."""
+    if not b:
+        return info
+    crossed = {"dir": b["dir"], "at": b["at"], "camera": b["camera"]} if b["dir"] else None
+    if own and b["dir"] == "out":
+        return {**info, "direction": "leaving", "how": "crossed", "camera": b["camera"], "confidence": CONF["crossed"], "crossed": crossed}
+    if own and b["dir"] == "in":
+        return {**info, "direction": "arriving", "how": "crossed", "camera": b["camera"], "confidence": CONF["crossed"], "crossed": crossed}
+    if info.get("direction") == "leaving" and b["dir"] != "out":
+        return {**info, "direction": None, "how": "no_crossing", "confidence": 0.0}
+    return {**info, **({"crossed": crossed} if crossed else {})}
+
+
 def person_info(visit: dict[str, Any], roles: dict[str, str], name: str, visit_info: dict[str, Any] | None = None) -> dict[str, Any]:
     """One named person's direction on this visit: their own tracks, else (no track tied to the name) the visit's."""
     names = {c.get("sn"): c.get("name") or c.get("sn") for c in visit.get("cameras") or []}
@@ -205,14 +257,16 @@ def person_info(visit: dict[str, Any], roles: dict[str, str], name: str, visit_i
     at = max((t.get("last") or 0 for t in own), default=0) or visit.get("end") or visit.get("start")
     vi = {**vi, "at": at}
     if not own:
-        return {**vi, "tied": False}
-    d = {**person_direction(own, roles, names), "tied": True, "at": at}
+        return {**_bounded(vi, boundary(visit, tracks), False), "tied": False}
+    b = boundary(visit, own)
+    d = _bounded({**person_direction(own, roles, names), "tied": True, "at": at}, b, True)
     if visit.get("rang") and d["direction"] != "leaving":
         return {**d, "direction": "arriving", "how": "ring", "confidence": CONF["ring"]}
     if d["direction"] == "leaving" and _maybe_back(tracks, own, roles, name):
         return {**d, "direction": None, "how": "maybe_back", "confidence": 0.0}
-    if not d["direction"] and d["how"] != "out_and_back" and alone and vi.get("direction"):
-        return {**vi, "tied": True, "cues": d.get("cues")}  # (alone, own tracks unclear: the cameras' order still says it)
+    if not d["direction"] and d["how"] not in ("out_and_back", "no_crossing") and alone and vi.get("direction"):
+        # (alone, own tracks unclear: the cameras' order still says it - the line too)
+        return {**_bounded(vi, b, True), "tied": True, "cues": d.get("cues")}
     return d
 
 

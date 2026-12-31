@@ -11,6 +11,7 @@ const { EventEmitter } = require("node:events");
 const { labelsOf, ORDER } = require("./labels");
 const { wentIn } = require("./tracks");
 const { trackVerdict } = require("./across");
+const geo = require("../ui/boundary-geo");
 
 // a person track -> its body print {p, area, sn} (OSNet-AIN, pipeline trackLooks): in memory only, never in visits.json
 // (a split moves the track objects, the prints go with them; after a restart: none - an unnamed track is then "unsure")
@@ -92,9 +93,10 @@ function boxIou(a, b) {
  * name of the face found on it (the face's person box is one of the track's boxes: same clip, same second, overlapping).
  * A name once tied stays on the track (the faces are in memory only - after a restart the visit keeps it).
  */
-function personTracksView(v, spots) {
+function personTracksView(v, spots, bounds = null) {
   const out = [];
   for (const c of v.ptracks || []) {
+    const line = bounds && bounds.get ? bounds.get(c.sn) : null;
     for (const t of c.tracks) {
       const hit = (spots || []).find((s) => s.file && s.file.startsWith(`${c.clip}-`) &&
         t.path.some((p) => Math.abs(p.t - s.t) < 0.13 && boxIou(p.box, s.box) > 0.5));
@@ -104,7 +106,7 @@ function personTracksView(v, spots) {
                  t: p.map((x) => x.t), areas: p.map((x) => r4((x.box[2] - x.box[0]) * (x.box[3] - x.box[1]))),
                  centers: p.map((x) => [r4((x.box[1] + x.box[3]) / 2), r4((x.box[0] + x.box[2]) / 2)]),
                  bottoms: p.map((x) => r4(x.box[2])), edges: p.map((x) => atEdge(x.box)),
-                 edge_start: atEdge(p[0].box), edge_end: atEdge(p[p.length - 1].box), _src: t });
+                 edge_start: atEdge(p[0].box), edge_end: atEdge(p[p.length - 1].box), ...boundaryOf(line, p, at), _src: t });
     }
   }
   // an unnamed track against each named person's own tracks (body and clothes, across.js trackVerdict): "same" for one
@@ -121,6 +123,21 @@ function personTracksView(v, spots) {
     if (same.length === 1) x.like = same[0].name;
   }
   return out.sort((a, b) => a.first - b.first);
+}
+
+/**
+ * A track against its camera's boundary line (boundary.js): bounded - the line could be used on at least two of its frames
+ * (a camera that turns: only frames matched surely, never a track from before the line could be placed); crossed - the
+ * last time its feet crossed the line ({dir: "out"|"in", at}), with every crossing and the feet (the visit's small drawing).
+ */
+function boundaryOf(line, p, at) {
+  if (!line) return {};
+  if (line.ptz && !p.some((x) => x.off !== undefined)) return { bounded: false };
+  const feet = geo.feetOf(p, line);
+  if (feet.filter(Boolean).length < 2) return { bounded: false };
+  const cr = geo.crossings(feet, line).map((c) => ({ dir: c.dir, at: at(p[c.i].t) }));
+  if (!cr.length) return { bounded: true };
+  return { bounded: true, crossed: cr[cr.length - 1], crossings: cr, feet: feet.map((f) => (f ? [Math.round(f[0] * 1e3) / 1e3, Math.round(f[1] * 1e3) / 1e3] : null)) };
 }
 
 /**
@@ -288,7 +305,9 @@ class Visits extends EventEmitter {
     if (clip && Array.isArray(result.people) && result.people.some((t) => t.path && t.path.length > 1)) {
       v.ptracks = (v.ptracks || []).filter((c) => c.clip !== clip.id);
       v.ptracks.push({ sn, clip: clip.id, start: clip.start || v.start,
-                       tracks: result.people.filter((t) => t.path && t.path.length > 1).map((t) => ({ path: t.path.map((p) => ({ t: p.t, box: p.box.map(r4) })) })) });
+                       // (off: the view's shift on that frame, a camera with a boundary line - boundary.js)
+                       tracks: result.people.filter((t) => t.path && t.path.length > 1).map((t) => ({ path: t.path.map((p) => ({ t: p.t, box: p.box.map(r4),
+                                                                                                                  ...(p.off !== undefined ? { off: p.off } : {}) })) })) });
       v.ptracks = v.ptracks.slice(-8);
     }
     v.detect_ms += result.ms || 0;
@@ -620,7 +639,9 @@ class Visits extends EventEmitter {
              people: v.people ? trimUnknown(v.people, crowdOf(v)).map((p) => ({ ...p })) : null,  // (older visits kept both)
              tracks: (v.tracks || []).map((t) => ({ sn: t.sn, areas: [...t.areas] })),
              // every person followed on every clip, with the name its face got (null: none tied to it) - home/away per person
-             person_tracks: personTracksView(v, this.faceSpots ? this.faceSpots(v.id) : []),
+             person_tracks: personTracksView(v, this.faceSpots ? this.faceSpots(v.id) : [], this.boundaries),
+             // the cameras with a boundary line (Grænse): with one, away needs the feet crossing it outwards (presence.py)
+             ...(this.boundaries ? { boundary: this.boundaries.active() } : {}),
              crowd: crowdOf(v),
              // several persons in one frame (and the animals beside them), a coloured frame round each (red, blue, yellow,
              // green): who is who. kinds: what each box is now (the owner's pick, else the detection's)

@@ -81,6 +81,11 @@ class Runtime {
     this.visits.faceNames = (id) => (this.faces.facesOf ? this.faces.facesOf(id).map((f) => f.name || null) : []);
     this.visits.faceSpots = (id) => (this.faces.spotsOf ? this.faces.spotsOf(id) : []);  // (names on the visit's tracks)
     this.faces.tracksOf = (id) => ((this.visits.raw && this.visits.raw(id)) || {}).ptracks || [];  // (a person's frames voted per track)
+    // the boundary lines (Grænse, optional per camera): kept in /data, used on each clip and told with each visit
+    const { Boundaries } = require("./boundary");
+    this.boundaries = new Boundaries({ dataDir, model: (sn) => (bridge.device(sn) || {}).model });
+    this.visits.boundaries = this.boundaries;
+    this.pipeline.boundaries = this.boundaries;
     const { Hints } = require("./hints");
     this.pipeline.hints = new Hints({ file: dataDir ? require("node:path").join(dataDir, "hints.json") : null });
     // Eufy's own recognised faces on an event (its event list): known people teach the built-in engine (best effort)
@@ -257,7 +262,7 @@ class Runtime {
 
   stop() {
     this.live.stopAll(); this.watchdog.stop(); this.pipeline.stop(); if (this.rtsp) this.rtsp.stop(); this.detector.stop();
-    this.visits.stop(); this.queue.stop();
+    this.visits.stop(); this.queue.stop(); if (this.boundaries) this.boundaries.stop();
   }
 }
 
