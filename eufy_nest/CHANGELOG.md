@@ -6,6 +6,11 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.31.0 – 2026-12-31
+- People are split into "Lives here" and "Guests". Move someone with one tap; everyone starts as living here, and a new name asks which
+- Guests show as "Visit from X" on visits and "(guest)" in notifications, and they never get a home/away tracker. Moving someone to guests removes their tracker; moving them back brings it back
+- Boundary editor: points can be dragged even after resting the finger on them first - before, a short hold deleted the point or stopped the drag. A point is now removed with its ×
+
 ## 0.30.0 – 2026-12-31
 - Boundaries 2.0: several lines per camera, each with its own kind and on/off switch. Your existing line becomes a Home/away line by itself
 - Five kinds: Home/away (as before), Alert (a notification with a picture when someone crosses, optionally only at night), Kids (a notification only when chosen people walk out), Car (a car crossing out or in counts as "drove off" / "came home") and Count (a sensor with today's crossings in and out)
