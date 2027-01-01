@@ -88,6 +88,8 @@ class Api {
       bd.on("lines", (lines) => push("boundary_lines", { lines }));
       bd.on("suggest", (s) => push("boundary_suggest", { suggest: s }));
     }
+    // Natpatrulje: something unusual on a night round - Home Assistant notifies (with "Forkert")
+    if (runtime && runtime.patrol && runtime.patrol.on) runtime.patrol.on("alert", (a) => push("patrol_alert", { alert: a }));
     if (visits) visits.on("visit", (v) => push("visit", { visit: v }));
     if (visits) visits.on("gone", (id) => push("visit_gone", { id }));
     if (queue) queue.on("clip", (c) => push("clip", { clip: c,
@@ -416,6 +418,13 @@ class Api {
         if (prior) noteFix({ corrections: this.faces && this.faces.corrections, visits: this.visits, raw, how: "name_person", prior, to: name || null });
         const view = this.visits.view(raw).group || {};
         return { next, names: [...raw.group.names], kinds: view.kinds || [] };
+      }
+      case "fix": {
+        // a notification's "Det var forkert" button (fixes.js): {visit, what: not|parked|animal|line, name, i, line, at}
+        const rt = { visits: this.visits, faces: this.faces || {}, store: this.store, pipeline: this.pipeline, animals: this.pipeline && this.pipeline.animals,
+                     voices: this.voices || null, patrol: this.runtime ? this.runtime.patrol : null };
+        return require("./fixes").fix(rt, this, { visit: String(msg.visit || ""), what: String(msg.what || ""), name: msg.name ? String(msg.name).slice(0, 60) : null,
+                                                  i: Number(msg.i) || 0, line: msg.line ? String(msg.line) : null, at: Number(msg.at) || 0 });
       }
       case "set_property": {
         // a camera or HomeBase setting from Home Assistant (its switches, choices, numbers)

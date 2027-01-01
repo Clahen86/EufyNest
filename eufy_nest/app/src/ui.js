@@ -124,6 +124,12 @@ class Ui {
       // Grænser: every line (each camera's), the automatic parts' switches and the one-time suggestion waiting
       lines: rt.boundaries ? rt.boundaries.list() : [], lines_auto: rt.boundaries ? rt.boundaries.auto() : null,
       lines_suggest: rt.boundaries ? rt.boundaries.pending() : null,
+      // Ignorer områder: every mask, the suggestion's switch and the suggestion waiting
+      masks: rt.masks ? rt.masks.list() : [], masks_auto: rt.masks ? rt.masks.auto() : null, masks_suggest: rt.masks ? rt.masks.pending() : null,
+      // Stemme: on/off, each person's voice prints, whether the models are in the image
+      voice: rt.voices ? { ...rt.voices.summary(), ready: !!(rt.detector && rt.detector.voiceReady && rt.detector.voiceReady()) } : null,
+      // Natpatrulje: its settings, the cameras that turn, the last round
+      patrol: rt.patrol ? rt.patrol.summary() : null,
     };
   }
 
@@ -166,6 +172,7 @@ class Ui {
     if (up && req.method === "POST") return this._photoChoose(decodeURIComponent(up[1]), await json(req), res);
     // the boundary line (Grænse): its picture, the line and the persons' paths of the last 7 days; saved and deleted here
     if (p === "/api/lines" || p.startsWith("/api/lines/")) return this._lines(p.slice("/api/lines".length), req, res);
+    if (p === "/api/masks" || p.startsWith("/api/masks/")) return this._masks(p.slice("/api/masks".length), req, res);
     let bm = /^\/api\/boundary\/([A-Za-z0-9]{6,32})(\.jpg)?$/.exec(p);
     if (bm) return this._boundary(bm[1], !!bm[2], req, res, url);
     let m = /^\/api\/snapshot\/([^/]+)\.jpg$/.exec(p);
@@ -437,6 +444,51 @@ class Ui {
     send(res, 200, { line: b.line(id) });
   }
 
+  /**
+   * Ignorer områder - the masks (masks.js), drawn on the same picture as the camera's lines (GET /api/boundary/<sn>.jpg):
+   *   GET    /api/masks                {masks, auto, suggest}
+   *   POST   /api/masks                {sn, name, points, enabled, fresh} -> {mask}
+   *   PUT    /api/masks/<id>           what changed -> {mask}
+   *   DELETE /api/masks/<id>
+   *   PUT    /api/masks/auto           {suggest} -> {auto}
+   *   POST   /api/masks/suggestion     {answer: "use"|"refuse", points?} -> {mask}
+   */
+  async _masks(rest, req, res) {
+    const { rt, bridge } = this.c;
+    const mk = rt.masks;
+    if (!mk) { send(res, 404, { error: "no masks" }); return; }
+    const body = req.method === "GET" || req.method === "DELETE" ? {} : await json(req).catch(() => null);
+    if (body === null) { send(res, 400, { error: "not json", code: "invalid" }); return; }
+    const fail = (e) => send(res, 400, { error: e.message, code: e.code || "invalid" });
+    if (rest === "" && req.method === "GET") { send(res, 200, { masks: mk.list(), auto: mk.auto(), suggest: mk.pending() }); return; }
+    if (rest === "" && req.method === "POST") {
+      if (!(bridge.devices && bridge.devices.has(String(body.sn || "")))) { send(res, 404, { error: "no such camera" }); return; }
+      let mask;
+      try { mask = mk.create(body); } catch (e) { fail(e); return; }
+      // (the picture it was drawn on kept - a turning camera's frames are placed on it, as for its lines)
+      if (rt.boundaries) await this._keepPicture(mask.sn, !!body.fresh);
+      send(res, 200, { mask });
+      return;
+    }
+    if (rest === "/auto" && req.method === "PUT") { send(res, 200, { auto: mk.setAuto(body) }); return; }
+    if (rest === "/suggestion" && req.method === "POST") {
+      let mask = null;
+      try { mask = mk.answer(body.answer === "use" ? "use" : "refuse", Array.isArray(body.points) ? body.points : null); } catch (e) { fail(e); return; }
+      if (mask && rt.boundaries) await this._keepPicture(mask.sn, false);
+      send(res, 200, { mask });
+      return;
+    }
+    const m = /^\/([a-f0-9]{4,24})$/.exec(rest);
+    if (!m) { send(res, 404, { error: "not found" }); return; }
+    if (req.method === "DELETE") { send(res, mk.delete(m[1]) ? 200 : 404, { ok: true }); return; }
+    if (req.method !== "PUT") { send(res, 405, { error: "method" }); return; }
+    let mask;
+    try { mask = mk.update(m[1], body); } catch (e) { fail(e); return; }
+    if (!mask) { send(res, 404, { error: "no such mask" }); return; }
+    if (body.fresh && rt.boundaries) await this._keepPicture(mask.sn, true);
+    send(res, 200, { mask });
+  }
+
   /** The visit's face picture (what teaching would use) - for the page's "Who is it?". */
   _faceFile(visitId, i = 0) {
     const fs_ = this.c.rt.faces && this.c.rt.faces.facesOf ? this.c.rt.faces.facesOf(visitId) : [];
@@ -496,12 +548,14 @@ class Ui {
         settings.set({ household: s.household.map((n) => (n === args.from ? to : n)),
                        guests: (s.guests || []).map((n) => (n === args.from ? to : n)) });
         if (rt.faces.bank) rt.faces.bank.rename(args.from, to);
+        if (rt.voices) rt.voices.rename(args.from, to);
         api.settingsChanged();
         api.uiAction("rename_person", { from: args.from, to }).catch(() => {});
       } else if (action === "forget_person") {
         const s = settings.get();
         settings.set({ household: s.household.filter((n) => n !== args.name) });
         rt.faces.forget(args.name);
+        if (rt.voices) rt.voices.forget(args.name);
         api.settingsChanged();
         api.uiAction("forget_person", { name: args.name }).catch(() => {});
       } else if (action === "always_live") {
@@ -587,32 +641,30 @@ class Ui {
         if (rt.faces.nearMiss) rt.faces.nearMiss(raw.id, name);  // (a camera whose face just missed them: a little milder)
         result = { added: true };
       } else if (action === "correct") {
-        // "Not <name>?": what this visit taught them is taken back; the right one taught (or nobody: unknown)
-        const raw = rt.visits.raw ? rt.visits.raw(String(args.visit || "")) : null;
-        if (!raw) throw Object.assign(new Error("no such visit"), { code: "no_visit" });
-        const to = args.to ? String(args.to).trim().slice(0, 60) : null;
-        const clips = (raw.clips || []).map((c) => ({ id: c.id, file: rt.store.file(c.id) })).filter((c) => c.file);
-        // (the corrections log: the name taken away and where it came from - before anything changes)
-        const g = rt.faces.faceGuess ? rt.faces.faceGuess(raw.id, args.face ?? null) : null;
-        const prior = args.from ? priorGuess(raw.people, { name: String(args.from), faceSrc: g && g.name === String(args.from) ? g.src : null })
-          : g && g.name ? priorGuess(raw.people, { name: g.name, faceSrc: g.src }) : priorGuess(raw.people, { crowd: raw.crowd || 0 });
-        let out;
-        try {
-          out = await rt.faces.correct(raw.id, String(args.from || ""), to, { bestHits: raw.personHits || [], clipFiles: clips, faceIndex: args.face ?? null });
-        } catch (e) {
-          if (e.code !== "no_face") throw e;
-          out = { removed: rt.faces.bank ? rt.faces.bank.removeFrom(raw.id, String(args.from || "")) : 0, taught: null, named: true };
-        }
-        let people = (raw.people || []).map((p) => (p.name === args.from ? (to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }) : p));
-        if (rt.faces.namedPeople && rt.faces.facesOf && rt.faces.facesOf(raw.id).length) people = rt.faces.namedPeople(raw.id, people.filter((p) => p.name !== args.from), raw.crowd);
-        rt.visits.people(raw.id, people.length ? people : [to ? { name: to, source: "manual", confidence: 1, maybe: false } : { name: null }]);
-        noteFix({ corrections: rt.faces.corrections, visits: rt.visits, raw, how: "correct", prior, to });
-        if (rt.visits.teachable && rt.faces.teachable) rt.visits.teachable(raw.id, rt.faces.teachable(raw.id));
-        const learnt = !!(out.taught && !out.taught.poor);  // (a poor face names the visit but isn't learnt: the gate)
-        result = { removed: out.removed, taught: learnt, ...(out.taught && out.taught.poor ? { poor: true } : {}) };
-        if (rt.pipeline && rt.pipeline.unlearnHints && args.from) rt.pipeline.unlearnHints(raw.id, String(args.from));  // (every clue from this visit)
-        if (to && rt.pipeline && rt.pipeline.learnHints) rt.pipeline.learnHints(raw.id, to);
-        api.uiAction("corrected", { from: args.from || null, to: learnt ? to : null }).catch(() => {});  // (its counts)
+        // "Not <name>?": what this visit taught them is taken back; the right one taught (or nobody: unknown) - fixes.js
+        result = await require("./fixes").correctName(rt, api, args);
+      } else if (action === "fix") {
+        // "Det var forkert" (the same as the notification's buttons): not that person, the car stood parked, no animal, no crossing
+        result = await require("./fixes").fix(rt, api, args);
+      } else if (action === "voice") {
+        // "Stemme" on or off (off keeps what was learnt; "Slet stemme" deletes a person's)
+        if (!rt.voices) throw new Error("no voices");
+        result = { on: rt.voices.setOn(!!args.on) };
+      } else if (action === "patrol") {
+        // Natpatrulje's settings (its own file - like Stemme): on/off, the window, the interval, positions per camera
+        if (!rt.patrol) throw new Error("no night patrol");
+        result = { patrol: rt.patrol.set(args || {}) };
+      } else if (action === "patrol_now") {
+        // "Prøv nu": one round at once (outside the window too) - the skip rules still hold; the result comes with the next state
+        if (!rt.patrol) throw new Error("no night patrol");
+        if (rt.patrol.running) throw Object.assign(new Error("a round is running"), { code: "running" });
+        const sn = String(args.sn || "");
+        if (!rt.patrol._targets().some((c) => c.sn === sn)) throw Object.assign(new Error("pick a position first"), { code: "no_positions" });
+        rt.patrol.round(sn, { force: true }).catch((e) => (rt.log || console.log)(`night patrol: ${e.message}`));
+        result = { started: true };
+      } else if (action === "forget_voice") {
+        if (!rt.voices) throw new Error("no voices");
+        result = { forgotten: rt.voices.forget(String(args.name || "")) };
       } else if (action === "delete_negative") {
         // an "Ikke X?" taken back: that face may become X again
         if (!rt.faces.bank || !rt.faces.bank.removeNegative || !rt.faces.bank.removeNegative(String(args.name || ""), String(args.id || ""))) throw new Error("not found");

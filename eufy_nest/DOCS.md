@@ -112,6 +112,9 @@ into Frigate's config.yml. `eufy_nest.frigate_config` gives the same YAML in Hom
   **OSNet-AIN x1.0** (Kaiyang Zhou's torchreid, MIT; ONNX by mprib/osnet-ain-x1-0-msmt17-onnx) on Let. A household layer learns
   from visits with a sure name.
 - Animals: **DINOv2-small** (Meta, Apache-2.0).
+- Voice ("Stemme", off by default, doorbells only): **Silero VAD v6.3** (Silero Team, MIT) finds the speech and
+  **3D-Speaker CAM++** (Alibaba DAMO Academy, Apache-2.0; trained on VoxCeleb; ONNX from k2-fsa/sherpa-onnx) makes a voice
+  print. The sound is never stored - only the prints.
 - Number plates: **YOLOv9-t 384 plate detector** (open-image-models, MIT) and **fast-plate-ocr cct-s-v2-global** (MIT).
 - Live on the page: **hls.js** (Apache-2.0), only for a camera without WebRTC.
 - RTSP for Frigate: **MediaMTX** (MIT).

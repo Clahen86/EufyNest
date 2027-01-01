@@ -345,3 +345,16 @@ a{color:var(--accent)}
 .kindseg{margin-top:8px}
 .kindseg button{min-height:30px}
 .pcard:has(>.move)>:nth-last-child(2){margin-bottom:6px}
+/* Ignorer områder (masks-ui.js): the area hatched red-grey, the finger's path dashed */
+.mkpoly{pointer-events:none;fill:rgba(255,59,48,.28);stroke:#fff;stroke-width:2.2;vector-effect:non-scaling-stroke;stroke-linejoin:round;filter:drop-shadow(0 0 1.5px rgba(0,0,0,.8))}
+.mkpoly.other{fill:rgba(142,142,147,.3);stroke:rgba(255,255,255,.6);stroke-dasharray:6 5}
+.mkhit{fill:transparent;stroke:transparent;stroke-width:40;stroke-linejoin:round;pointer-events:stroke;cursor:copy}
+.mktrace{pointer-events:none;fill:none;stroke:#fff;stroke-width:3;stroke-dasharray:7 5;stroke-linecap:round;filter:drop-shadow(0 0 1.5px rgba(0,0,0,.8))}
+.mksugpic{margin:8px 0 2px}
+.mkptz{opacity:.85}
+#mkui{position:absolute;inset:0;pointer-events:none}
+#mkui .bdh,#mkui .bdx{pointer-events:auto}
+/* Stemme (voice-ui.js) */
+.vcmic{font-size:.9em}
+.vcrow{align-items:center}
+.vcdel{min-height:44px;padding:0 16px;border-radius:12px}

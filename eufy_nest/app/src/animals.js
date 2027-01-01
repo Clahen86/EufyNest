@@ -103,6 +103,20 @@ class Animals {
     return (this.visits.get(visitId) || []).map((a) => ({ name: a.name, maybe: !!a.maybe, kind: a.name && this.bank[a.name] ? this.bank[a.name].kind : a.species }));
   }
 
+  /** "Ikke et dyr": no animal on this visit at all - each one off it, what the visit taught any name taken back. */
+  dropVisit(visitId) {
+    const list = this.visits.get(visitId) || [];
+    for (const a of list) {
+      const entry = a.name && this.bank[a.name];
+      if (!entry) continue;
+      for (const p of entry.prints.filter((x) => x.visit === visitId)) this._dropPrint(entry, p.id);
+      if (!entry.prints.length) delete this.bank[a.name];
+    }
+    this.visits.delete(visitId);
+    this._save();
+    return list.length > 0;
+  }
+
   cropFile(visitId, i = 0) {
     const a = (this.visits.get(visitId) || [])[i];
     return a && a.crop && this.store ? this.store.file(a.crop, "jpg") : null;

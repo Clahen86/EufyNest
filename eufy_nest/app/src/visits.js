@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const { EventEmitter } = require("node:events");
 const { labelsOf, ORDER } = require("./labels");
 const { wentIn } = require("./tracks");
+const { samePlace } = require("./spots");
 const { trackVerdict } = require("./across");
 const geo = require("../ui/boundary-geo");
 const { PERSON_KINDS } = require("./lines");
@@ -60,8 +61,60 @@ function dedupePeople(people) {
  */
 /** Eufy's own flags for the visit - without "vehicle" when we saw that the car only stood parked. */
 function kindsSeen(v) {
-  const k = v.kinds || [];
-  return v.parked && !(v.best && v.best.car) ? k.filter((x) => x !== "vehicle") : k;
+  let k = v.kinds || [];
+  const best = bestSeen(v);
+  if ((v.parked || v.carFixed) && !best.car) k = k.filter((x) => x !== "vehicle");
+  if (v.notAnimal) k = k.filter((x) => x !== "pet");  // ("Ikke et dyr")
+  // (what was only in an ignored area - masks.js - and never seen elsewhere: Eufy's own flag for it doesn't count either)
+  if (v.masked) k = k.filter((x) => !(MASK_KIND[x] && v.masked.includes(MASK_KIND[x]) && !best[MASK_KIND[x]]));
+  return k;
+}
+const MASK_KIND = { person: "person", vehicle: "car", pet: "animal" };
+
+/**
+ * The visit's clips (and its picture: "pic") whose car is no car of the visit, decided over the whole visit: a clip where
+ * every car stood parked, or one that only kept a car standing where another of the visit's clips saw a car parked (on
+ * the same camera, the same place) - it was never seen moving. A car that surely moved (its box moved, a car line crossed)
+ * always stays, and nothing is hidden on a visit with a car over a car line, a car that drove or Eufy's own "vehicle".
+ * -> Set of clip ids ("pic": the picture)
+ */
+function carsHidden(v) {
+  const out = new Set();
+  // ("Bilen holdt stille": the owner said every car of it stood parked)
+  if (v.carFixed) return new Set([...(v.perClip || []).filter((c) => c.labels && c.labels.car).map((c) => c.clip), ...(v.picCar ? ["pic"] : [])]);
+  if ((v.car_moves || []).length || v.drove || (v.kinds || []).includes("vehicle")) return out;
+  const recs = [...(v.perClip || []).filter((c) => c.carVerdict).map((c) => ({ id: c.clip, sn: c.sn, cv: c.carVerdict })),
+                ...(v.picCar && v.picCar.carVerdict ? [{ id: "pic", sn: v.picCar.sn, cv: v.picCar.carVerdict }] : [])];
+  const near = (a, b) => a.space === b.space || (["line", "raw0"].includes(a.space) && ["line", "raw0"].includes(b.space));
+  for (const r of recs) {
+    const kept = r.cv.kept || [];
+    const stays = kept.some((k) => k.why === "moved" || !recs.some((o) => o !== r && o.sn === r.sn &&
+      (o.cv.parked || []).some((p) => near(p, k) && samePlace(p.place, k.place, !!(p.cut || k.cut)))));
+    if (!stays) out.add(r.id);
+  }
+  return out;
+}
+
+/** The visit's cars (plates read), without those of the clips whose car counts for nothing (carsHidden). */
+function carsOf(v) {
+  if (!(v.cars || []).length) return [];
+  const hidden = carsHidden(v);
+  return hidden.size ? v.cars.filter((c) => !hidden.has(c.clip || "pic")) : v.cars;
+}
+
+/** The visit's best hits with its car only from clips whose car counts (carsHidden). */
+function bestSeen(v) {
+  let best = v.best || {};
+  if (v.notAnimal && best.animal) { best = { ...best }; delete best.animal; }  // ("Ikke et dyr")
+  if (!best.car) return best;
+  const hidden = carsHidden(v);
+  if (!hidden.size) return best;
+  let car = null;
+  for (const c of v.perClip || []) if (!hidden.has(c.clip) && c.labels && c.labels.car && (!car || c.labels.car.area > car.area)) car = c.labels.car;
+  if (v.picCar && v.picCar.car && !hidden.has("pic") && (!car || v.picCar.car.area > car.area)) car = v.picCar.car;
+  const out = { ...best };
+  if (car) out.car = car; else delete out.car;
+  return out;
 }
 
 /**
@@ -69,7 +122,7 @@ function kindsSeen(v) {
  * "person" was the dog (no person left, nobody named), it is no person visit either.
  */
 function labelsSaid(v) {
-  const l = labelsOf(v.best || {}, kindsSeen(v));
+  const l = labelsOf(bestSeen(v), kindsSeen(v));
   const g = v.group;
   if (!g || !g.as) return l;
   const out = new Set(l);
@@ -111,7 +164,7 @@ function personTracksView(v, spots, bounds = null) {
                  centers: p.map((x) => [r4((x.box[1] + x.box[3]) / 2), r4((x.box[0] + x.box[2]) / 2)]),
                  bottoms: p.map((x) => r4(x.box[2])), edges: p.map((x) => atEdge(x.box)),
                  edge_start: atEdge(p[0].box), edge_end: atEdge(p[p.length - 1].box), ...boundaryOf(line, p, at),
-                 ...linesOf(others, ptz, p, at), _src: t });
+                 ...linesOf(others, ptz, p, at, v.lineFixes), _src: t });
     }
   }
   // an unnamed track against each named person's own tracks (body and clothes, across.js trackVerdict): "same" for one
@@ -149,13 +202,15 @@ function boundaryOf(line, p, at) {
  * A track against the camera's other person lines (alert, kids, count): lines - every crossing [{id, kind, dir, at}] in
  * time order (none: left out). Home Assistant notifies from these (lines.py); presence never reads them.
  */
-function linesOf(others, ptz, p, at) {
+function linesOf(others, ptz, p, at, fixes = null) {
   if (!others.length || (ptz && !p.some((x) => x.off !== undefined))) return {};
   const out = [];
+  // (a crossing the owner said was wrong - "Forkert" on its notification: none)
+  const wrong = (id, t) => (fixes || []).some((f) => f.line === id && Math.abs(f.at - t) < 1500);
   for (const l of others) {
     const feet = geo.feetOf(p, l);
     if (feet.filter(Boolean).length < 2) continue;
-    for (const c of geo.crossings(feet, l)) out.push({ id: l.id, kind: l.kind, dir: c.dir, at: at(p[c.i].t) });
+    for (const c of geo.crossings(feet, l)) { const t = at(p[c.i].t); if (!wrong(l.id, t)) out.push({ id: l.id, kind: l.kind, dir: c.dir, at: t }); }
   }
   return out.length ? { lines: out.sort((a, b) => a.at - b.at) } : {};
 }
@@ -335,8 +390,12 @@ class Visits extends EventEmitter {
     if (clip && v.perClip) {
       v.perClip = v.perClip.filter((c) => c.clip !== clip.id);
       v.perClip.push({ clip: clip.id, sn, ms: result.ms || 0, persons: Array.isArray(result.persons) ? result.persons.length : 0,
-                       labels: Object.fromEntries(Object.entries(result.labels || {}).map(([l, h]) => [l, { ...h, sn }])) });
+                       labels: Object.fromEntries(Object.entries(result.labels || {}).map(([l, h]) => [l, { ...h, sn }])),
+                       // (what the clip's cars were taken for - kept or parked, where: the visit decides over all its clips)
+                       ...(result.carVerdict ? { carVerdict: result.carVerdict } : {}) });
     }
+    // (the visit's own picture: its car and verdict, the same way)
+    if (!clip && result.carVerdict) v.picCar = { sn, carVerdict: result.carVerdict, car: result.labels && result.labels.car ? { ...result.labels.car, sn } : null };
     if (result.labels && result.labels.person && result.labels.person.file) v.personHits.push({ ...result.labels.person, sn });
     if (Array.isArray(result.track) && result.track.some((a) => a)) v.tracks.push({ sn, areas: result.track, clip: clip ? clip.id : null });
     // the most people in one frame, on any camera: two cameras seeing the same person are one person, not two (different
@@ -563,7 +622,7 @@ class Visits extends EventEmitter {
     this.n += 1;
     const n = { id: makeId(at, this.n), start: at, end: at, last: at, cameras: [], kinds: [], rang: false, picture: null, clips: [],
                 open: false, best: {}, detected: 0, picture_frame: null, detect_ms: 0, people: null, personHits: [], tracks: [], cars: [],
-                events: [], perClip: [], parked: v.parked };
+                events: [], perClip: [], parked: v.parked, ...(v.masked ? { masked: [...v.masked] } : {}) };
     [v.clips, n.clips] = part(v.clips, (c) => move.has(c.id));
     [v.events, n.events] = part(v.events, (e) => e.at >= at);
     [v.perClip, n.perClip] = part(v.perClip, (c) => move.has(c.clip));
@@ -601,6 +660,14 @@ class Visits extends EventEmitter {
     this.recent.splice(i, 0, n);  // (newest first: the later part just before)
     this.recent.length = Math.min(this.recent.length, this.keep);
     return n;
+  }
+
+  /** Detections of these labels fell in an ignored area (masks.js): Eufy's own flag for them alone makes no visit. */
+  masked(visitId, labels) {
+    const v = this.raw(visitId);
+    if (!v || !Array.isArray(labels) || !labels.length) return;
+    v.masked = [...new Set([...(v.masked || []), ...labels])];
+    this.emit("visit", this.view(v));
   }
 
   /** Only a parked car was seen (pipeline._parkedCar): Eufy's own "vehicle" flag doesn't make it a car visit either. */
@@ -667,7 +734,7 @@ class Visits extends EventEmitter {
              labels: labelsSaid(v),
              detected: v.detected || 0,
              none: (v.detected || 0) > 0 && !labelsSaid(v).length && !v.rang,
-             best: Object.fromEntries(Object.entries(v.best || {}).map(([l, h]) => [l, { sn: h.sn, score: Math.round(h.score * 100) / 100 }])),
+             best: Object.fromEntries(Object.entries(bestSeen(v)).map(([l, h]) => [l, { sn: h.sn, score: Math.round(h.score * 100) / 100 }])),
              detect_ms: v.detect_ms || 0,
              people: v.people ? trimUnknown(v.people, crowdOf(v)).map((p) => ({ ...p })) : null,  // (older visits kept both)
              tracks: (v.tracks || []).map((t) => ({ sn: t.sn, areas: [...t.areas] })),
@@ -680,7 +747,8 @@ class Visits extends EventEmitter {
              // green): who is who. kinds: what each box is now (the owner's pick, else the detection's)
              group: v.group ? { n: v.group.boxes.length, names: [...v.group.names], sn: v.group.sn,
                                 kinds: v.group.boxes.map((_b, i) => kindAt(v.group, i)) } : null,
-             cars: (v.cars || []).map(({ clip: _clip, ...c }) => c),  // (its clip: only for a split)
+             // (its clip: only for a split; a car from a clip whose car counts for nothing - carsHidden - left out)
+             cars: carsOf(v).map(({ clip: _clip, ...c }) => c),
              teachable: !!v.teachable, deleted: !!v.deleted,
              // which face got which name (the faces in order: a name, or null) - for the chips' face pictures and the card
              face_names: this.faceNames ? this.faceNames(v.id) : [],

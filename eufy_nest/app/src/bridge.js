@@ -296,6 +296,41 @@ class Bridge extends EventEmitter {
     return s.quickResponse(d, Number(voiceId));
   }
 
+  /**
+   * What a camera that turns can do (Natpatrulje): pan - turned in steps (station.panAndTilt), presets - Eufy's 4 saved
+   * positions (station.presetPosition 0-3, e.g. T8173). {pan: false, presets: false} for a fixed camera.
+   */
+  ptz(sn) {
+    const d = (this.devices.get(sn) || {}).obj;
+    const can = (c) => { try { return !!d.hasCommand(c); } catch (_e) { return false; } };
+    return d ? { pan: can("devicePanAndTilt"), presets: can("devicePresetPosition") } : { pan: false, presets: false };
+  }
+
+  _turner(sn) {
+    const d = (this.devices.get(sn) || {}).obj;
+    if (!d) throw new Error("no such camera");
+    const s = (this.stationsMap.get(d.getStationSerial()) || {}).obj;
+    if (!s) throw new Error("its station isn't connected");
+    return { d, s };
+  }
+
+  /** The camera to one of Eufy's saved positions (0 = the Eufy app's first - the home position). */
+  async preset(sn, n) {
+    const { d, s } = this._turner(sn);
+    if (!Number.isInteger(n) || n < 0 || n > 3) throw new Error("a preset is 0-3");
+    if (!d.hasCommand("devicePresetPosition")) throw new Error("this camera has no presets");
+    await s.presetPosition(d, n);
+  }
+
+  /** One step of the camera's turn: left, right, up or down (Eufy's PanTiltDirection 1-4). */
+  async pan(sn, dir) {
+    const { d, s } = this._turner(sn);
+    const code = { left: 1, right: 2, up: 3, down: 4 }[dir];
+    if (!code) throw new Error("left, right, up or down");
+    if (!d.hasCommand("devicePanAndTilt")) throw new Error("this camera doesn't turn");
+    await s.panAndTilt(d, code);
+  }
+
   /** The question the watchdog asks: answered by the HomeBase itself. */
   probe(sn, answerMs = 30e3) {
     const s = (this.stationsMap.get(sn) || {}).obj;

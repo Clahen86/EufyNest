@@ -70,7 +70,9 @@ test("a person in a parked car's window beside a real one: a reflection - not a 
 
 test("not a reflection: a driver in a car that drives in, someone in front of the car, or a person alone by the car", async () => {
   // the car arrives: a person in its window is the driver ("who drove" still has someone)
-  const drive = [[[0, 0.9, WALKER]], [[0, 0.9, WALKER]], ...[0, 1, 2, 3].map(() => [[2, 0.8, CAR], [0, 0.7, WINDOW], [0, 0.9, WALKER]])];
+  // (its box moving in while seen: a box that only stood still would be a parked car the camera turned to)
+  const sh = (b, k) => [b[0], b[1] + 0.06 * k, b[2], b[3] + 0.06 * k];
+  const drive = [[[0, 0.9, WALKER]], [[0, 0.9, WALKER]], ...[3, 2, 1, 0].map((k) => [[2, 0.8, sh(CAR, k)], [0, 0.7, sh(WINDOW, k)], [0, 0.9, WALKER]])];
   const d = await clip(drive).detect("c.mp4");
   assert.equal(d.cars[0].motion, "arrived");
   assert.equal(d.persons.length, 2, "the driver counts");

@@ -170,4 +170,18 @@ function movingBoxes(a, b, w, h) {
   return out.sort((p, q) => q.area - p.area);
 }
 
-module.exports = { movingBoxes, isIR, IR_SAT, lightStats, brighten, cropFit, unfit, padTo, frameChange, DARK };
+/**
+ * The mean colour [r, g, b] of a box's middle (its body, away from windows, wheels and the road - as detect's colourOf) in
+ * a small frame `rgb` (w x h, rgb24). -> null without a frame or a box inside it.
+ */
+function meanColour(rgb, w, h, box) {
+  if (!rgb || !box || rgb.length < w * h * 3) return null;
+  const [y0, x0, y1, x1] = box;
+  const ax = Math.max(0, Math.floor((x0 + (x1 - x0) * 0.2) * w)), bx = Math.min(w, Math.ceil((x0 + (x1 - x0) * 0.8) * w));
+  const ay = Math.max(0, Math.floor((y0 + (y1 - y0) * 0.45) * h)), by = Math.min(h, Math.ceil((y0 + (y1 - y0) * 0.75) * h));
+  let r = 0, g = 0, b = 0, n = 0;
+  for (let y = ay; y < by; y += 2) for (let x = ax; x < bx; x += 2) { const k = (y * w + x) * 3; r += rgb[k]; g += rgb[k + 1]; b += rgb[k + 2]; n += 1; }
+  return n ? [r / n, g / n, b / n] : null;
+}
+
+module.exports = { meanColour, movingBoxes, isIR, IR_SAT, lightStats, brighten, cropFit, unfit, padTo, frameChange, DARK };

@@ -41,7 +41,7 @@ test("the plate detector: the car crop letterboxed into 384, its boxes back in t
 
 test("Eufy's watermark and time stamp are never a plate", () => {
   for (const t of ["SECURITY", "eufy", "ECURITY", "SECURIT", "SECUR1T", "SECJR1T", "SECUR1TY"]) assert.ok(watermark(t), t);
-  for (const t of ["AB12345", "CN35001", "SEC123", "XY99999"]) assert.ok(!watermark(t), t);
+  for (const t of ["AB12345", "CD48213", "SEC123", "XY99999"]) assert.ok(!watermark(t), t);
   assert.ok(inStampCorner([0.02, 0.01, 0.2, 0.07]), "the logo, top left");
   assert.ok(inStampCorner([0.7, 0.01, 0.98, 0.06]), "the time, top right");
   assert.ok(!inStampCorner([0.4, 0.6, 0.55, 0.66]), "a plate on a car");

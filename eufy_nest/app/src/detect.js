@@ -15,7 +15,7 @@ const path = require("node:path");
 const detectors = require("./detectors");
 const { frameHits, best, THRESHOLDS, personOrAnimal, largeAnimals, reflections } = require("./labels");
 const { personTracks, followed, viewsOf, carTracks, lowPersons, iou: iouOf } = require("./tracks");
-const { brighten, cropFit, unfit, padTo, frameChange, isIR, movingBoxes } = require("./image");
+const { brighten, cropFit, unfit, padTo, frameChange, isIR, movingBoxes, meanColour } = require("./image");
 // (NanoDet's bands - detectors.js keeps each detector's; YOLOX has its own)
 const { animalLow: ANIMAL_LOW, animalPet: ANIMAL_PET } = detectors.profile("nanodet");
 // persons are read from PERSON_LOW: a box under the usual threshold stays only as part of a person followed through the
@@ -126,11 +126,12 @@ class Detector {
                 animalModel = "/app/model/dinov2_small_q.onnx",
                 reidModel = "/app/model/osnet_ain_x1_0.onnx", strongModel = "/app/model/siglip2_reid_int8.onnx", strongIdleMs = STRONG_IDLE_MS,
                 personLow = PERSON_LOW, yoloxModel = detectors.profile("yolox").file, want = "nanodet",
+                vadModel = "/app/model/silero_vad.onnx", voiceModel = "/app/model/campplus_en_voxceleb.onnx",
                 log = (line) => console.log(line) } = {}) {
     // (want: the object detector asked for - detectors.wanted() by the recognition level, runtime.js; threads: native
     // onnxruntime's threads, 1 on Let and 2 on Normal/Høj - WebAssembly always runs on one)
     Object.assign(this, { model, ffmpeg, threads, maxFrames, dense, limitMs, thresholds, busy, yunet, sface, plateDet, plateOcr, animalModel, reidModel,
-                          strongModel, strongIdleMs, personLow, yoloxModel, want, log });
+                          strongModel, strongIdleMs, personLow, yoloxModel, want, vadModel, voiceModel, log });
     this.wasmOnly = false;  // native onnxruntime crashed a worker once: WebAssembly from then on (until a restart)
     this.strong = null;  // SigLIP2's own process: started on first need, let go when idle (_strongAsk)
     this.strongWait = new Map();
@@ -250,7 +251,7 @@ class Detector {
    * Detect on one clip. -> {labels: {person: {score, frame, area, box}}, frames, ms, skipped?: "busy"|"error", timeout?}
    * Nothing found on any frame: labels {} (the visit may be "ingen" - nothing).
    */
-  async detect(file, { pet = false, align = null } = {}) {
+  async detect(file, { pet = false, align = null, mask = null } = {}) {
     if (this.busy()) {
       this.stats.skipped += 1;
       this.stats.last_skip = "busy";
@@ -292,6 +293,15 @@ class Detector {
       hits.push(h.filter((x) => !(x.label === "animal" && x.score < animalFrom)));
     }
     if (!B) bandsOf(null);  // (no frame read)
+    // "Ignorer områder" (masks.js): a detection in one of the camera's masks is no detection at all - gone before anything
+    // is made of it. A fixed camera's here; a turning camera's below, once each frame's shift is known.
+    const masked = { n: 0, labels: new Set() };
+    const unmask = (list, off) => list.filter((x) => {
+      if (!mask.test(x.box, x.label, off)) return true;
+      masked.n += 1; masked.labels.add(x.label);
+      return false;
+    });
+    if (mask && !mask.ptz) for (let i = 0; i < hits.length; i++) { hits[i] = unmask(hits[i], null); weak[i] = unmask(weak[i], null); }
     const ir = frames.slice(0, hits.length).map((f) => isIR(f) === true);  // (night pictures: no colour, and prints never compared with day ones)
     // the picture's change frame to frame (the camera switching its view), and the low persons kept only when followed
     const changes = hits.map((_h, i) => (i ? frameChange(frames[i - 1], frames[i]) : 0));
@@ -349,7 +359,25 @@ class Detector {
     // the largest: a parked car beside the camera, seen from the side, was the largest and its plate is never visible
     // (the low persons kept left out, as before them: the views - and so the cars' tracks - stay as they were)
     const views = viewsOf(changes, hits.map((h) => h.filter((x) => !(x.label === "person" && x.score < personFull)).map((x) => x.box)));
-    const cars = carTracks(hits.map((h) => h.filter((x) => x.label === "car")), at, views, ir);
+    // a camera with a boundary line (boundary.js): each frame's shift against the picture the line was drawn on (a camera
+    // that turns), only frames with a person or a car - the feet are then placed on that picture, and the cars' boxes too:
+    // a parked car the turning camera slides across its picture stands still there
+    let offs = null;
+    if (typeof align === "function") {
+      // (with masks on a turning camera: an animal's frame is placed too - it may be masked)
+      const want = (x) => x.label === "person" || x.label === "car" || (mask && mask.ptz && x.label === "animal");
+      try { offs = align(frames.slice(0, hits.length), ir, views, W, H, hits.map((h) => h.some(want))); } catch (_e) { offs = null; }
+    }
+    // a turning camera's masks: moved with each frame's shift (unknown shift: that frame isn't masked - never the wrong place)
+    if (mask && mask.ptz) for (let i = 0; i < hits.length; i++) hits[i] = unmask(hits[i], Array.isArray(offs) && Array.isArray(offs[i]) ? offs[i] : null);
+    // the small (far-off) detections left, each with its frame's shift: where a mask may be suggested (masks.js record)
+    const small = [];
+    for (let i = 0; i < hits.length && small.length < 60; i++) {
+      for (const x of hits[i]) if (x.area <= 0.03 && small.length < 60) small.push({ box: x.box, label: x.label, ...(Array.isArray(offs) ? { off: offs[i] ?? null } : {}) });
+    }
+    // (each car's colour in the small frame: the pieces of one parked car joined only at the same colour)
+    const colour = (i, box) => meanColour(frames[i], W, H, box);
+    const cars = carTracks(hits.map((h) => h.filter((x) => x.label === "car")), at, views, ir, { offs, colour });
     // a person in a parked car's window (a passer-by's reflection): not a person - every car box of a car that stood still
     // the whole clip (each frame's own box of it: the same spot as its largest)
     const still = cars.filter((c) => c.motion === "parked");
@@ -394,18 +422,11 @@ class Detector {
     // each person followed through every frame read (4 a second at first): people coming out one after another each get a
     // track of their own, with the second and box where they are largest (tracks.js)
     // (each track marked ir when its largest box is in a night picture: its print is never held against a day one)
-    // a camera with a boundary line (boundary.js): each frame's shift against the picture the line was drawn on (a camera
-    // that turns), only frames with a person - the feet are then placed on that picture
-    let offs = null;
-    if (typeof align === "function") {
-      try { offs = align(frames.slice(0, hits.length), ir, views, W, H, hits.map((h) => h.some((x) => x.label === "person" || x.label === "car"))); } catch (_e) { offs = null; }
-    }
-    // (each car's frames get their shift too: a car line on a turning camera)
-    if (offs) for (const c of cars) if (Array.isArray(c.fi)) c.offs = c.fi.map((i) => (offs[i] === undefined ? null : offs[i]));
     const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at, ir, offs);
     return { labels, frames: hits.length, ms, timeout, track, persons, crowdAnimals, personFrames, carFrames, people, body: bodyCrop(hits, at),
              cars, views: views.some(Boolean) ? views : undefined, ...(lowAnimal ? { lowAnimal } : {}), ...(secondLook ? { secondLook } : {}),
-             ...(ir.some(Boolean) ? { ir } : {}) };
+             ...(ir.some(Boolean) ? { ir } : {}), ...(masked.n ? { masked: { n: masked.n, labels: [...masked.labels] } } : {}),
+             ...(small.length ? { small } : {}) };
   }
 
   /** The house has taught at least one animal (animals.js known()). */
@@ -676,6 +697,29 @@ class Detector {
       if (r.ok) reads.push(...r.reads.filter((x) => !pl.watermark(x.text) && !(x.box && pl.inStampCorner(frameBox(x.box)))).map((x) => ({ text: x.text, conf: x.conf })));
     }
     return reads;
+  }
+
+  /** The models for "Stemme" are in the image (voice.js). */
+  voiceReady() { return fs.existsSync(this.vadModel) && fs.existsSync(this.voiceModel); }
+
+  /**
+   * "Stemme" (voice.js): a clip's sound read by ffmpeg at the lowest priority as 16 kHz mono float - in memory only, never
+   * written anywhere - and sent to the model process: its speech and voice prints. -> {speech_s, voices, vad_ms, spk_ms, ms} | null
+   */
+  async voicePrints(clipFile) {
+    if (!this.voiceReady()) return null;
+    const t0 = Date.now();
+    const pcm = await new Promise((ok) => {
+      const p = execFile(this.ffmpeg, ["-v", "error", "-i", clipFile, "-vn", "-ac", "1", "-ar", "16000", "-t", "90", "-f", "f32le", "pipe:1"],
+                         { encoding: "buffer", maxBuffer: 90 * 16000 * 4 + 4096, timeout: 20e3 }, (err, out) => ok(err || !out || out.length < 16000 * 4 ? null : out));
+      try { os.setPriority(p.pid, 19); } catch (_e) { /* still runs */ }
+    });
+    if (!pcm) return null;
+    await this._start();
+    const r = await this._ask({ cmd: "voice", pcm: pcm.toString("base64"), vad: this.vadModel, spk: this.voiceModel, threads: this.threads }, 60e3);
+    if (!r.ok) return null;
+    return { speech_s: r.speech_s, longest_s: r.longest_s, voices: (r.voices || []).map((v) => ({ ...v, e: Float32Array.from(v.e) })),
+             vad_ms: r.vad_ms, spk_ms: r.spk_ms, ms: Date.now() - t0 };
   }
 
   /**

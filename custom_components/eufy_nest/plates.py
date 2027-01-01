@@ -360,6 +360,26 @@ class Plates:
         return True
 
     @callback
+    def undrove(self, visit_id: str) -> bool:
+        """"Bilen holdt stille": the drive kept for that visit goes - the last driver is the drive before it."""
+        changed = False
+        for car in self.saved.values():
+            drives = car.get("drives") or []
+            keep = [x for x in drives if x.get("visit") != visit_id]
+            if len(keep) == len(drives):
+                continue
+            car["drives"] = keep
+            last = keep[-1] if keep else None
+            if last:
+                car["last_driver"] = {"names": last.get("names"), "maybe": last.get("maybe"), "at": last.get("at")}
+            else:
+                car.pop("last_driver", None)
+            changed = True
+        if changed:
+            self._save()
+        return changed
+
+    @callback
     def moved(self, visit: dict[str, Any]) -> bool:
         """A saved car over a car line (Grænser): when it last drove out (out_at) and came home (home_at)."""
         changed = False

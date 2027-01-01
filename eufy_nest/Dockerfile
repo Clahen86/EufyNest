@@ -93,6 +93,15 @@ ADD --checksum=sha256:c179f8f7f592449c4c1bca4cd124a7538021428c5ffb89afde9503935b
 ADD --checksum=sha256:f11a8fa82c3980f13f563210ddf197346bbd8d1bd0dca364c4ad6c4e39794116 \
     https://huggingface.co/mprib/osnet-ain-x1-0-msmt17-onnx/resolve/306c3dca7875c91a7cbffe48dadc673de73fbb1b/osnet_ain_x1_0_msmt17.onnx \
     /app/model/osnet_ain_x1_0.onnx
+# "Stemme" (voice.js, off by default - doorbells only): Silero VAD v6.3 (MIT; speech or not, 2 MB) and 3D-Speaker's
+# CAM++ speaker model trained on VoxCeleb (Alibaba DAMO, Apache-2.0; the ONNX from sherpa-onnx's release, 28 MB) - a
+# 512-number voice print. Both pinned by their checksum. The sound itself is never kept.
+ADD --checksum=sha256:f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31 \
+    https://github.com/snakers4/silero-vad/raw/63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01/src/silero_vad/data/silero_vad.onnx \
+    /app/model/silero_vad.onnx
+ADD --checksum=sha256:98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5 \
+    https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx \
+    /app/model/campplus_en_voxceleb.onnx
 # Body and clothes, the stronger one (Normal/Høj): SigLIP2 person re-ID, int8 (made in the stage above)
 COPY --from=siglip /q/siglip2_reid_int8.onnx /app/model/siglip2_reid_int8.onnx
 COPY app/package.json ./

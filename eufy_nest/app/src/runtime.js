@@ -87,10 +87,31 @@ class Runtime {
     // the boundary lines (Grænse, optional per camera): kept in /data, used on each clip and told with each visit
     const { Boundaries } = require("./boundary");
     this.boundaries = new Boundaries({ dataDir, model: (sn) => (bridge.device(sn) || {}).model, zone: () => bridge.timeZone || null,
+                                       // (Eufy's own "follows people" switch: the camera turns - the pan-tilt guess)
+                                       tracking: (sn) => { const d = bridge.device(sn) || {}; return !!(d.props && d.props.motionTracking === true); },
                                        roles: () => (this.pipeline.roles ? this.pipeline.roles() : {}),
                                        cams: () => [...(bridge.devices ? bridge.devices.keys() : [])].filter((sn) => (bridge.device(sn) || {}).camera) });
     this.visits.boundaries = this.boundaries;
     this.pipeline.boundaries = this.boundaries;
+    // "Ignorer områder" (masks, optional per camera): kept in /data; drawn on the same picture as the lines (a turning
+    // camera's masks move with its view the same way) - its picture stays while a mask is there
+    const { Masks } = require("./masks");
+    this.masks = new Masks({ dataDir, ptz: (sn) => this.boundaries.ptzOf(sn),
+                             day: (ms) => require("./lines").dayOf(ms, bridge.timeZone || null) });
+    this.boundaries.alsoUses = (sn) => this.masks.has(sn);
+    this.pipeline.masks = this.masks;
+    // "Stemme" (off by default): doorbells' voices as a weak extra clue - prints only, kept in /data (voice.js)
+    const { Voices } = require("./voice");
+    this.voices = new Voices({ dataDir, now: () => this.pipeline.now(), day: (ms) => require("./lines").dayOf(ms, bridge.timeZone || null) });
+    this.pipeline.voices = this.voices;
+    this.pipeline.isBell = (sn) => !!(bridge.device(sn) || {}).doorbell;
+    // where cars stand parked (kept in /data: a restart no longer forgets the household's parking places)
+    const { Spots } = require("./spots");
+    const { dayOf } = require("./lines");
+    this.pipeline.spots = new Spots({ file: dataDir ? path.join(dataDir, "car_spots.json") : null, now: () => this.pipeline.now(),
+                                      day: (ms) => dayOf(ms, bridge.timeZone || null) });
+    // "Natpatrulje" (off by default): a turning camera's night rounds - kept in /data (patrol.js)
+    this._patrolMake(dataDir);
     const { Hints } = require("./hints");
     this.pipeline.hints = new Hints({ file: dataDir ? require("node:path").join(dataDir, "hints.json") : null });
     // Eufy's own recognised faces on an event (its event list): known people teach the built-in engine (best effort)
@@ -108,6 +129,64 @@ class Runtime {
   }
 
   get detectOn() { return !!(this.s.clips && this.s.detect); }
+
+  /** Natpatrulje (patrol.js): the bridge's turns, pictures from the stream, the normal detection on each look. */
+  _patrolMake(dataDir) {
+    const { Patrol, StreamEyes } = require("./patrol");
+    const bridge = this.bridge;
+    const dir = dataDir ? path.join(dataDir, "patrol") : null;
+    if (dir) { try { fs.mkdirSync(dir, { recursive: true }); } catch (_e) { /* tried at the first round */ } }
+    this.everyoneHome = () => null;  // (main.js: from the integration's trackers)
+    this.patrol = new Patrol({
+      file: dataDir ? path.join(dataDir, "patrol.json") : null, zone: () => bridge.timeZone || null, log: this.log,
+      cams: () => [...(bridge.devices ? bridge.devices.keys() : [])].map((sn) => bridge.device(sn)).filter((d) => d && d.camera)
+        .map((d) => ({ sn: d.sn, name: d.name, battery: Number.isFinite(d.battery) ? d.battery : null, power: d.power || null,
+                       ptz: bridge.ptz ? bridge.ptz(d.sn) : { pan: false, presets: false } }))
+        .filter((c) => c.ptz.pan || c.ptz.presets),
+      // never while a visit is open, the camera streams or records (an event running, its clip being fetched), without detection
+      busy: (sn, { patrol = false } = {}) => {
+        if (this.visits.open) return "visit";
+        if (patrol) return null;  // (during a round: the stream is the round's own)
+        if (!this.detectOn) return "detect_off";
+        if (this.live.runs && this.live.runs.has(sn)) return "live";
+        if ((this.pipeline.active && this.pipeline.active.has(sn)) || (this.queue.current && this.queue.current.sn === sn)) return "recording";
+        return null;
+      },
+      home: () => this.everyoneHome(),
+      household: () => this.s.household || [],
+      move: { preset: (sn, n) => bridge.preset(sn, n), pan: (sn, d) => bridge.pan(sn, d) },
+      eyes: new StreamEyes({ live: this.live, dir: dir || require("node:os").tmpdir() }),
+      look: (sn, file, info) => this._patrolLook(sn, file, info),
+      spots: (sn) => (this.pipeline.spots ? this.pipeline.spots.list(sn) : []),
+      keep: (file, id) => {
+        const dst = this.store.file(id, "jpg");
+        try { fs.copyFileSync(file, dst); return id; } catch (_e) { return null; }
+      },
+    });
+  }
+
+  /** One look of a round: the detection (masks, the camera's shift from home), and a face read where a person is. */
+  async _patrolLook(sn, file, { id, i }) {
+    if (!this.detectOn) return { ok: false };
+    const align = this.boundaries ? this.boundaries.aligner(sn) : null;
+    const mask = this.masks ? this.masks.tester(sn) : null;
+    const res = await this.detector.detect(file, { ...(align ? { align } : {}), ...(mask ? { mask } : {}) });
+    if (!res || res.skipped) return { ok: false };
+    const labels = res.labels || {};
+    const persons = (Array.isArray(res.persons) && res.persons.length ? res.persons : labels.person ? [labels.person] : []).map((p) => ({ box: p.box }));
+    if (persons.length && this.faces && this.faces.fromClip) {
+      // (the faces found under this look's own key - never a visit's; the names given to the largest persons first)
+      const key = `${id}-${i}`;
+      try {
+        await this.faces.fromClip(key, sn, file, key);
+        const named = (this.faces.people(key) || []).filter((p) => p && p.name);
+        named.slice(0, persons.length).forEach((p, k) => { persons[k].name = p.name; persons[k].maybe = !!p.maybe; });
+      } catch (_e) { /* no face: a stranger until known */ }
+    }
+    const cars = (res.cars || []).map((c) => ({ box: c.box, place: c.place || null, space: c.space || `raw${c.view || 0}`,
+                                           cut: require("./tracks").cutSides(c.box).some(Boolean) }));
+    return { ok: true, persons, cars };
+  }
 
   /** What the add-on can do now - for the integration (it offers only what works). */
   /**
@@ -267,7 +346,7 @@ class Runtime {
 
   stop() {
     this.live.stopAll(); this.watchdog.stop(); this.pipeline.stop(); if (this.rtsp) this.rtsp.stop(); this.detector.stop();
-    this.visits.stop(); this.queue.stop(); if (this.faces && this.faces.stop) this.faces.stop(); if (this.boundaries) this.boundaries.stop();
+    this.visits.stop(); this.queue.stop(); if (this.faces && this.faces.stop) this.faces.stop(); if (this.boundaries) this.boundaries.stop(); if (this.masks) this.masks.stop(); if (this.voices) this.voices.stop(); if (this.patrol) this.patrol.stop();
   }
 }
 

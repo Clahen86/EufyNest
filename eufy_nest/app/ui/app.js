@@ -455,7 +455,7 @@ function visitWho(v) {
     if (gst.length) tags.push(guestChip(gst));
     for (const p of people.filter((x) => !x.name || x.maybe)) tags.push(p.name ? `<span class="tag warn">${p.source === "hints" ? t.likely : t.maybe} ${esc(p.name)}${whyText(p)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
   } else if (people && people.length) {
-    for (const p of people) tags.push(p.name && !p.maybe && G.has(p.name) ? guestChip([p.name]) : p.name ? `<span class="tag ${p.maybe ? "warn" : ""}">${p.maybe ? "" : face(p.name)}${p.maybe ? `${p.source === "hints" ? t.likely : t.maybe} ` : ""}${esc(p.name)}${whyText(p)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
+    for (const p of people) tags.push(p.name && !p.maybe && G.has(p.name) ? guestChip([p.name]) : p.name ? `<span class="tag ${p.maybe ? "warn" : ""}">${p.maybe ? "" : face(p.name)}${p.maybe ? `${p.source === "hints" ? t.likely : t.maybe} ` : ""}${esc(p.name)}${p.voice ? ' <span class="vcmic" title="🎤">🎤</span>' : ""}${whyText(p)}</span>` : `<span class="tag warn">${t.unknown}</span>`);
   } else if (labels.has("person")) tags.push(`<span class="tag">${t.person}</span>`);
   for (const c of v.cars || []) tags.push(`<span class="tag">${c.name ? esc(c.name) : !c.plate ? `${t.carUnknown}${c.colour && t.colours[c.colour] ? ` (${t.colours[c.colour]})` : ""}` : t.car}</span>`);
   if (labels.has("car") && !(v.cars || []).length) tags.push(`<span class="tag">${t.car}</span>`);
@@ -929,6 +929,9 @@ function pageSettings() {
       <div class="switch mid"><div class="txt"><b>${t.s.maxMb}</b></div><select data-num="clip_max_mb" style="width:auto">${[250, 500, 1000, 2000].map((m) => `<option value="${m}" ${s.clip_max_mb === m ? "selected" : ""}>${m >= 1000 ? `${m / 1000} GB` : `${m} MB`}</option>`).join("")}</select></div>
     </div>
     ${typeof bdSection === "function" ? bdSection() : ""}
+    ${typeof mkSection === "function" ? mkSection() : ""}
+    ${typeof vcSection === "function" ? vcSection() : ""}
+    ${typeof ptSection === "function" ? ptSection() : ""}
     <h2>${t.s.cams}</h2><div class="card">${camRows || `<div class="muted">${t.noCams}</div>`}${stationRows}
       ${S.cameras.some((c) => c.power === "mains") ? `<p class="muted small" style="margin-bottom:0">${t.s.alwaysLiveTxt}</p>` : ""}</div>
     <h2>${t.s.adv}</h2><div class="card">
@@ -1095,6 +1098,7 @@ function closeSheet() {
   clearInterval(openLive.timer);
   if (liveSession) { liveSession.stop(); liveSession = null; }  // (stopped at once - the camera goes back to sleep)
   if (typeof bdClosed === "function") bdClosed();  // (the boundary editor: its playback stopped)
+  if (typeof mkClosed === "function") mkClosed();  // (the masks editor)
   $("#sheet").hidden = true;
   $("#sheet").innerHTML = "";
   guideOpen = false;

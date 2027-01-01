@@ -82,8 +82,9 @@ test("every car followed within its view: the parked car shrinking at the switch
   // without the view switch, the old reading of the same boxes: it "left"
   const { carMotion } = require("../src/tracks");
   assert.equal(carMotion(hits.map((h) => h[0].box)), "left");
-  // a car really driving off within one view still leaves
-  const going = carTracks([[far], [far], [far], [], [], []], at, [0, 0, 0, 0, 0, 0]);
+  // a car really driving off within one view (its box moving while seen) still leaves
+  const go = (k) => ({ ...far, box: [far.box[0], far.box[1] + 0.1 * k, far.box[2], far.box[3] + 0.1 * k] });
+  const going = carTracks([[go(0)], [go(1)], [go(2)], [], [], []], at, [0, 0, 0, 0, 0, 0]);
   assert.equal(going[0].motion, "left");
   assert.equal(going[0].gone, 2);
 });

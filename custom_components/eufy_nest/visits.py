@@ -215,6 +215,8 @@ class Notifier:
         self.unknown_animal = False  # an animal nobody has named notifies too (animals_notify_unknown)
         self.guests: set[str] = set()  # the household's guests: marked "(gæst)" in the notification
         self.quick_for = None  # async visit -> a ring's quick-response buttons (the doorbell's own answers)
+        self.fix_for = None  # (visit, room) -> "Ikke Anna" / "Bilen holdt stille" / "Ikke et dyr" (fix.py): where it was sure
+        self.notes: dict[str, str] = {}  # visit -> a line kept under its text in later updates ("Rettet ✓ – ikke Anna")
         self._last: dict[str, dict[str, Any]] = {}  # visit -> the last notification's data (to replace it)
         self._pending: dict[str, Any] = {}
         self._sent: dict[str, tuple] = {}
@@ -345,6 +347,10 @@ class Notifier:
             msg += f"\n{ask_text(visit, self.hass.config.language)}"  # (the buttons hold just the names: room for them)
             if group_next(visit) is not None:
                 data["image"] = signed(self.hass, visit_path("group", vid))  # a coloured frame round each person
+        if vid in self.notes:
+            msg += f"\n{self.notes[vid]}"  # (a correction made from the notification stays said when it is updated)
+        if self.fix_for and len(data.get("actions") or []) < 3 and (fixes := self.fix_for(visit, 3 - len(data.get("actions") or []))):
+            data["actions"] = [*(data.get("actions") or []), *fixes]  # "Det var forkert" in the room that is left (Android: 3)
         self._last[vid] = {"title": t["title"], "message": msg, "data": data}
         if len(self._last) > 50:
             self._last.pop(next(iter(self._last)))

@@ -87,9 +87,13 @@ test("cars are tracked without gaps: a parked car NanoDet only now and then sees
   const hits = at.map((_t, i) => (i === 0 || i === 2 ? [{ box: car, area: 0.37, score: 0.57 }] : []));
   const cars = T.carTracks(hits, at, null);
   assert.ok(!cars.some((c) => c.motion === "left"), JSON.stringify(cars.map((c) => c.motion)));
-  // a car really driving off (there, then gone for good): still "left"
-  const off = T.carTracks([0, 1, 2, 3, 4, 5].map((i) => (i < 2 ? [{ box: car, area: 0.16, score: 0.8 }] : [])), [0, 1, 2, 3, 4, 5], null);
+  // a car really driving off (moving while seen, then gone for good): still "left"
+  const mv = (k) => [car[0], car[1] + 0.08 * k, car[2], car[3] + 0.08 * k];
+  const off = T.carTracks([0, 1, 2, 3, 4, 5].map((i) => (i < 3 ? [{ box: mv(i), area: 0.16, score: 0.8 }] : [])), [0, 1, 2, 3, 4, 5], null);
   assert.equal(off[0].motion, "left");
+  // the same box twice, then gone (the camera turned away, a person stepped in front): it stood still - parked
+  const still = T.carTracks([0, 1, 2, 3, 4, 5].map((i) => (i < 2 ? [{ box: car, area: 0.16, score: 0.8 }] : [])), [0, 1, 2, 3, 4, 5], null);
+  assert.equal(still[0].motion, "parked");
 });
 
 // ---- 5: a short track inside another person's ------------------------------------------------------------------

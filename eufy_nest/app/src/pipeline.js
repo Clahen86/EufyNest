@@ -10,6 +10,7 @@ const { aggregate, snapToSaved } = require("./plates");
 const { REID_MODEL } = require("./hints");
 const { countAcross, clipPeople, ONE_CLIP, ONE_CLIP_STRONG } = require("./across");
 const { crowdOf, trackNames, FACE_SOURCES } = require("./visits");
+const { Spots } = require("./spots");
 
 const MAX_EVENT_MS = 60e3;
 const PLATE_CARS = 3;    // the cars of one clip whose plates are tried, largest first
@@ -58,14 +59,21 @@ class Pipeline {
     this._persons = new Map();    // visit -> the most persons seen at once on any of its clips
     this._seen = new Map();       // visit -> [{sn, n, looks}]: the persons of each clip's fullest frame (across.js)
     this._placed = new Map();     // visit -> how Eufy's name was placed (logged once per change)
-    this._spots = new Map();      // camera -> [{box, at}]: where a car stands parked (memory only, a day)
+    this.spots = new Spots({ now: () => this.now() });  // where cars stand parked, per camera (spots.js - the runtime gives one kept in /data)
     this.reidOn = null;           // () -> body and clothes (re-ID) on (recognition level)
     this.strongOn = null;         // () -> the stronger body print (SigLIP2) on (recognition Normal/Høj, never Let)
     this.highOn = null;           // () -> Høj: SigLIP2 also for the people of one clip (clipPeople) and the walk back (trackVerdict)
     this.detectOn = () => !!this.detector;  // (the runtime says when detection is on)
     bridge.on("snapshot", (sn) => { this.visits.picture(sn); this._keepPicture(); });
     // (a closed visit: split once everyone has heard this change - never told out of order)
-    visits.on("visit", (v) => { if (v.open) this._keepPicture(v); else if (this.roles) queueMicrotask(() => this._split(v.id)); });
+    visits.on("visit", (v) => {
+      if (v.open) { this._keepPicture(v); return; }
+      if (this.roles) queueMicrotask(() => this._split(v.id));
+      if (this.voices) queueMicrotask(() => this._voiceClosed(v.id));
+    });
+    this.voices = null;           // Voices ("Stemme", voice.js - the runtime sets it; off by default)
+    this.isBell = () => false;    // sn -> a doorbell (the only cameras whose sound carries speech)
+    this._voiced = new Set();     // visits whose close was heard by the voices
     this.roles = null;            // () -> sn -> door | outside_in | outside_out | none (the runtime sets it): where a visit splits
     this._analysing = new Set();  // visits with a clip in the detection right now (never split then)
     if (queue) queue.on("clip", (c) => { if (c.visit) visits.clip(c.visit, { id: c.id, sn: c.sn, seconds: c.seconds, bytes: c.bytes, start: c.start, rec_start: c.rec_start }); });
@@ -167,58 +175,97 @@ class Pipeline {
    * A car that only stands parked: it stood still the whole clip, or it stands where a car stood parked before on this
    * camera (a picture, or a clip too short to tell). Not the visit's car, and its plate isn't read again - someone walking
    * past the drive gave "Bo / Familiebilen" every time. A car that drives in or out still counts (and frees its spot).
+   * (Only results without detect's `cars` come here - every detection has them now.)
    */
   _parkedCar(sn, res, still) {
     const car = res && res.labels && res.labels.car;
     if (!car || !car.box) return false;
     if (Array.isArray(res.cars) && res.cars.length) return this._parkedCars(sn, res, still);
-    const { carMotion, iou } = require("./tracks");
-    const now = this.now();
-    const spots = (this._spots.get(sn) || []).filter((x) => now - x.at < 24 * 3600e3);
-    const here = spots.find((x) => iou(x.box, car.box) > 0.6);
+    const { carMotion } = require("./tracks");
+    const here = this.spots.find(sn, car.box, "raw0");
     const motion = still ? null : carMotion(res.carFrames);
     if (motion === "left" || motion === "arrived") {
-      this._spots.set(sn, spots.filter((x) => x !== here));
+      this.spots.moved(sn, here);
       return false;
     }
     const parked = motion === "parked" || (!motion && !!here);
-    if (parked) {
-      if (here) here.at = now; else spots.push({ box: [...car.box], at: now });
-      this._spots.set(sn, spots.slice(-4));
-    }
+    if (parked) this.spots.seen(sn, car.box, "raw0", { sure: motion === "parked" });
     return parked;
+  }
+
+  /** The spaces a car's box `space` compares with on this camera (spots.js): a fixed camera's line is drawn on its first view. */
+  _spacesOf(space, ptz, still) {
+    if (!ptz && (space === "line" || space === "raw0")) return ["line", "raw0"];
+    if (ptz && still) return [space, "line"];  // (a still picture: the camera at rest, at its home position)
+    return [space];
+  }
+
+  /** The cars of a clip crossing one of the camera's car lines (Grænser) - a car that crossed one surely moved. -> Set */
+  _lineCrossers(sn, cars) {
+    const out = new Set();
+    const lines = this.boundaries && this.boundaries.linesOf ? this.boundaries.linesOf(sn, new Set(["car"])) : [];
+    if (!lines.length) return out;
+    const { carCrossings } = require("./lines");
+    const ptz = this.boundaries.ptzOf(sn);
+    for (const c of cars) {
+      if (ptz && !Array.isArray(c.offs)) continue;
+      if (lines.some((l) => carCrossings(c, l, 0).length)) out.add(c);
+    }
+    return out;
   }
 
   /**
    * The same for every car of a clip (detect's `cars`), each judged within its own view of the camera - the camera
-   * switching from close to wide made a parked car's box shrink, read as "left" (a false "drove"). Spots are kept per
-   * view: the parked car's box in each view is its own spot. The parked cars leave `res.cars`; when the largest car was
-   * one of them, the largest car still there becomes the visit's car. -> true when every car only stood parked.
+   * switching from close to wide made a parked car's box shrink, read as "left" (a false "drove"). A turning camera's
+   * cars are placed on its line's picture (tracks.js: place, space), so a parked car the camera slid across its picture
+   * stays on its spot. The spots are kept in /data (spots.js): a car on a home spot (seen parked on 3+ days) stands
+   * parked even cut off, seen once or twice, or in a still picture. Only a confirmed move counts as driving (its box moved
+   * where the camera's turn can't fake it, a car line crossed, the camera's switch of view while it shrank): that one
+   * frees its spot. The parked cars leave `res.cars`; when the largest car was one of them, the largest car still there
+   * (a whole one first - its colour) becomes the visit's car. `res.carVerdict` tells the visit what was kept and why.
+   * -> true when every car only stood parked.
    */
   _parkedCars(sn, res, still) {
-    const { iou } = require("./tracks");
-    const now = this.now();
-    let spots = (this._spots.get(sn) || []).filter((x) => now - x.at < 24 * 3600e3);
-    const keep = [], parked = [];
-    const had = spots.length > 0;  // (a car stood parked on this camera within the day - on any of its views)
+    const { cutSides, iou } = require("./tracks");
+    const ptz = !!(this.boundaries && this.boundaries.ptzOf && this.boundaries.ptzOf(sn));
+    const crossers = still ? new Set() : this._lineCrossers(sn, res.cars);
+    const keep = [], parked = [], verdict = { kept: [], parked: [] };
+    // (a car stood parked on this camera lately - on any of its views)
+    const had = this.spots.list(sn).some((x) => x.hides);
     for (const c of res.cars) {
-      const here = spots.find((x) => iou(x.box, c.box) > 0.6);
+      const space = c.space || `raw${c.view || 0}`, box = c.place || c.box;
+      const cut = cutSides(c.box).some(Boolean), spaces = this._spacesOf(space, ptz, still);
+      const spot = this.spots.find(sn, box, space, { cut, spaces });
       const motion = still ? null : c.motion;
-      if (motion === "left" || motion === "arrived") { spots = spots.filter((x) => x !== here); keep.push(c); continue; }
+      // moved where a turn can't fake it: on the line's picture, or on a camera that doesn't turn
+      const placedOk = space === "line" || !ptz;
+      const moved = !still && (motion === "left" || motion === "arrived") && ((c.steady === false && placedOk) || !!c.across);
+      const one = { place: box.map((n) => Math.round(n * 1e4) / 1e4), space, cut };
+      if (moved || crossers.has(c)) {
+        // the spot it drove off frees (its first box there); one it drove onto stays
+        const from = this.spots.find(sn, c.placeFirst || box, space, { cut, spaces });
+        const to = this.spots.find(sn, c.placeLast || box, space, { cut, spaces });
+        if (from && (from !== to || motion === "left")) this.spots.moved(sn, from);
+        c.confirmed = true;
+        keep.push(c); verdict.kept.push({ ...one, why: "moved" });
+        continue;
+      }
       // a camera that turns (PTZ) shows the parked car at another spot each time, and too briefly to tell its motion: a
-      // large whole car (BIG_PARKED) that neither came nor went, on a camera where a car stood parked today, stands parked
+      // large whole car (BIG_PARKED) that neither came nor went, on a camera where a car stood parked lately, stands parked
       const turned = !still && !motion && !c.cut && c.area >= BIG_PARKED && had;
-      if (motion === "parked" || (!motion && here) || turned) {
-        if (here) here.at = now; else spots.push({ box: [...c.box], at: now });
-        parked.push(c);
-      } else keep.push(c);
+      // (came or went, not confirmed: parked only on a home spot - a fresh one isn't sure enough to hide it)
+      const unsure = (motion === "left" || motion === "arrived") && spot && this.spots.isHome(spot);
+      if (motion === "parked" || (!motion && spot) || unsure || turned) {
+        this.spots.seen(sn, box, space, { cut, sure: motion === "parked" });
+        parked.push(c); verdict.parked.push(one);
+      } else { keep.push(c); verdict.kept.push({ ...one, why: motion ? "came" : "unknown" }); }
     }
-    this._spots.set(sn, spots.slice(-8));  // (two views: twice the spots of before)
     res.cars = keep;
+    res.carVerdict = verdict;
     if (!keep.length) return true;
     const car = res.labels.car;
     if (parked.some((c) => c.box === car.box || iou(c.box, car.box) > 0.9)) {
-      const c = keep[0];
+      const c = keep.find((x) => !x.cut) || keep[0];
       res.labels.car = { label: "car", score: c.score, area: c.area, box: c.box, frame: c.frame };
     }
     return false;
@@ -233,7 +280,9 @@ class Pipeline {
     const { carMotion } = require("./tracks");
     // (detect's cars: each judged within its own view - the camera's switch to wide is no car leaving)
     // (a car line crossed outwards says so too - its moment is when it crossed)
-    const gone = crossed ? null : Array.isArray(res.cars) ? res.cars.find((c) => c.motion === "left") : null;
+    // (a turning camera: only a confirmed move - a car sliding out of its picture as it turns is no car leaving)
+    const ptz = !!(this.boundaries && this.boundaries.ptzOf && this.boundaries.ptzOf(clip.sn));
+    const gone = crossed ? null : Array.isArray(res.cars) ? res.cars.find((c) => c.motion === "left" && (c.confirmed || !ptz)) : null;
     if (!crossed && (Array.isArray(res.cars) ? !gone : carMotion(res.carFrames) !== "left")) return;
     const ctx = this.context ? this.context() : {};
     const plate = (v.cars || []).map((c) => c.plate).find((p) => p && (ctx.saved || []).includes(p));
@@ -286,6 +335,7 @@ class Pipeline {
   /** "Ikke Bo?": every clue (height, clothes, habit, car, body) that visit taught Bo is taken back. */
   unlearnHints(visitId, name) {
     if (this.hints && name) this.hints.unlearn(visitId, name);
+    if (this.voices && name && this.voices.unlearn(visitId, name)) console.log(`visit ${visitId}: the voice it taught taken back`);
   }
 
   _plates(v, ctx) { return (v.cars || []).map((c) => c.plate).filter((p) => p && (ctx.saved || []).includes(p)); }
@@ -421,6 +471,8 @@ class Pipeline {
 
   /** A sure name for a visit (a face, a person's answer): its clues learnt under that name. */
   learnHints(visitId, name) {
+    // ("Stemme" (b): the visit named - one person and one clear voice: theirs. voice.js)
+    if (this.voices && name) { const r = this.visits.raw ? this.visits.raw(visitId) : null; if (r) this.voices.learnNamed(visitId, name, crowdOf(r) || 1); }
     if (!this.hints || !name) return;
     const v = this.visits.raw ? this.visits.raw(visitId) : null;
     if (!v) return;
@@ -557,6 +609,56 @@ class Pipeline {
     }
   }
 
+  /**
+   * After a detection: what the camera's masks took away is told to the visit (Eufy's own flag for it no longer makes the
+   * visit - masks.js), and the small far-off detections left are kept for a mask suggestion (checked now and then).
+   */
+  _masked(visitId, sn, res) {
+    if (!res) return;
+    if (res.masked && res.masked.n) {
+      if (visitId && this.visits.masked) this.visits.masked(visitId, res.masked.labels);
+      debug(`clip on camera …${String(sn).slice(-4)}: ${res.masked.n} detection${res.masked.n === 1 ? "" : "s"} in an ignored area`);
+    }
+    if (!this.masks) return;
+    try {
+      if (Array.isArray(res.small) && res.small.length) this.masks.record(sn, visitId || null, res.small);
+      this.masks.check({ visits: this.visits.recent || [] });
+    } catch (_e) { /* only a suggestion */ }
+  }
+
+  /** A doorbell clip's speech: its voices kept with the visit (prints only - the sound is never kept), the time logged. */
+  async _voice(v, clip, file) {
+    let r = null;
+    try { r = await this.detector.voicePrints(file); } catch (_e) { r = null; }
+    if (!r) return;
+    this.voices.add(v.id, clip.sn, r);
+    const clear = r.voices.filter((x) => !x.amb).length;
+    console.log(`clip of visit ${v.id}: ${r.speech_s} s speech, ${r.voices.length} voice${r.voices.length === 1 ? "" : "s"}${r.voices.length - clear ? ` (${r.voices.length - clear} unclear)` : ""} - ${r.ms} ms (speech ${r.vad_ms} ms, prints ${r.spk_ms} ms)`);
+  }
+
+  /** The voice's help: a "måske"/"sandsynligvis" person whose voice matched becomes sure (🎤) - never alone, never against a face. */
+  _voiceLift(visitId) {
+    const raw = this.visits.raw ? this.visits.raw(visitId) : null;
+    if (!raw || !raw.people || !this.voices.on()) return;
+    const list = this.voices.lift(visitId, raw.people, crowdOf(raw));
+    if (!list) return;
+    console.log(`visit ${visitId}: the voice agreed - a "maybe" made sure (🎤)`);
+    this.visits.people(visitId, list);
+  }
+
+  /** The visit closed: what its voices may learn (one person, one voice - and the voices seen with the same person). */
+  _voiceClosed(visitId) {
+    if (!this.voices || this._voiced.has(visitId) || !this.voices.on()) return;
+    const raw = this.visits.raw ? this.visits.raw(visitId) : null;
+    if (!raw || raw.open) return;
+    this._voiced.add(visitId);
+    if (this._voiced.size > 200) this._voiced.delete(this._voiced.values().next().value);
+    // (sure: a face's name or the owner's - never a guess, never one the voice itself made sure)
+    const sure = (raw.people || []).filter((p) => p && p.name && !p.maybe && !p.voice && (FACE_SOURCES.has(p.source) || p.source === "manual")).map((p) => p.name);
+    const r = this.voices.closed(visitId, sure, crowdOf(raw));
+    if (r.assigned.length) console.log(`visit ${visitId}: a voice heard often with the same person is now theirs`);
+  }
+
   _ended(sn) {
     const run = this.active.get(sn);
     if (!run) return;
@@ -653,7 +755,10 @@ class Pipeline {
     const raw = clip.visit && this.visits.raw ? this.visits.raw(clip.visit) : null;
     // (a camera with a boundary line: each frame placed on the line's picture - boundary.js)
     const align = this.boundaries ? this.boundaries.aligner(clip.sn) : null;
-    const res = await this.detector.detect(file, { pet: !!(raw && (raw.kinds || []).includes("pet")), ...(align ? { align } : {}) });
+    // (the camera's "Ignorer områder": what falls in one is no detection - masks.js)
+    const mask = this.masks ? this.masks.tester(clip.sn) : null;
+    const res = await this.detector.detect(file, { pet: !!(raw && (raw.kinds || []).includes("pet")), ...(align ? { align } : {}), ...(mask ? { mask } : {}) });
+    this._masked(clip.visit, clip.sn, res);
     if (this._parkedCar(clip.sn, res, false)) {
       delete res.labels.car;  // (only parked: not on the visit, no plate read)
       if (clip.visit && this.visits.parked) this.visits.parked(clip.visit);
@@ -747,6 +852,9 @@ class Pipeline {
       this.visits.teachable(v.id, this.faces.teachable(v.id));
     }
     if (v && res.labels && res.labels.person) await this._clues(v, clip.sn, res.labels.person, { clip: file, body: res.body });
+    // "Stemme": a doorbell clip's speech - a weak extra clue (voice.js); its 🎤 lift applied again after every clip
+    if (v && this.voices && this.voices.on() && this.isBell(clip.sn) && this.detector.voicePrints) await this._voice(v, clip, file);
+    if (v && this.voices) this._voiceLift(v.id);
     const moves = v ? this._carLines(v, clip, res) : [];
     if (v && (res.carFrames || []).some(Boolean)) this._drove(v, clip, res, moves.find((m) => m.dir === "out") || null);
     if (v && v.picture_frame) this._copy(this.store.file(v.picture_frame, "jpg"), this.store.file(v.id, "jpg"));
@@ -794,7 +902,10 @@ class Pipeline {
     if (this._picDetect.size > 100) this._picDetect.delete(this._picDetect.values().next().value);
     let res;
     // (Eufy said "pet": the animals looked for harder here too)
-    try { res = await this.detector.detect(file, { pet: (v.kinds || []).includes("pet") }); } catch (_e) { return; }
+    const align = this.boundaries ? this.boundaries.aligner(sn) : null;
+    const mask = this.masks ? this.masks.tester(sn) : null;
+    try { res = await this.detector.detect(file, { pet: (v.kinds || []).includes("pet"), ...(align ? { align } : {}), ...(mask ? { mask } : {}) }); } catch (_e) { return; }
+    this._masked(v.id, sn, res);
     if (this._parkedCar(sn, res, true)) {
       delete res.labels.car;
       if (this.visits.parked) this.visits.parked(v.id);
@@ -827,7 +938,7 @@ class Pipeline {
     } catch (e) { debug(`face from picture of visit ${v.id}: failed (${(e && e.message) || e})`); }
   }
 
-  stop() { for (const r of this.active.values()) this.clearTimer(r.timer); }
+  stop() { for (const r of this.active.values()) this.clearTimer(r.timer); if (this.spots && this.spots.stop) this.spots.stop(); }
 }
 
 module.exports = { colourWord, Pipeline, MAX_EVENT_MS };

@@ -148,19 +148,98 @@ function viewsOf(changes, framesBoxes) {
   return out;
 }
 
+const CAR_EDGE = 0.01;
+// A car seen up to the camera's switch of view, then: no car at all in the new view while it was getting smaller, or the
+// new view's car at the same moment much smaller (ACROSS_SHRINK) and still shrinking - it drove off while the camera
+// turned (a zoom out alone keeps a parked car about its size in the new view, so it never counts).
+const ACROSS_SHRINK = 0.5, END_SHRINK = 0.8;
+// One parked car in pieces (a person walking in front of it, the detector losing it for a moment): two tracks of one view
+// that are never in the same frame, their largest boxes overlapping this much (MERGE_IOU) at about the same size
+// (MERGE_SIZE) and colour (MERGE_COLOUR, the mean of the box's middle, 0-255 per channel) - one car. The "left" piece and
+// the "arrived" piece on the same spot gave two cars, one of them a false "drove".
+const MERGE_IOU = 0.6, MERGE_SIZE = 0.6, MERGE_COLOUR = 60;
+// A car's box standing still: each side not cut off by the picture's edge stays within STEADY_SIDE of the picture, or
+// STEADY_REL of the box's own size (the detector's box breathes a little) - over its frames, the most outlying tenth
+// either way left out from 6 frames on; all of them within STEADY_FAR times that.
+const STEADY_SIDE = 0.03, STEADY_REL = 0.12, STEADY_FAR = 3;
+
+/** A box [y0, x0, y1, x1] of a frame moved back by the view's shift `off` [dx, dy] (boundary.js): on the line's picture. */
+const placed = (box, off) => (Array.isArray(off) ? [box[0] - off[1], box[1] - off[0], box[2] - off[1], box[3] - off[0]] : box);
+/** Which sides of a box the picture's edge cuts off: [top, left, bottom, right]. */
+const cutSides = (b) => [b[0] < CAR_EDGE, b[1] < CAR_EDGE, b[2] > 1 - CAR_EDGE, b[3] > 1 - CAR_EDGE];
+const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+
+/**
+ * Did a car's box stand still while it was seen: list [{box (on the line's picture when known), cut [4 sides, the frame's
+ * own box]}] -> true (every side the picture shows stayed put - at least 2 sides seen twice), false (it moved or changed
+ * size while visible), null (too little seen). A car cut off by the edge (the camera panning past it) is judged by the
+ * sides that are in the picture only.
+ */
+function carSteady(list) {
+  if (!list || list.length < 2) return null;
+  const hs = median(list.map((x) => x.box[2] - x.box[0])), ws = median(list.map((x) => x.box[3] - x.box[1]));
+  let sides = 0;
+  for (let k = 0; k < 4; k++) {
+    const vals = list.filter((x) => !x.cut[k]).map((x) => x.box[k]).sort((a, b) => a - b);
+    if (vals.length < 2) continue;
+    sides += 1;
+    // (the outlying tenth either way left out - the camera still settling, a person's arm over the car - unless the box
+    // went far: a car that drove off in the clip's last seconds)
+    const q = vals.length >= 6 ? Math.max(1, Math.floor(vals.length * 0.1)) : 0;
+    const v = q ? vals.slice(q, vals.length - q) : vals;
+    const tol = Math.max(STEADY_SIDE, STEADY_REL * (k % 2 === 0 ? hs : ws));
+    if (v[v.length - 1] - v[0] > tol || vals[vals.length - 1] - vals[0] > STEADY_FAR * tol) return false;
+  }
+  return sides >= 2 ? true : null;
+}
+
+/**
+ * The pieces of one parked car joined (MERGE_*): `tracks` of one view, `placeOf(b)` a track box on the line's picture (or
+ * as it is), `colourOf(b)` its colour [r, g, b] or null. Pieces that moved on their own are never joined (a car that left
+ * and another that came to the same spot).
+ */
+function mergePieces(tracks, placeOf, colourOf, steadyOf) {
+  const big = (t) => t.boxes.reduce((m, b) => (area(b.box) > area(m.box) ? b : m));
+  for (let joined = true; joined;) {
+    joined = false;
+    for (let a = 0; a < tracks.length && !joined; a++) {
+      for (let b = a + 1; b < tracks.length && !joined; b++) {
+        const A = tracks[a], B = tracks[b];
+        const fa = new Set(A.boxes.map((x) => x.frame));
+        if (B.boxes.some((x) => fa.has(x.frame))) continue;  // (seen together: two cars)
+        const ba = big(A), bb = big(B), pa = placeOf(ba), pb = placeOf(bb);
+        if (iou(pa, pb) <= MERGE_IOU) continue;
+        if (Math.min(area(pa), area(pb)) < MERGE_SIZE * Math.max(area(pa), area(pb))) continue;
+        const ca = colourOf(ba), cb = colourOf(bb);
+        if (ca && cb && Math.hypot(ca[0] - cb[0], ca[1] - cb[1], ca[2] - cb[2]) > MERGE_COLOUR) continue;
+        if (steadyOf(A) === false || steadyOf(B) === false) continue;
+        A.boxes = [...A.boxes, ...B.boxes].sort((x, y) => x.frame - y.frame);
+        tracks.splice(b, 1);
+        joined = true;
+      }
+    }
+  }
+  return tracks;
+}
+
 /**
  * Every car of a clip, each followed within one view of the camera (a track never crosses a view switch): `hits` the car
  * hits per frame ([{box, area, score}]), `at` each frame's second, `views` each frame's view (viewsOf). -> [{box, area,
  * score, frame (second of its largest box), view, from, to (the seconds its view covers, to: Infinity for the last),
  * cut (cut off by the picture's edge in every frame), motion (carMotion within its view, 1 a second), gone (the second
  * it was last seen)}], largest first. A car only seen once is still a car (a picture, a short clip).
+
+ * opts: offs - each frame's shift of the camera's view [dx, dy] (or null: not known), boundary.js - a camera that turns
+ * (PTZ) slides a parked car across its picture: on the line's picture it stands still; colour(i, box) - the mean colour
+ * [r, g, b] of a box's middle in frame i (or null), for joining a car's pieces.
+ * Each car also gets: place (its largest box on the line's picture - or as seen, see space), placeFirst/placeLast (its
+ * first and last frame's box there), space ("line": on the line's picture; "raw<view>": as seen in that view), steady
+ * (carSteady), offs (the shift per whole second, for a car line). A car whose box stood still in 2+ frames is "parked"
+ * even when it came into or went out of the picture (the camera panning, a person walking in front of it) - "arrived" or
+ * "left" only when its box really moved or changed size while it was seen.
  */
-const CAR_EDGE = 0.01;
-// A car seen up to the camera's switch of view, then: no car at all in the new view while it was getting smaller, or the
-// new view's car at the same moment much smaller (ACROSS_SHRINK) and still shrinking - it drove off while the camera
-// turned (a zoom out alone keeps a parked car about its size in the new view, so it never counts).
-const ACROSS_SHRINK = 0.5, END_SHRINK = 0.8;
-function carTracks(hits, at, views, ir = null) {
+function carTracks(hits, at, views, ir = null, opts = {}) {
+  const { offs = null, colour = null } = opts || {};
   const sec = (i) => (at && at[i] != null ? at[i] : i);
   const vw = views && views.length ? views : (hits || []).map(() => 0);
   const out = [], ends = new Map(), viewFrames = [];
@@ -171,7 +250,22 @@ function carTracks(hits, at, views, ir = null) {
     const byBox = new Map();
     // (no gaps for cars: a parked car NanoDet lost for a frame or two - a person in front, the camera turning - joined into
     // one track seen at the start and gone at the end read as "left", a false "drove" on real clips)
-    const tracks = trackPersons(idx.map((i) => ((hits || [])[i] || []).map((h) => { byBox.set(h.box, h); return h.box; })), { gap: 1 });
+    let tracks = trackPersons(idx.map((i) => ((hits || [])[i] || []).map((h) => { byBox.set(h.box, h); return h.box; })), { gap: 1 });
+    const offAt = (b) => (Array.isArray(offs) && Array.isArray(offs[idx[b.frame]]) ? offs[idx[b.frame]] : null);
+    // a track's boxes on the line's picture: only when most of its frames are placed (else as seen - rule of the box alone)
+    const spaceOf = (t) => {
+      const n = t.boxes.filter((b) => offAt(b)).length;
+      return n >= 2 && n >= 0.6 * t.boxes.length ? "line" : n === 1 && t.boxes.length === 1 ? "line" : `raw${v}`;
+    };
+    const listOf = (t) => {
+      const line = spaceOf(t) === "line";
+      return t.boxes.filter((b) => !line || offAt(b)).map((b) => ({ box: line ? placed(b.box, offAt(b)) : b.box, cut: cutSides(b.box), b }));
+    };
+    const steadyOf = (t) => carSteady(listOf(t));
+    const placeOf = (b) => placed(b.box, offAt(b));
+    const colourOf = (b) => (colour && !(ir && ir[idx[b.frame]]) ? colour(idx[b.frame], b.box) : null);
+    // (merging needs the boxes placed alike: both on the line's picture, or both as seen)
+    tracks = mergePieces(tracks, (b) => (offs ? placeOf(b) : b.box), colourOf, steadyOf);
     const from = v === 0 ? 0 : sec(idx[0]), to = v === nViews - 1 ? Infinity : sec(idx[idx.length - 1]);
     const whole = idx.filter((i) => Number.isInteger(sec(i)));  // (motion 1 a second, as carMotion was made for)
     for (const t of tracks) {
@@ -180,9 +274,16 @@ function carTracks(hits, at, views, ir = null) {
       const cut = t.boxes.every((b) => b.box[0] < CAR_EDGE || b.box[1] < CAR_EDGE || b.box[2] > 1 - CAR_EDGE || b.box[3] > 1 - CAR_EDGE);
       const mine = new Map(t.boxes.map((b) => [idx[b.frame], b.box]));
       const frames = whole.map((i) => mine.get(i) || null);
+      const list = listOf(t), space = spaceOf(t), steady = carSteady(list);
+      let motion = carMotion(frames);
+      // (its box stood still while seen: in or out of the picture by the camera's turn or a person in front - parked)
+      if (steady === true && motion !== "parked") motion = "parked";
+      const bigL = list.reduce((m, x) => (area(x.box) > area(m.box) ? x : m));
       const c = { box: big.box, area: area(big.box), score: h.score || 0, frame: sec(idx[big.frame]), view: v, from, to, cut,
-                  motion: carMotion(frames), frames, gone: sec(idx[t.boxes[t.boxes.length - 1].frame]),
-                  ts: whole.map(sec), fi: whole };  // (each frame's second and the clip's frame index - a car line, Grænser)
+                  motion, frames, gone: sec(idx[t.boxes[t.boxes.length - 1].frame]),
+                  ts: whole.map(sec), fi: whole,  // (each frame's second and the clip's frame index - a car line, Grænser)
+                  place: bigL.box, placeFirst: list[0].box, placeLast: list[list.length - 1].box, space, steady };
+      if (Array.isArray(offs)) c.offs = whole.map((i) => (offs[i] === undefined ? null : offs[i]));
       if (ir && ir[idx[big.frame]]) c.ir = true;  // (a night picture: no colour)
       ends.set(c, { first: area(t.boxes[0].box), last: area(t.boxes[t.boxes.length - 1].box), start: sec(idx[t.boxes[0].frame]),
                     lastFrame: t.boxes[t.boxes.length - 1].frame === idx.length - 1, firstFrame: t.boxes[0].frame === 0 });
@@ -337,4 +438,5 @@ function lowPersons(framesHits, views, full = 0.5) {
   return keep.size;
 }
 
-module.exports = { lowPersons, iou, trackPersons, unnested, MAX_GAP, personTracks, followed, assign, carMotion, trackWay, wentIn, viewsOf, carTracks };
+module.exports = { lowPersons, iou, trackPersons, unnested, MAX_GAP, personTracks, followed, assign, carMotion, trackWay, wentIn, viewsOf, carTracks,
+                   carSteady, placed, cutSides, mergePieces };

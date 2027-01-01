@@ -101,11 +101,12 @@ const TURN_CELLS = 2;   // a fixed camera's frame matched this many cells off it
 const TURNS_TO_PTZ = 2;  // clips seen turned before the camera counts as one that turns
 
 class Boundaries extends EventEmitter {
-  constructor({ dataDir = null, now = Date.now, model = () => null, zone = () => null, roles = () => ({}), cams = () => [] } = {}) {
+  constructor({ dataDir = null, now = Date.now, model = () => null, zone = () => null, roles = () => ({}), cams = () => [], tracking = () => false } = {}) {
     super();
     this.dir = dataDir;
     this.now = now;
     this.model = model;  // sn -> the camera's model (for the pan-tilt guess)
+    this.tracking = tracking;  // sn -> Eufy's motionTracking switch is on (the camera follows people: it turns)
     this.zone = zone;    // () -> the home's time zone (the counts' day)
     this.roles = roles;  // () -> {sn: role} (the suggestion prefers a camera watching outside)
     this.cams = cams;    // () -> every camera's sn
@@ -118,6 +119,7 @@ class Boundaries extends EventEmitter {
     if (raw && raw.v !== 2 && this.s.lines.length) this._save();  // (migrated once: kept in the new shape)
     try { const l = JSON.parse(fs.readFileSync(this.pathFile, "utf8")); this.log = Array.isArray(l) ? l : []; } catch (_e) { this.log = []; }
     this._refs = new Map();  // sn -> {day, ir}: the reference pictures' edges, decoded once
+    this.alsoUses = () => false;  // sn -> something else drawn on the camera's picture (masks.js): its pictures stay, its frames are placed
   }
 
   /** (older callers: the lines by camera, read only) */
@@ -139,8 +141,11 @@ class Boundaries extends EventEmitter {
     if (this._logT.unref) this._logT.unref();
   }
 
-  /** Does the model turn (pan-tilt)? A guess - the page's switch overrides it. */
-  ptzGuess(sn) { return PTZ_MODELS.test(String(this.model(sn) || "")); }
+  /** Does the model turn (pan-tilt), or does Eufy say it follows people (motionTracking)? A guess - the page's switch overrides it. */
+  ptzGuess(sn) {
+    if (PTZ_MODELS.test(String(this.model(sn) || ""))) return true;
+    try { return !!this.tracking(sn); } catch (_e) { return false; }
+  }
 
   _cam(sn) { return this.s.cams[sn] || (this.s.cams[sn] = {}); }
 
@@ -220,7 +225,7 @@ class Boundaries extends EventEmitter {
     this.s.lines = this.s.lines.filter((x) => x !== l);
     delete this.s.counts[id];
     if (this.s.state.recheck) delete this.s.state.recheck[id];
-    if (!this.s.lines.some((x) => x.sn === l.sn)) this._dropPictures(l.sn);
+    if (!this.s.lines.some((x) => x.sn === l.sn) && !this.alsoUses(l.sn)) this._dropPictures(l.sn);
     this._changed();
     return true;
   }
@@ -263,7 +268,7 @@ class Boundaries extends EventEmitter {
   /** A reference picture for matching: the home position's frame (RGB w x h), kind "day" or "ir". */
   setRef(sn, kind, rgb, w, h) {
     const g = gray(rgb, w, h);
-    if (!this.s.lines.some((l) => l.sn === sn) || !g) return false;
+    if (!(this.s.lines.some((l) => l.sn === sn) || this.alsoUses(sn)) || !g) return false;
     const c = this._cam(sn);
     c.ref = { ...(c.ref || {}), [kind]: { g: enc(g), at: this.now() } };
     this._refs.delete(sn);
@@ -290,7 +295,7 @@ class Boundaries extends EventEmitter {
    * in two clips, turns - its switch goes on (the next clips are matched).
    */
   aligner(sn) {
-    if (!this.hasAny(sn)) return null;
+    if (!this.hasAny(sn) && !this.alsoUses(sn)) return null;
     const ptz = this.ptzOf(sn);
     // (need: which frames have a person or a car - only those are matched)
     return (frames, ir, views, w, h, need = null) => {

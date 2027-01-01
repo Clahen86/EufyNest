@@ -143,6 +143,24 @@ process.on("message", async (msg) => {
       reply({ id: msg.id, ok: true, prints, ms: Date.now() - t0 });
       return;
     }
+    if (msg.cmd === "voice") {
+      // "Stemme" (voice.js): a doorbell clip's sound (16 kHz mono float, in memory only) -> its speech and voice prints;
+      // the speaker model only opened (and run) when there is 2 s of speech or more
+      const voice = require("./voice");
+      const b = Buffer.from(msg.pcm, "base64");
+      const pcm = new Float32Array(b.buffer, b.byteOffset, Math.floor(b.length / 4));
+      const vad = await faceSession("vad", msg.vad, 1);
+      let spk = null;
+      // (its tensors made by its own runtime: the two models may run on different ones)
+      const lazy = { tensor: (type, data, dims) => ({ type, data, dims }),
+                     run: async (feeds) => {
+                       spk = spk || await faceSession("speaker", msg.spk, msg.threads);
+                       return spk.run(Object.fromEntries(Object.entries(feeds).map(([k, t]) => [k, spk.tensor(t.type, t.data, t.dims)])));
+                     } };
+      const r = await voice.analyse(pcm, vad, lazy);
+      reply({ id: msg.id, ok: true, ...r, voices: r.voices.map((v) => ({ ...v, e: Array.from(v.e) })) });
+      return;
+    }
     if (msg.cmd === "load") {
       // (each model is read the first time it is needed - faces don't need the object detector)
       files = { nanodet: msg.model || files.nanodet, yolox: msg.yolox || files.yolox };

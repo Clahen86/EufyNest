@@ -212,6 +212,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         return uri.replace("eufynest_visit=x", f"eufynest_line={sn or ''}") if uri else None
 
     linewatch = LineWatch(hass, notifier, _lines_page)
+    from .patrol import PatrolWatch
+
+    patrolwatch = PatrolWatch(hass, notifier)  # (Natpatrulje: a night round found something unusual)
 
     def changed(kind: str, data: dict) -> None:
         if kind == "settings" and client.addon_settings is not None:
@@ -222,6 +225,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
             return
         if kind == "boundary_suggest":
             linewatch.suggest(client, data.get("suggest"))
+        if kind == "patrol_alert":
+            patrolwatch.alert(client, data.get("alert"))
         if kind == "online" and data.get("online"):
             linewatch.suggest(client, getattr(client, "boundary_suggest", None))  # (one waiting since before: told now)
             hass.async_create_task(sync_settings(hass, entry))  # the add-on (re)started: it hears the settings again
@@ -346,6 +351,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: EufyNestConfigEntry) -> 
         entry.async_on_unload(hass.bus.async_listen(EVENT_COMPONENT_LOADED, _loaded))
     teacher.listen()
     plates.listen()
+    # "Det var forkert": a correction button where EufyNest was sure (fix.py) - in the room the teach buttons leave
+    from .fix import Fixer, visit_actions as fix_actions
+
+    notifier.fix_for = lambda visit, room: fix_actions(visit, hass.config.language, room)
+    Fixer(hass, entry, notifier, linewatch, plates, patrolwatch).listen()
     await send_plates(entry)
     try:
         frigate.set_paths(await client.call("frigate"))  # Frigate's camera names are the add-on's RTSP paths

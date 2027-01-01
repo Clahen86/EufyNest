@@ -127,6 +127,7 @@ async function main() {
   const api = new Api({ dataDir: DATA, bridge, live: rt.live, watchdog: rt.watchdog, token: tok, version: VERSION, liveMax: settings.get().live_max_seconds,
                         visits: rt.visits, store: rt.store, queue: rt.queue, detector: rt.detector, faces: rt.faces, pipeline: rt.pipeline,
                         methods: rt.methods, runtime: rt, settings });
+  api.voices = rt.voices;  // ("Stemme": a name taken back from a notification takes its voice back too)
   const self = await selfInfo();
   api.slug = self.slug || null;
   // the plate reader's context: Home Assistant's country (its plate format) and the saved plates (a read one letter off snaps)
@@ -137,6 +138,14 @@ async function main() {
                                  aliases: Object.fromEntries(((api.mirror || {}).cars || []).flatMap((c) => (c.aliases || []).map((a) => [a, c.plate]))),
                                  // the saved cars' colours from their lookup (a read plate's colour: not the picture's)
                                  colours: Object.fromEntries(((api.mirror || {}).cars || []).filter((c) => c.plate && c.colour).map((c) => [c.plate, c.colour])) });
+  // Natpatrulje's "kun når alle er hjemme": everyone who lives here (not the guests) home by the integration's trackers -
+  // null while that isn't known (no trackers yet, someone without one)
+  rt.everyoneHome = () => {
+    const s = settings.get(), guests = new Set(s.guests || []), pr = (api.mirror || {}).presence;
+    const live = (s.household || []).filter((n) => !guests.has(n));
+    if (!live.length || !pr || live.some((n) => !pr[n] || typeof pr[n].home !== "boolean")) return null;
+    return live.every((n) => pr[n].home === true);
+  };
   rt.onAutoTeach = (name) => { api.uiAction("corrected", { from: null, to: name }).catch(() => {}); };  // (its teaching counts)
   // a plate's text is kept in visits.json only for saved cars (an unknown plate stays in memory, as always)
   rt.visits.keepPlate = (p) => ((api.mirror || {}).cars || []).some((c) => c.plate === p);
@@ -156,6 +165,7 @@ async function main() {
   } else {
     await bridge.start();
     rt.watchdog.start();
+    rt.patrol.start();  // (Natpatrulje: off by default - each minute it only checks whether a round is due)
     // today's visits without a clip: asked again once the HomeBase connection has settled (after an update)
     setTimeout(() => { try { rt.recheckAfterStart(); } catch (e) { console.log(`re-check after start failed: ${e.message}`); } }, 90e3).unref?.();
     // learnt faces from before 0.24 made again (soon after the start, then hourly while any wait)

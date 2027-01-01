@@ -144,3 +144,24 @@ which is far below any of the matching thresholds.
 - YOLOX is **not** the default on aarch64. ARM boards stay on NanoDet whatever the level. NanoDet and the face, body and
   animal models still use native there when it loads, with WebAssembly as the fallback. `EUFY_NEST_DETECTOR=yolox` turns
   YOLOX on to test it.
+
+## Voice models ("Stemme")
+
+Two small fp32 models, only for doorbell clips and only with *Stemme* on (`src/voice.js`, run in the model process):
+
+| model | file | licence | source (pinned by SHA-256 in the Dockerfile) |
+|---|---|---|---|
+| Silero VAD v6.3 | `/app/model/silero_vad.onnx` (2 MB) | MIT | snakers4/silero-vad, commit `63d4a2a7` |
+| 3D-Speaker CAM++ (VoxCeleb, 16 kHz) | `/app/model/campplus_en_voxceleb.onnx` (28 MB) | Apache-2.0 | k2-fsa/sherpa-onnx release `speaker-recongition-models` |
+
+- The front end is in JS (`voice.js` `fbank`): Kaldi's 80-bin log mel filter bank (25 ms frames, 10 ms shift, Povey
+  window, pre-emphasis 0.97, DC removed, no dither), samples in -1..1 (the model's `normalize_samples=1`) and each bin's
+  mean over the stretch taken off (`feature_normalize_type=global-mean`). A model with other metadata needs another
+  front end.
+- Silero v5 and later take 512 samples at 16 kHz with the previous window's last 64 samples in front, and a `state` of
+  `[2, 1, 128]`. An older (v4) file has other inputs and won't work.
+- Both give the same numbers on native onnxruntime and on WebAssembly (cosine 1.0000 on real doorbell clips,
+  2027-01-01). Time per doorbell clip with speech: native ~0.1 s for the speech and ~0.03-0.25 s for the prints;
+  WebAssembly about 2-4x that. A clip without 2 s of speech never opens the speaker model.
+- The thresholds (`SAME` 0.5, `MATCH` 0.55 with a 0.1 margin) are set from a handful of real clips only, not measured
+  against named voices. Raise `MATCH` if a voice ever lifts the wrong person.

@@ -96,6 +96,7 @@ class LineWatch:
         self.panel = panel  # (sn | None) -> the add-on's page opened at the lines (or None)
         self._sent: dict[tuple, str | None] = {}  # crossing -> the name it was sent with
         self._suggested = False
+        self._shown: dict[str, list[dict[str, Any]]] = {}  # visit -> its line notifications ({line, car, targets, payload}): "Rettet ✓" 
 
     def targets(self, line: dict[str, Any]) -> list[str]:
         own = [t.removeprefix("notify.") for t in (line.get("notify") or {}).get("targets") or []]
@@ -135,7 +136,7 @@ class LineWatch:
             fmt = t["kids"] if line["kind"] == "kids" else t["alert"]
             msg = fmt.format(who=who, dir=t[c["dir"]] if c["dir"] in ("out", "in") else c["dir"],
                              line=line_name(line, lang, client.devices))
-            self.hass.async_create_task(self._send(client, visit, line, msg, "_".join(str(x) for x in key[1:2] + key[3:4]), update))
+            self.hass.async_create_task(self._send(client, visit, line, msg, "_".join(str(x) for x in key[1:2] + key[3:4]), update, at=c["at"]))
         for m in visit.get("car_moves") or []:
             line = lines.get(m.get("line"))
             if not line or line.get("kind") != "car" or not wants(line, m.get("dir"), None, is_night(self.hass, m.get("at")) if line.get("night_only") else False):
@@ -148,12 +149,16 @@ class LineWatch:
             if m.get("plate") and getattr(client, "plates", None) and client.plates.saved.get(m["plate"], {}).get("name"):
                 car = client.plates.saved[m["plate"]]["name"]
             msg = t["car_out" if m.get("dir") == "out" else "car_in"].format(car=car, line=line_name(line, lang, client.devices))
-            self.hass.async_create_task(self._send(client, visit, line, msg, f"{line['id']}_{m.get('dir')}", False))
+            self.hass.async_create_task(self._send(client, visit, line, msg, f"{line['id']}_{m.get('dir')}", False, car=True))
 
-    async def _send(self, client, visit: dict[str, Any], line: dict[str, Any], msg: str, tag: str, update: bool) -> None:
+    async def _send(self, client, visit: dict[str, Any], line: dict[str, Any], msg: str, tag: str, update: bool,
+                    at: int | None = None, car: bool = False) -> None:
+        from .fix import line_action
         from .visits import quiet, signed, summary
 
         data: dict[str, Any] = {"tag": f"eufy_nest_line_{visit['id']}_{tag}", "group": "eufy_nest_lines", "push": {"thread-id": "eufy_nest_lines"}}
+        # "Det var forkert": "Forkert" on a person's crossing, "Bilen holdt stille" on a car's (fix.py)
+        data["actions"] = [line_action(visit["id"], line["id"], at, self.hass.config.language, car=car)]
         info = summary(self.hass, client, visit)
         if info.get("picture"):
             data["image"] = signed(self.hass, info["picture"])
@@ -161,7 +166,26 @@ class LineWatch:
             data["clickAction"] = data["url"] = signed(self.hass, info["clips"][-1])
         if update:
             data = quiet(data)
-        await self._notify(self.targets(line), {"title": tx(self.hass.config.language)["title"], "message": msg, "data": data})
+        payload = {"title": tx(self.hass.config.language)["title"], "message": msg, "data": data}
+        shown = [x for x in self._shown.get(visit["id"], []) if x["payload"]["data"]["tag"] != data["tag"]]
+        self._shown[visit["id"]] = [*shown, {"line": line["id"], "car": car, "targets": self.targets(line), "payload": payload}]
+        if len(self._shown) > 50:
+            self._shown.pop(next(iter(self._shown)))
+        await self._notify(self.targets(line), payload)
+
+    async def fixed(self, visit_id: str, message: str, line_id: str | None = None) -> int:
+        """A correction made from a line's notification: it says so ("Rettet ✓"), quietly, without its button. line_id
+        None: the visit's car-line notifications. -> how many were updated"""
+        from .visits import quiet
+
+        n = 0
+        for x in self._shown.get(visit_id, []):
+            if (line_id is None and not x["car"]) or (line_id is not None and (x["car"] or x["line"] != line_id)):
+                continue
+            data = quiet({k: v for k, v in x["payload"]["data"].items() if k != "actions"})
+            await self._notify(x["targets"], {"title": x["payload"]["title"], "message": message, "data": data})
+            n += 1
+        return n
 
     async def _notify(self, targets: list[str], payload: dict[str, Any]) -> None:
         for target in targets:
