@@ -24,6 +24,7 @@ _LOGGER = logging.getLogger(__name__)
 ID = re.compile(r"^[A-Za-z0-9-]{4,64}$")
 LINK_LIFE = timedelta(hours=24)  # a link in a notification works this long (the clip may be gone sooner: clip_hours)
 DEBOUNCE_S = 3  # the first notification goes this long after the visit begins - later changes never push it further out
+MASK_AGAIN_S = 22  # (after something in an ignored area on the same visit: this much more to see where the next one is)
 PICTURE_WAIT_S = 8  # without the visit's own picture yet, the first one waits for it this long at most (then goes without)
 
 TEXT = {
@@ -231,6 +232,8 @@ class Notifier:
             return
         vid = visit["id"]
         if not worth(visit, self.on_kinds, self.unknown_animal):
+            if visit.get("masked") and not visit.get("rang"):
+                self._aside(vid)  # only in an ignored area (the neighbour's garden): nothing is sent, and what was goes
             return  # (not yet: detection may still find a person - then it comes)
         people = visit.get("people") or []
         if self.skip_known and people and not visit.get("rang") and all(p.get("name") and not p.get("maybe") for p in people):
@@ -252,6 +255,8 @@ class Notifier:
             # a newer change while one is waiting: it goes with it - the wait is NOT started again (a person moving in
             # front of the camera sends events all the time; resetting the wait held the first notification for 2 minutes)
             pend.update(visit=visit, key=key)
+            if pend.get("late") and not self._early(visit):
+                self._due(client, vid, False, None)  # (what it waited for is here: now, not at the deadline)
             return
         # two clocks from the first change: after DEBOUNCE_S it goes if the visit's own picture is there (or none is
         # expected, or it's an update); after PICTURE_WAIT_S it goes anyway - never later, whatever keeps coming
@@ -299,14 +304,35 @@ class Notifier:
         if getattr(self, "_reminded", None):
             self._reminded.discard(sn)
 
+    @staticmethod
+    def _early(visit: dict[str, Any]) -> bool:
+        """Too early for the first notification: its own picture isn't here, or nobody has looked yet whether the one Eufy
+        flagged is in an ignored area."""
+        return bool((visit.get("picture") and not visit.get("picture_ready", True)) or visit.get("mask_wait"))
+
+    @callback
+    def _aside(self, vid: str) -> None:
+        pend = self._pending.pop(vid, None)
+        for cancel in (pend or {}).get("cancels", []):
+            cancel()
+        if self._sent.pop(vid, None) is not None:
+            self._last.pop(vid, None)
+            self.hass.async_create_task(self.clear(vid))
+
     @callback
     def _due(self, client, vid: str, deadline: bool, _now) -> None:
         pend = self._pending.get(vid)
         if not pend:
             return
         v = pend["visit"]
-        if not deadline and pend["first"] and v.get("picture") and not v.get("picture_ready", True):
+        if not deadline and pend["first"] and self._early(v):
+            pend["late"] = True
             return  # the first notification: give Eufy until the deadline to fetch this visit's own picture
+        if deadline and v.get("mask_wait") == "again" and not pend.get("more"):
+            # the neighbour was put aside on this visit already and Eufy flags again: most likely him still - a little longer
+            pend["more"] = True
+            pend["cancels"].append(async_call_later(self.hass, MASK_AGAIN_S, partial(self._due, client, vid, True)))
+            return
         self._pending.pop(vid, None)
         for cancel in pend["cancels"]:
             cancel()

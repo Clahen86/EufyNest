@@ -100,6 +100,7 @@ class Runtime {
                              day: (ms) => require("./lines").dayOf(ms, bridge.timeZone || null) });
     this.boundaries.alsoUses = (sn) => this.masks.has(sn);
     this.pipeline.masks = this.masks;
+    this.visits.hasMask = (sn) => this.detectOn && this.masks.enabledOf(sn).length > 0;
     // "Stemme" (off by default): doorbells' voices as a weak extra clue - prints only, kept in /data (voice.js)
     const { Voices } = require("./voice");
     this.voices = new Voices({ dataDir, now: () => this.pipeline.now(), day: (ms) => require("./lines").dayOf(ms, bridge.timeZone || null) });

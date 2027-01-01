@@ -3,8 +3,9 @@
  * "Ignorer områder" (masks), optional per camera: areas the owner paints on the camera's picture (the road far off, the
  * neighbour's drive, a tree that waves). A detection whose spot falls inside an enabled mask is no detection: not on the
  * visit, not counted, not notified, never over a line. The spot is a person's or an animal's feet (their box's bottom
- * centre), a car's (or anything else's) box centre - and a box mostly inside a mask counts too (a car on the road whose
- * centre just touches the verge).
+ * centre), a car's (or anything else's) box centre - and a car's box mostly inside a mask counts too (a car on the road
+ * whose centre just touches the verge). Never a person's: somebody on this side of the fence covers the neighbour's garden
+ * with the whole body, but the feet are here. Only the box's own jitter is allowed for (FOOT_SLACK).
  *
  * A camera that turns (pan-tilt): the masks are drawn on the picture the camera's lines are drawn on (its home position,
  * boundary.js) and moved with each frame's shift exactly as the lines are. A frame whose shift isn't known is left as it
@@ -26,6 +27,7 @@ const geo = require("../ui/boundary-geo");
 const MAX_MASKS = 24;           // in all
 const MAX_POINTS = 16;          // per mask
 const MOSTLY = 0.6;             // a box this share inside a mask counts as inside
+const FOOT_SLACK = 0.12;        // feet this share of the body's height under the mask, the rest inside: still in it
 const FOOT_LABELS = new Set(["person", "animal"]);
 const HIT_DAYS = 14, MAX_HITS = 4000, DAY = 24 * 3600e3;
 const SMALL = 0.03;             // a detection this small (share of the picture) is far off: only those make a suggestion
@@ -59,7 +61,9 @@ function shareInside(box, poly) {
 /** Is the detection (box on the masks' picture already) in the mask's polygon: its spot, or most of its box. */
 function hitPoly(poly, box, label) {
   if (!Array.isArray(poly) || poly.length < 3 || !Array.isArray(box)) return false;
-  if (geo.inPoly(spotOf(box, label), poly)) return true;
+  const [x, y] = spotOf(box, label);
+  if (geo.inPoly([x, y], poly)) return true;
+  if (FOOT_LABELS.has(label) && !geo.inPoly([x, y - FOOT_SLACK * (box[2] - box[0])], poly)) return false;
   return shareInside(box, poly) >= MOSTLY;
 }
 

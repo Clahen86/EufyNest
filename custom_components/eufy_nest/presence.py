@@ -17,6 +17,8 @@ other goes out. Per person:
 A name that can't be tied to a track gets the visit's direction (the old rule: ring, the cameras' order, the largest
 person's size). Anything unclear, or a name that is only "maybe", never changes anyone's state. Unknown persons get
 nothing. Someone leaving by a door without a camera isn't seen.
+  4. someone who is away and is surely recognised at the door, later and with no clear direction, has come home (at_door:
+     device_tracker.py asks it only for a person who is away)
 
 The boundary line ("Grænse", optional, drawn per camera on the add-on's page): the visit says which cameras have one
 (visit["boundary"]) and, per track, whether the line could be used on it (bounded) and when its feet crossed it
@@ -36,7 +38,7 @@ GROW = 1.3  # the last size over the first: this much bigger is towards the came
 MOVE = 0.12  # the feet (the box's bottom) this share of the picture's height lower: towards the camera (higher: away)
 SIDE = 0.2  # a box last seen at the border this close to the left/right side walked out of the picture sideways
 LEAVE_GRACE_S = 600  # "leaving" counts after 10 minutes without being seen arriving again (or at once: the phone left too)
-CONF = {"ring": 0.95, "order": 0.85, "size": 0.7, "move": 0.6, "both": 0.8, "crossed": 0.95}
+CONF = {"at_door": 0.6, "ring": 0.95, "order": 0.85, "size": 0.7, "move": 0.6, "both": 0.8, "crossed": 0.95}
 
 
 def _towards_means(role: str) -> str | None:
@@ -268,6 +270,28 @@ def person_info(visit: dict[str, Any], roles: dict[str, str], name: str, visit_i
         # (alone, own tracks unclear: the cameras' order still says it - the line too)
         return {**_bounded(vi, b, True), "tied": True, "cues": d.get("cues")}
     return d
+
+
+def at_door(visit: dict[str, Any], roles: dict[str, str], name: str) -> dict[str, Any] | None:
+    """A surely named person whose last sighting on this visit is at the door, whichever way they seemed to go: {at, camera}.
+    None: last seen outside, only "maybe", or a walk back that may be somebody else's. For someone who is away it means they
+    are back (a case: outside saw a person without a name, the door knew her, two counted - "unclear", and she stayed away)."""
+    p = next((p for p in visit.get("people") or [] if p and p.get("name") == name), None)
+    if not p or p.get("maybe"):
+        return None
+    names = {c.get("sn"): c.get("name") or c.get("sn") for c in visit.get("cameras") or []}
+    used = [t for t in visit.get("person_tracks") or [] if roles.get(t.get("sn"), "none") != "none"
+            and (t.get("name") == name or (not t.get("name") and t.get("like") == name))]
+    if used:
+        last = max(used, key=lambda t: t.get("last") or t.get("first") or 0)
+        if roles.get(last.get("sn")) != "door":
+            return None
+        return {"at": last.get("last") or last.get("first") or visit.get("end") or visit.get("start"), "camera": names.get(last.get("sn"))}
+    # the face without a track of its own: only when the door is the only camera that saw anybody
+    cams = {c.get("sn") for c in visit.get("cameras") or [] if roles.get(c.get("sn"), "none") != "none"}
+    if cams and all(roles.get(sn) == "door" for sn in cams):
+        return {"at": visit.get("end") or visit.get("start"), "camera": names.get(next(iter(cams)))}
+    return None
 
 
 def _maybe_back(tracks: list[dict[str, Any]], own: list[dict[str, Any]], roles: dict[str, str], name: str) -> bool:

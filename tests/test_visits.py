@@ -363,3 +363,76 @@ async def test_0260_known_people_only_still_get_their_name_on_one_already_sent(h
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=40))
         await hass.async_block_till_done()
         assert len(calls) == 2, "the waiting one dropped: only people the house knows"
+
+
+async def _phone(hass, addon):
+    calls = async_mock_service(hass, "notify", "mobile_app_x")
+    await setup(hass, ["notify.mobile_app_x"])
+    start = dt_util.utcnow()
+
+    async def at(seconds):
+        async_fire_time_changed(hass, start + timedelta(seconds=seconds))
+        await hass.async_block_till_done()
+
+    async def push(**more):
+        kinds = more.pop("kinds", ("motion", "person"))
+        addon.instances[-1].push("visit", {"visit": {**visit(cams=(BELL,), kinds=kinds, rang=more.pop("rang", False)), "picture_ready": True, **more}})
+        await hass.async_block_till_done()
+
+    return calls, at, push
+
+
+HIM = {"kinds": ("motion",), "masked": True, "none": True, "mask_wait": False}
+
+
+async def test_the_neighbour_in_an_ignored_area_sends_nothing(hass, addon):
+    calls, at, push = await _phone(hass, addon)
+    await push(mask_wait="first")
+    await at(3.1)
+    assert calls == [], "nobody has looked where the person is yet"
+    await push(**HIM)
+    await at(9)
+    await at(60)
+    assert calls == []
+
+
+async def test_a_guest_is_told_about_as_soon_as_seen_and_never_later_than_before(hass, addon):
+    calls, at, push = await _phone(hass, addon)
+    await push(mask_wait="first")
+    await at(3.1)
+    await push(labels=["person"], mask_wait=False)
+    assert len(calls) == 1, "at once, not at the deadline"
+    await at(9)
+    assert len(calls) == 1
+
+
+async def test_nobody_could_look_in_time_it_comes_as_always_and_goes_when_it_was_only_him(hass, addon):
+    calls, at, push = await _phone(hass, addon)
+    await push(mask_wait="first")
+    await at(8.1)
+    assert len(calls) == 1, "eight seconds, as without an ignored area"
+    await push(**HIM)
+    assert calls[-1].data["message"] == "clear_notification" and calls[-1].data["data"]["tag"] == calls[0].data["data"]["tag"]
+    n = len(calls)
+    await push(**HIM)
+    assert len(calls) == n
+    # somebody at the door afterwards, the same visit: a new notification that rings
+    await push(labels=["person"], mask_wait=False)
+    await at(12)
+    assert len(calls) == n + 1 and calls[-1].data["data"]["alert_once"] is False
+
+
+async def test_he_is_flagged_again_a_little_longer_to_look_but_never_lost(hass, addon):
+    calls, at, push = await _phone(hass, addon)
+    await push(mask_wait="again")
+    await at(8.1)
+    assert calls == []
+    await at(31)
+    assert len(calls) == 1
+
+
+async def test_a_ring_is_told_about_as_before(hass, addon):
+    calls, at, push = await _phone(hass, addon)
+    await push(kinds=("motion",), rang=True, masked=True, mask_wait=False)
+    await at(3.1)
+    assert len(calls) == 1

@@ -6,6 +6,11 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.33.2 – 2027-01-01
+- Fix: a person only in an ignored area (the neighbour behind the fence) no longer sends a notification. If it can't be seen in time where the person is, the notification comes as before and disappears again when it was only there
+- In an ignored area it is the person's feet that count: someone on your side of the fence is always seen, also when their body covers the neighbour's garden
+- Fix: someone who is away and is surely recognised at the door later is set to home, also when the direction wasn't clear
+
 ## 0.33.1 – 2027-01-01
 - The app feels quicker: it now fetches only the walks it shows (those that crossed a line), so each refresh is about half the size
 

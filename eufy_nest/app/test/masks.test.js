@@ -176,3 +176,117 @@ test("the camera's picture stays while it has a mask, and its frames are placed 
   assert.equal(typeof b.aligner("A"), "function");
   b.stop && b.stop();
 });
+
+/* ---------- the neighbour behind the fence: who is told about, and who isn't ---------- */
+
+// the neighbour's garden: right half, down to the top of the fence (y 0.62); our side is below it
+const GARDEN = [[0.45, 0.3], [1, 0.3], [1, 0.62], [0.45, 0.62]];
+const HIM = [0.4, 0.7, 0.61, 0.76], HIM_LOW = [0.4, 0.7, 0.635, 0.76];   // (the box ends at the fence's top, or jitters under it)
+const AT_FENCE = [0.33, 0.6, 0.85, 0.72];                                // on our side, in front of the fence: most of the body over the garden
+const AT_DOOR = [0.2, 0.2, 1, 0.5];
+
+test("the fence: he is ignored, anybody on our side is always seen - also right in front of the fence", () => {
+  assert.equal(hitPoly(GARDEN, HIM, "person"), true);
+  assert.equal(hitPoly(GARDEN, HIM_LOW, "person"), true, "the box's jitter doesn't make him a guest");
+  assert.equal(hitPoly(GARDEN, AT_FENCE, "person"), false);
+  const small = [0.34, 0.6, 0.74, 0.7];  // 70 % of the body over the garden, the feet on our side
+  assert.ok(require("../src/masks").shareInside(small, GARDEN) >= 0.6);
+  assert.equal(hitPoly(GARDEN, small, "person"), false, "the feet decide");
+  assert.equal(hitPoly(GARDEN, AT_DOOR, "person"), false);
+});
+
+/** A doorbell with the garden masked, Eufy's flags and pictures, and what the detection finds on each picture/clip. */
+function door({ busy = 0 } = {}) {
+  const { EventEmitter } = require("node:events");
+  const { Pipeline } = require("../src/pipeline");
+  const dir = tmp();
+  let now = 1e12;
+  const cam = { sn: "BELL", name: "Dør", camera: true, doorbell: true, snapshot_at: 0 };
+  const bridge = Object.assign(new EventEmitter(), { device: () => cam, snapshotFile: () => path.join(dir, "snap.jpg") });
+  fs.writeFileSync(path.join(dir, "snap.jpg"), "x");
+  const visits = new Visits({ info: () => cam, now: () => now, setTimer: () => 0, clearTimer: () => {} });
+  const masks = new Masks({ now: () => now });
+  masks.create({ sn: "BELL", points: GARDEN });
+  visits.hasMask = (sn) => masks.enabledOf(sn).length > 0;
+  let found = [];
+  const inner = new Detector({ busy: () => false, dense: 0, frames: async () => [1, 2, 3].map(() => Buffer.alloc(3)),
+                               infer: async () => out(found.map((b) => [0, 0.9, b])) });
+  const detector = { detect: async (f, o) => (busy-- > 0 ? { labels: {}, skipped: "busy" } : inner.detect(f, o)) };
+  const faces = { asked: 0, teachable: () => false, people: () => [], fromClip: async () => { faces.asked += 1; } };
+  const store = { file: (id, ext = "mp4") => path.join(dir, `${id}.${ext}`) };
+  const pipe = new Pipeline({ bridge, visits, store, detector, faces, setTimer: (f) => setTimeout(f, 0), clearTimer: clearTimeout });
+  pipe.detectOn = () => true;
+  pipe.masks = masks;
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  return {
+    visits, faces, view: () => visits.view(visits.recent[0]), tick: (s) => { now += s * 1000; },
+    flag: (kind = "person") => visits.event({ sn: "BELL", kind, state: true, at: now }),
+    picture: async (boxes) => { found = boxes; cam.snapshot_at = now; bridge.emit("snapshot", "BELL"); await settle(); },
+    clip: async (boxes, start) => { found = boxes; const v = visits.recent[0];
+      pipe._masked(v.id, "BELL", await inner.detect("c.mp4", { mask: masks.tester("BELL") }), now); await settle(); return start; },
+  };
+}
+
+test("only the neighbour in his garden: unknown until the picture is here, then no person on the visit", async () => {
+  const d = door();
+  d.flag();
+  assert.equal(d.view().mask_wait, "first", "Eufy says person, not where: the notification waits for the look");
+  d.tick(2);
+  await d.picture([HIM]);
+  const v = d.view();
+  assert.deepEqual([v.labels, v.kinds.includes("person"), v.masked, v.mask_wait, v.none], [[], false, true, false, true]);
+  assert.equal(d.faces.asked, 0, "his face isn't read");
+  d.tick(1);
+  assert.equal(d.view().masked, true);
+});
+
+test("a guest: seen on the picture at once - alone, beside the neighbour, or right at the fence", async () => {
+  for (const boxes of [[AT_DOOR], [HIM, AT_DOOR], [AT_FENCE], [HIM, AT_FENCE]]) {
+    const d = door();
+    d.flag(); d.tick(2);
+    await d.picture(boxes);
+    const v = d.view();
+    assert.deepEqual([v.labels, v.masked, v.mask_wait], [["person"], false, false], JSON.stringify(boxes));
+  }
+});
+
+test("a guest who comes after the neighbour, in the same visit, is told about", async () => {
+  const d = door();
+  d.flag(); d.tick(2); await d.picture([HIM]);
+  assert.equal(d.view().masked, true);
+  d.tick(20); d.flag();
+  assert.equal(d.view().masked, false, "a new flag may be somebody else");
+  assert.equal(d.view().mask_wait, "again");
+  d.tick(2); await d.picture([HIM, AT_DOOR]);
+  assert.deepEqual([d.view().labels, d.view().mask_wait], [["person"], false]);
+});
+
+test("nobody found on the picture: still unknown, and Eufy's flag stands - a guest is never lost", async () => {
+  const d = door();
+  d.flag(); d.tick(2); await d.picture([]);
+  assert.deepEqual([d.view().labels, d.view().masked, d.view().mask_wait], [["person"], false, "first"]);
+  d.tick(40); await d.clip([HIM]);
+  assert.deepEqual([d.view().labels, d.view().masked], [[], true], "the clip shows it was only him");
+});
+
+test("a ring never waits, and a busy detection is asked again", async () => {
+  const d = door();
+  d.flag(); d.flag("ring");
+  assert.equal(d.view().mask_wait, false);
+  const b = door({ busy: 3 });
+  b.flag(); b.tick(2); await b.picture([HIM]);
+  assert.equal(b.view().masked, true);
+});
+
+test("without an ignored area nothing waits; a flag on another camera isn't taken away", async () => {
+  const d = door();
+  d.visits.hasMask = () => false;
+  d.flag();
+  assert.equal(d.view().mask_wait, false);
+  const v = new Visits({ info: () => ({ name: "x" }) });
+  const a = v.event({ sn: "A", kind: "person", state: true, at: 1000 });
+  v.event({ sn: "B", kind: "person", state: true, at: 1500 });
+  v.masked(a.id, ["person"], "A", 1200);
+  assert.deepEqual(v.view(a).labels, ["person"], "B's person may be someone else");
+  v.stop();
+});

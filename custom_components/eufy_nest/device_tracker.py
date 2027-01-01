@@ -31,9 +31,10 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, SIGNAL_UPDATE
-from .presence import LEAVE_GRACE_S, changes
+from .presence import CONF, LEAVE_GRACE_S, at_door, changes
 
 PHONE_STALE = timedelta(hours=24)  # a phone not heard from this long: its location is taken as off
+AT_DOOR_AFTER_S = 120  # away, then recognised at the door this long after leaving: back home (sooner: may be the same walk out)
 PHONE_HINT_S = 300  # "Telefonen kom lige hjem": a phone home within this of a visit (either side)
 
 
@@ -177,6 +178,8 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
                 known[name].camera(state, info, v.get("id"))
         for name, why in skipped:
             if name in known:
+                if why != "maybe_back" and name not in guests and (seen := at_door(v, roles, name)) and known[name].back(seen, v.get("id")):
+                    continue
                 known[name].uncertain(why, v)
         if phone_hints(hass, entry) != getattr(rt, "hints_sent", None):
             from . import mirror
@@ -397,6 +400,18 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
         self._save()
         self._schedule()
         self._update()
+
+    @callback
+    def back(self, seen: dict[str, Any], visit: str | None) -> bool:
+        """Away, and now surely recognised at the door without a clear direction: home. -> whether it was so."""
+        at, left = _dt(seen.get("at")), _dt(self._since)
+        if self._home is not False or not at or (visit and self.from_visit(visit)):
+            return False
+        if left and at - left < timedelta(seconds=AT_DOOR_AFTER_S):
+            return False
+        self.camera("home", {"at": seen["at"], "camera": seen.get("camera"), "direction": "arriving", "how": "at_door",
+                             "confidence": CONF["at_door"]}, visit)
+        return self._home is True
 
     @staticmethod
     def _slim(info: dict[str, Any]) -> dict[str, Any]:

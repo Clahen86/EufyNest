@@ -66,9 +66,24 @@ function kindsSeen(v) {
   if ((v.parked || v.carFixed) && !best.car) k = k.filter((x) => x !== "vehicle");
   if (v.notAnimal) k = k.filter((x) => x !== "pet");  // ("Ikke et dyr")
   // (what was only in an ignored area - masks.js - and never seen elsewhere: Eufy's own flag for it doesn't count either)
-  if (v.masked) k = k.filter((x) => !(MASK_KIND[x] && v.masked.includes(MASK_KIND[x]) && !best[MASK_KIND[x]]));
-  return k;
+  const gone = maskedKinds(v, best);
+  return gone.length ? k.filter((x) => !gone.includes(x)) : k;
 }
+/**
+ * Eufy's flags that were only about an ignored area: looked at and found there, seen nowhere else, and every flag of that
+ * kind is from a camera and a time that was looked at - a flag since then, or on another camera, may be someone at the door.
+ */
+function maskedKinds(v, best = bestSeen(v)) {
+  if (!v.masked) return [];
+  return (v.kinds || []).filter((x) => {
+    const l = MASK_KIND[x];
+    if (!l || !v.masked.includes(l) || best[l]) return false;
+    const at = (v.maskAt || {})[l];
+    if (!at) return true;  // (kept before the looks had a time)
+    return (v.events || []).filter((e) => e.kind === x).every((e) => e.at <= Math.max(at[e.sn] || -Infinity, at["*"] || -Infinity) + LOOK_SLACK_MS);
+  });
+}
+const LOOK_SLACK_MS = 2000;
 const MASK_KIND = { person: "person", vehicle: "car", pet: "animal" };
 
 /**
@@ -622,7 +637,8 @@ class Visits extends EventEmitter {
     this.n += 1;
     const n = { id: makeId(at, this.n), start: at, end: at, last: at, cameras: [], kinds: [], rang: false, picture: null, clips: [],
                 open: false, best: {}, detected: 0, picture_frame: null, detect_ms: 0, people: null, personHits: [], tracks: [], cars: [],
-                events: [], perClip: [], parked: v.parked, ...(v.masked ? { masked: [...v.masked] } : {}) };
+                events: [], perClip: [], parked: v.parked, ...(v.masked ? { masked: [...v.masked] } : {}),
+                ...(v.maskAt ? { maskAt: JSON.parse(JSON.stringify(v.maskAt)) } : {}), ...(v.looked ? { looked: { ...v.looked } } : {}) };
     [v.clips, n.clips] = part(v.clips, (c) => move.has(c.id));
     [v.events, n.events] = part(v.events, (e) => e.at >= at);
     [v.perClip, n.perClip] = part(v.perClip, (c) => move.has(c.clip));
@@ -662,11 +678,37 @@ class Visits extends EventEmitter {
     return n;
   }
 
-  /** Detections of these labels fell in an ignored area (masks.js): Eufy's own flag for them alone makes no visit. */
-  masked(visitId, labels) {
+  /** Eufy's own flags for the visit that count (not those only about an ignored area). */
+  kindsOf(visitId) {
+    const v = this.raw(visitId), gone = v ? maskedKinds(v) : [];
+    return v ? v.kinds.filter((k) => !gone.includes(k)) : [];
+  }
+
+  /** A camera with ignored areas was looked at (a clip, or a picture where something was found), up to `at`. */
+  looked(visitId, sn, at) {
+    const v = this.raw(visitId);
+    if (!v) return;
+    v.looked = { ...(v.looked || {}), [sn]: Math.max((v.looked || {})[sn] || 0, at || this.now()) };
+  }
+
+  /**
+   * Is it still unknown where the one Eufy flagged is - on a camera with ignored areas, and nothing seen by us yet?
+   * false | "first" | "again" (after something in the area was already put aside on this visit)
+   */
+  _maskWait(v) {
+    if (!this.hasMask || v.rang || Object.keys(bestSeen(v)).length) return false;
+    const open = (v.events || []).some((e) => MASK_KIND[e.kind] && this.hasMask(e.sn) && e.at > ((v.looked || {})[e.sn] || -Infinity) + LOOK_SLACK_MS);
+    return open ? (v.masked ? "again" : "first") : false;
+  }
+
+  /** Detections of these labels fell in an ignored area (masks.js): Eufy's own flag for them alone makes no visit.
+   *  `sn`, `at`: the camera, and the time the look covers (its flags until then). */
+  masked(visitId, labels, sn = "*", at = this.now()) {
     const v = this.raw(visitId);
     if (!v || !Array.isArray(labels) || !labels.length) return;
     v.masked = [...new Set([...(v.masked || []), ...labels])];
+    v.maskAt = v.maskAt || {};
+    for (const l of labels) v.maskAt[l] = { ...(v.maskAt[l] || {}), [sn]: Math.max((v.maskAt[l] || {})[sn] || 0, at) };
     this.emit("visit", this.view(v));
   }
 
@@ -724,7 +766,10 @@ class Visits extends EventEmitter {
 
   /** The visit as told to Home Assistant: cameras with their names, in the order they saw it. */
   view(v) {
-    return { id: v.id, start: v.start, end: v.end, open: v.open, rang: v.rang, kinds: [...v.kinds], picture: v.picture,
+    const aside = maskedKinds(v);
+    return { id: v.id, start: v.start, end: v.end, open: v.open, rang: v.rang, kinds: v.kinds.filter((k) => !aside.includes(k)), picture: v.picture,
+             // (Ignorer områder: what Eufy flagged was only there; or nobody has looked yet where it is)
+             masked: aside.length > 0, mask_wait: this._maskWait(v),
              picture_at: v.picture_at || null,
              picture_ready: !!v.picture_ready || !!v.picture_frame,  // the visit's own picture is kept (never an older event's)
              cameras: v.cameras.map((sn) => ({ sn, name: (this.info(sn) || {}).name || sn })),
@@ -733,7 +778,7 @@ class Visits extends EventEmitter {
              // every clip so far and found nothing, and Eufy said no person and nobody rang - likely a false alarm
              labels: labelsSaid(v),
              detected: v.detected || 0,
-             none: (v.detected || 0) > 0 && !labelsSaid(v).length && !v.rang,
+             none: ((v.detected || 0) > 0 || aside.length > 0) && !labelsSaid(v).length && !v.rang,
              best: Object.fromEntries(Object.entries(bestSeen(v)).map(([l, h]) => [l, { sn: h.sn, score: Math.round(h.score * 100) / 100 }])),
              detect_ms: v.detect_ms || 0,
              people: v.people ? trimUnknown(v.people, crowdOf(v)).map((p) => ({ ...p })) : null,  // (older visits kept both)

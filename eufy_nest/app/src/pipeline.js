@@ -35,6 +35,18 @@ function colourWord(text) {
   return null;
 }
 
+/** A JPEG file's size {w, h} from its header, or null. */
+function jpegSize(file) {
+  let b;
+  try { b = fs.readFileSync(file); } catch (_e) { return null; }
+  for (let i = 2; i + 9 < b.length && b[i] === 0xff;) {
+    const m = b[i + 1];
+    if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { h: b.readUInt16BE(i + 5), w: b.readUInt16BE(i + 7) };
+    i += 2 + b.readUInt16BE(i + 2);
+  }
+  return null;
+}
+
 class Pipeline {
   constructor({ bridge, visits, queue = null, store = null, detector = null, faces = null, setTimer = setTimeout, clearTimer = clearTimeout,
                 now = Date.now }) {
@@ -613,10 +625,13 @@ class Pipeline {
    * After a detection: what the camera's masks took away is told to the visit (Eufy's own flag for it no longer makes the
    * visit - masks.js), and the small far-off detections left are kept for a mask suggestion (checked now and then).
    */
-  _masked(visitId, sn, res) {
+  _masked(visitId, sn, res, at = this.now(), clip = true) {
     if (!res) return;
-    if (res.masked && res.masked.n) {
-      if (visitId && this.visits.masked) this.visits.masked(visitId, res.masked.labels);
+    const found = !!(res.masked && res.masked.n);
+    // (a clip, or a picture with something on it, settles where Eufy's flags until `at` were; an empty picture doesn't)
+    if (visitId && this.visits.looked && !res.skipped && (clip || found || Object.keys(res.labels || {}).length)) this.visits.looked(visitId, sn, at);
+    if (found) {
+      if (visitId && this.visits.masked) this.visits.masked(visitId, res.masked.labels, sn, at);
       debug(`clip on camera …${String(sn).slice(-4)}: ${res.masked.n} detection${res.masked.n === 1 ? "" : "s"} in an ignored area`);
     }
     if (!this.masks) return;
@@ -758,7 +773,7 @@ class Pipeline {
     // (the camera's "Ignorer områder": what falls in one is no detection - masks.js)
     const mask = this.masks ? this.masks.tester(clip.sn) : null;
     const res = await this.detector.detect(file, { pet: !!(raw && (raw.kinds || []).includes("pet")), ...(align ? { align } : {}), ...(mask ? { mask } : {}) });
-    this._masked(clip.visit, clip.sn, res);
+    this._masked(clip.visit, clip.sn, res, Math.max(clip.end || 0, (clip.rec_start || clip.start || 0) + (clip.seconds || 0) * 1000) || this.now());
     if (this._parkedCar(clip.sn, res, false)) {
       delete res.labels.car;  // (only parked: not on the visit, no plate read)
       if (clip.visit && this.visits.parked) this.visits.parked(clip.visit);
@@ -842,7 +857,7 @@ class Pipeline {
     }
     // no usable face yet, but someone was there (our detection or Eufy's own flag - at night ours often sees nobody):
     // the clip's whole frames searched for a face. Teach buttons only once there is one.
-    const someone = v && ((res.labels && res.labels.person) || (v.kinds || []).includes("person") || v.rang);
+    const someone = v && ((res.labels && res.labels.person) || this._flags(v).includes("person") || v.rang);
     if (v && this.faces && someone && this.faces.fromClip) {
       if (!this.faces.teachable(v.id)) {
         await this.faces.fromClip(v.id, clip.sn, file, clip.id);
@@ -888,24 +903,49 @@ class Pipeline {
       if (raw) raw.picture_ready = true;
       v.picture_ready = true;  // (the same view the API sends on)
     } catch (_e) { return; /* the next picture */ }
+    if (this.masks && this.masks.enabledOf(v.picture).length) {
+      // ("Ignorer områder": where the person is first - the neighbour's face in his own garden isn't read)
+      const key = `${v.id}@${at}`;
+      if (this._looking === key) return;  // (the same picture told twice: its look is under way, or done)
+      this._looking = key;
+      this._detectPicture(raw || v, v.picture, dst, at).then(() => this._faceFromPicture(raw || v, v.picture, dst)).catch(() => {});
+      return;
+    }
     this._faceFromPicture(raw || v, v.picture, dst);
     this._detectPicture(raw || v, v.picture, dst);
+  }
+
+  /** Eufy's own flags that count on the visit (not those only about an ignored area). */
+  _flags(v) { return (v && this.visits.kindsOf ? this.visits.kindsOf(v.id) : v && v.kinds) || []; }
+
+  /** The picture shows the same view as the one the areas are drawn on (its shape) - a cut-out says nothing of where. */
+  _sameView(sn, file) {
+    const ref = this.boundaries && this.boundaries.refFile ? jpegSize(this.boundaries.refFile(sn, "day")) : null, pic = jpegSize(file);
+    return !ref || !pic || Math.abs(ref.w / ref.h / (pic.w / pic.h) - 1) < 0.04;
   }
 
   /**
    * The detection on the visit's own picture too - a car and its plate in Eufy's event picture are found when the HomeBase
    * has no clip. Once per visit; nothing found changes nothing (it never makes a visit a false alarm).
    */
-  async _detectPicture(v, sn, file) {
-    if (!v || !this.detector || !this.detectOn() || this._picDetect.has(v.id)) return;
-    this._picDetect.add(v.id);
+  async _detectPicture(v, sn, file, at = null, tries = 0) {
+    // (a camera with ignored areas: every new picture of the visit, so someone who comes after the neighbour is seen)
+    const key = v && at ? `${v.id}@${at}` : v && v.id;
+    if (!v || !this.detector || !this.detectOn() || this._picDetect.has(key)) return;
+    this._picDetect.add(key);
     if (this._picDetect.size > 100) this._picDetect.delete(this._picDetect.values().next().value);
+    if (at && !this._sameView(sn, file)) return;
     let res;
     // (Eufy said "pet": the animals looked for harder here too)
     const align = this.boundaries ? this.boundaries.aligner(sn) : null;
     const mask = this.masks ? this.masks.tester(sn) : null;
     try { res = await this.detector.detect(file, { pet: (v.kinds || []).includes("pet"), ...(align ? { align } : {}), ...(mask ? { mask } : {}) }); } catch (_e) { return; }
-    this._masked(v.id, sn, res);
+    if (at && res && res.skipped === "busy" && tries < 8) {
+      await new Promise((done) => this.setTimer(done, 500));  // (the notification waits for this look: again in a moment)
+      this._picDetect.delete(key);
+      return this._detectPicture(v, sn, file, at, tries + 1);
+    }
+    this._masked(v.id, sn, res, at || this.now(), false);
     if (this._parkedCar(sn, res, true)) {
       delete res.labels.car;
       if (this.visits.parked) this.visits.parked(v.id);
@@ -923,7 +963,7 @@ class Pipeline {
    */
   async _faceFromPicture(v, sn, file) {
     if (!v || !this.faces || !this.faces.fromClip || this._picFace.has(v.id)) return;
-    const someone = (v.kinds || []).includes("person") || v.rang || (v.labels || []).includes("person");
+    const someone = this._flags(v).includes("person") || v.rang || (v.labels || []).includes("person");
     if (!someone) return;
     if (this.faces.teachable(v.id)) { debug(`face from picture of visit ${v.id}: skipped - it already has one`); return; }
     this._picFace.add(v.id);
