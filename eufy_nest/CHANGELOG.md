@@ -6,6 +6,13 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.33.0 – 2027-01-01
+- Parked cars no longer show on visits: a car that someone walks in front of stays one car, a box that stands still counts as parked, pan-tilt cameras take their own turning into account, and parked spots are kept across restarts (a spot used on 3+ days is remembered for 14 days). A car crossing a car line always shows
+- Ignore areas: draw areas on a camera's picture where nothing counts (a road, a tree in the wind). EufyNest can suggest areas too, used only after a tap
+- "That was wrong" right in the notification: "Not {name}", "The car stood still", "Not an animal" and "Wrong" on line alerts - the notification then says "Fixed ✓"
+- Voice (off by default, doorbells only): a voice heard at the door can make a "maybe" sure. It never names anyone alone and never goes against a face. No sound is ever stored - only a voice print, deletable per person
+- Night patrol (off by default, pan-tilt cameras): at night the camera turns through chosen positions, looks, and always returns home. It only tells about an unknown person or a car missing from its usual spot. Skips rounds on low battery or while recording
+
 ## 0.32.0 – 2026-12-31
 - Faces found on a visit are now kept across restarts and updates - before, every restart forgot them, so older visits showed no face and couldn't be named or corrected. 200 visits are kept instead of 50
 - When a visit is split in two, each face follows the part it was seen in
