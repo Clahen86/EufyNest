@@ -103,7 +103,10 @@ class Ui {
       capabilities: caps, cameras: cams,
       // the recognition level in use, the one this machine can carry, and what it costs here (measured)
       recognition: rt.recognition ? { ...rt.recognition(), reid_ms: rt.detector.reidMs || null, strong_ms: rt.detector.strongMs || null } : null,
-      visits: rt.visits.list().map((v) => ({ ...v, faces: rt.faces.facesOf ? rt.faces.facesOf(v.id).length : 0,
+      // (the page only draws the walks that crossed a line - every other track is left out: it was over half the
+      // state, sent every 6 s; the integration reads the full tracks over its own connection)
+      visits: rt.visits.list().map((v) => ({ ...v, person_tracks: (v.person_tracks || []).filter((t) => t && (t.crossed || (t.lines || []).length)),
+        faces: rt.faces.facesOf ? rt.faces.facesOf(v.id).length : 0,
         face_names: rt.faces.facesOf ? rt.faces.facesOf(v.id).map((f) => f.name) : [] })),
       login: { connected: !!st.connected, auth: st.auth ? { type: st.auth.type, image: st.auth.image } : null },
       health: rt.watchdog.all(), stations: (st.stations || []).map((x) => ({ sn: x.sn, name: x.name, model: x.model, props: x.props || {},
