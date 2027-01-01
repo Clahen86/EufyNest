@@ -6,6 +6,9 @@ Like it? A coffee helps me keep making it – thank you! ☕
 
 Newest first. Each version lists what changed since the one before.
 
+## 0.33.1 – 2027-01-01
+- The app feels quicker: it now fetches only the walks it shows (those that crossed a line), so each refresh is about half the size
+
 ## 0.33.0 – 2027-01-01
 - Parked cars no longer show on visits: a car that someone walks in front of stays one car, a box that stands still counts as parked, pan-tilt cameras take their own turning into account, and parked spots are kept across restarts (a spot used on 3+ days is remembered for 14 days). A car crossing a car line always shows
 - Ignore areas: draw areas on a camera's picture where nothing counts (a road, a tree in the wind). EufyNest can suggest areas too, used only after a tap
