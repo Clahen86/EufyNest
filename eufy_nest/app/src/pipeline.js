@@ -11,6 +11,7 @@ const { REID_MODEL } = require("./hints");
 const { countAcross, clipPeople, ONE_CLIP, ONE_CLIP_STRONG } = require("./across");
 const { crowdOf, trackNames, FACE_SOURCES } = require("./visits");
 const { Spots } = require("./spots");
+const { clarity, trackOf, facePlan, frameQuality, CLEAR, BETTER } = require("./bestface");
 
 const MAX_EVENT_MS = 60e3;
 const PLATE_CARS = 3;    // the cars of one clip whose plates are tried, largest first
@@ -358,14 +359,15 @@ class Pipeline {
    * learns its own person's height and clothes, and the dog taken for a person can be named as the dog. At most 4 boxes,
    * the persons first.
    */
-  async _group(v, sn, crowdFile, crowd, given, pets = []) {
+  async _group(v, sn, crowdFile, crowd, given, pets = [], q = null) {
     if (!this.detector.markFrame || !this.visits.group) return;
     const people = crowd.slice(0, 4), animals = (pets || []).slice(0, 4 - people.length);
     if (!people.length || people.length + animals.length < 2) return;
     const raw = this.visits.raw ? this.visits.raw(v.id) : null;
     if (raw && raw.group) {
       const g = raw.group, was = g.boxes.filter((_b, i) => ((g.kinds || [])[i] || "person") === "person").length;
-      if (was > people.length || (was === people.length && g.boxes.length >= people.length + animals.length)) return;
+      const better = was === people.length && g.boxes.length === people.length + animals.length && !(g.names || []).some(Boolean) && q != null && g.q != null && q > BETTER * g.q;
+      if (!better && (was > people.length || (was === people.length && g.boxes.length >= people.length + animals.length))) return;
     }
     const src = this.store.file(crowdFile, "jpg");
     const marked = `${crowdFile}-marked`;
@@ -387,7 +389,7 @@ class Pipeline {
     let looks = given !== undefined ? given : this.reidOn && this.reidOn() && this.detector.reidPrints ? await this.detector.reidPrints(src, boxes.slice(0, people.length)).catch(() => null) : null;
     if (Array.isArray(looks)) looks = boxes.map((_b, i) => (kinds[i] === "person" ? looks[i] || null : null));
     const species = [...people.map(() => null), ...animals.map((a) => a.species || null)];
-    this.visits.group(v.id, { file: crowdFile, marked, sn, boxes, kinds, hists, looks, looksModel: looks ? REID_MODEL : null, aprints, crops, species });
+    this.visits.group(v.id, { file: crowdFile, marked, sn, ...(q != null ? { q } : {}), boxes, kinds, hists, looks, looksModel: looks ? REID_MODEL : null, aprints, crops, species });
   }
 
   /** A group box's animal crop (kept beside the clip) and its picture print -> {crop, print} (null each: not readable now). */
@@ -766,6 +768,39 @@ class Pipeline {
     return n ? n.id : null;
   }
 
+  /**
+   * Each followed person's clearest face in the clip: a few of their frames tried (bestface.facePlan), the clearest kept.
+   * People coming one after another each get their own. -> {hits: one per person with a face, seen: [{track, t, clear}]
+   * (every look, for the group's frame)} | null (can't be tried here: the faces as before)
+   */
+  async _bestFaces(clip, file, res) {
+    const tracks = (res.people || []).filter((t) => t.path && t.path.length);
+    if (!tracks.length || !this.store || !this.faces.look || !this.faces.useBuiltin() || !this.detector.frameShots || !this.faces.allowed(clip.sn)) return null;
+    const also = (res.crowdFrames || []).slice(0, 3).map((f) => f.frame);
+    const plans = tracks.map((t) => facePlan(t, this.detector.faceTries || 5, also));
+    const name = (t) => `${clip.id}-t${Math.round(t * 100)}`;
+    const fileOf = (t) => this.store.file(name(t), "jpg");
+    const made = new Set(await this.detector.frameShots(file, [...new Set(plans.flat().map((p) => p.t))], fileOf));
+    const hits = [], seen = [], keep = new Set();
+    for (const [i, plan] of plans.entries()) {
+      let best = null;
+      for (const p of plan) {
+        if (!made.has(p.t)) continue;
+        const f = await this.faces.look(fileOf(p.t), p.box).catch(() => null);
+        const clear = clarity(f) || 0;
+        seen.push({ track: i, t: p.t, clear });
+        if (f && (!best || clear > best.clear)) best = { p, clear };
+        if (clear >= CLEAR) break;
+      }
+      if (!best) continue;
+      keep.add(best.p.t);
+      const [y0, x0, y1, x1] = best.p.box;
+      hits.push({ label: "person", file: name(best.p.t), frame: best.p.t, box: [...best.p.box], area: (y1 - y0) * (x1 - x0), track: `${clip.id}#${res.people.indexOf(tracks[i])}`, clear: best.clear });
+    }
+    for (const t of made) if (!keep.has(t)) { try { fs.unlinkSync(fileOf(t)); } catch (_e) { /* gone */ } }
+    return { hits: hits.sort((a, b) => b.clear - a.clear), seen, tracks };
+  }
+
   async _detectOne(clip, file) {
     const raw = clip.visit && this.visits.raw ? this.visits.raw(clip.visit) : null;
     // (a camera with a boundary line: each frame placed on the line's picture - boundary.js)
@@ -794,7 +829,8 @@ class Pipeline {
     // took seconds more. The crowd frame's faces follow below (the same face again is not counted twice: faces.js).
     const early = !!(v && this.faces && res.labels && res.labels.person && res.labels.person.file);
     if (early) {
-      const people = await this.faces.clip(v.id, clip.sn, [res.labels.person]);
+      const on = trackOf(res.people, res.labels.person.frame, res.labels.person.box);
+      const people = await this.faces.clip(v.id, clip.sn, [{ ...res.labels.person, ...(on >= 0 ? { track: `${clip.id}#${on}` } : {}) }]);
       if (people) this.visits.people(v.id, people);
     }
     if (v && this.plates && res.labels && res.labels.car) await this._plate(v, clip.sn, file, res.labels.car, false, clip.id, res.cars);
@@ -809,19 +845,28 @@ class Pipeline {
     if (v && this.faces && res.labels && res.labels.person) {
       // every person in the frame where most people are (not only the largest box), and that frame's own faces too:
       // several people at the door each get a face - the same person only once (faces.js)
-      const hits = [];  // (the best frame was read above: early)
-      const crowd = res.persons || [];
+      const hits = [];  // (the largest frame was read above: early)
+      // each person's clearest face first (not the largest picture of them): also those who came one after another
+      const clearest = await this._bestFaces(clip, file, res).catch(() => null);
+      if (clearest) hits.push(...clearest.hits);
+      // the frame for "who is who": of those with everybody in, the one that shows them - and their faces - best
+      let crowd = res.persons || [], pets = res.crowdAnimals || [], quality = null;
+      if (crowd.length + pets.length >= 2 && crowd.every((p) => p.box)) {
+        const faceAt = (p, t) => { const i = clearest ? trackOf(clearest.tracks, t, p.box) : -1; const s = i >= 0 && clearest.seen.find((x) => x.track === i && x.t === t); return s ? s.clear : null; };
+        const rate = (f) => frameQuality(f.persons.map((p) => p.box), f.persons.map((p) => faceAt(p, f.frame)));
+        quality = rate({ persons: crowd, frame: crowd.length ? crowd[0].frame : 0 });
+        for (const f of res.crowdFrames || []) { const q = rate(f); if (q > quality) { quality = q; crowd = f.persons; pets = f.animals; } }
+      }
       let crowdFile = null, clipN = crowd.length;
       if (crowd.length && this.store) {
         crowdFile = `${clip.id}-persons`;
         const out = this.store.file(crowdFile, "jpg");
-        if (out && await this.detector.saveFrame(file, crowd[0].frame, out)) hits.push(...crowd.map((h) => ({ ...h, file: crowdFile })));
+        if (out && await this.detector.saveFrame(file, crowd[0].frame, out)) hits.push(...crowd.filter((h) => !clearest || trackOf(clearest.tracks, h.frame, h.box) < 0).map((h) => ({ ...h, file: crowdFile })));
         else crowdFile = null;
         // body and clothes of everyone in that frame, once: for the coloured frames and for counting across cameras
         const looks = crowdFile && this.reidOn && this.reidOn() && this.detector.reidPrints
           ? await this.detector.reidPrints(this.store.file(crowdFile, "jpg"), crowd.slice(0, 4).map((p) => p.box)).catch(() => null) : null;
-        const pets = res.crowdAnimals || [];
-        if (crowdFile && crowd.length + pets.length >= 2) await this._group(v, clip.sn, crowdFile, crowd, looks, pets);
+        if (crowdFile && crowd.length + pets.length >= 2) await this._group(v, clip.sn, crowdFile, crowd, looks, pets, quality);
         // people coming out one after another (never in one frame together): each followed person's own print, only
         // when the clip has more than one - else the fullest frame says it all
         let n = crowd.length, seenLooks = looks;

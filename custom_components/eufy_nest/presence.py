@@ -17,6 +17,8 @@ other goes out. Per person:
 A name that can't be tied to a track gets the visit's direction (the old rule: ring, the cameras' order, the largest
 person's size). Anything unclear, or a name that is only "maybe", never changes anyone's state. Unknown persons get
 nothing. Someone leaving by a door without a camera isn't seen.
+  (out, then in again on one visit - the door after the walk outside: whoever is away is home again, came_back; out once
+  more after that counts from there)
   4. someone who is away and is surely recognised at the door, later and with no clear direction, has come home (at_door:
      device_tracker.py asks it only for a person who is away)
 
@@ -37,6 +39,7 @@ ROLES = ("none", "door", "outside_in", "outside_out")
 GROW = 1.3  # the last size over the first: this much bigger is towards the camera (1/GROW: away from it)
 MOVE = 0.12  # the feet (the box's bottom) this share of the picture's height lower: towards the camera (higher: away)
 SIDE = 0.2  # a box last seen at the border this close to the left/right side walked out of the picture sideways
+RETURN_S = 20  # seen outside and then at the door again at least this long after stepping out: came back (sooner: the same walk out)
 LEAVE_GRACE_S = 600  # "leaving" counts after 10 minutes without being seen arriving again (or at once: the phone left too)
 CONF = {"at_door": 0.6, "ring": 0.95, "order": 0.85, "size": 0.7, "move": 0.6, "both": 0.8, "crossed": 0.95}
 
@@ -248,18 +251,21 @@ def person_info(visit: dict[str, Any], roles: dict[str, str], name: str, visit_i
     """One named person's direction on this visit: their own tracks, else (no track tied to the name) the visit's."""
     names = {c.get("sn"): c.get("name") or c.get("sn") for c in visit.get("cameras") or []}
     tracks = visit.get("person_tracks") or []
-    people = [p for p in visit.get("people") or [] if p]
-    # their own tracks: with their face, or an unnamed one the body re-ID says is surely them (the add-on's like)
-    own = [t for t in tracks if t.get("name") == name or (not t.get("name") and t.get("like") == name)]
-    alone = len(people) <= 1 and (visit.get("crowd") or 0) <= 1
-    if not own and alone:
-        own = list(tracks)  # (only one person on the visit: every track is theirs)
+    own, alone = _own(visit, name), _alone(visit)
     vi = visit_info if visit_info is not None else infer(visit, roles)
     # when it happened (ms): the person's last sighting, else the visit's end - what is newer, camera or phone, wins
     at = max((t.get("last") or 0 for t in own), default=0) or visit.get("end") or visit.get("start")
     vi = {**vi, "at": at}
     if not own:
         return {**_bounded(vi, boundary(visit, tracks), False), "tied": False}
+    # out, in and then out again on one visit: what came before the last time in is over - only the way after it counts
+    # (out and in, and no more: nothing here - device_tracker.py asks came_back() for someone who is away)
+    line = _in_order(own, roles)
+    back = _returned(line, roles)
+    if back is not None:
+        if not any(_kind(roles.get(t.get("sn"), "none")) == "outside" for t in line[back:]):
+            return {"direction": None, "how": "out_and_back", "camera": names.get(line[-1].get("sn")), "confidence": 0.0, "tied": True, "at": at}
+        own = line[back:]
     b = boundary(visit, own)
     d = _bounded({**person_direction(own, roles, names), "tied": True, "at": at}, b, True)
     if visit.get("rang") and d["direction"] != "leaving":
@@ -292,6 +298,54 @@ def at_door(visit: dict[str, Any], roles: dict[str, str], name: str) -> dict[str
     if cams and all(roles.get(sn) == "door" for sn in cams):
         return {"at": visit.get("end") or visit.get("start"), "camera": names.get(next(iter(cams)))}
     return None
+
+
+def _returned(tracks: list[dict[str, Any]], roles: dict[str, str]) -> int | None:
+    """Out and in again on one visit: the index (by time) of the door track that is the last coming back, or None. The
+    door must see them after the last outside sighting, RETURN_S after they stepped out, and not walking away from it."""
+    found, went = None, None  # went: when the walk outside began, outside_end: the last sighting out there
+    outside_end, door = 0.0, False  # door: seen at the door before it (someone who comes from outside is just arriving)
+    for i, t in enumerate(tracks):
+        first, last = t.get("first") or 0, t.get("last") or t.get("first") or 0
+        if _kind(roles.get(t.get("sn"), "none")) == "outside":
+            if door:
+                went, outside_end = (first if went is None else went), max(outside_end, last)
+            continue
+        door = True
+        if went is not None and first >= outside_end and first - went >= RETURN_S * 1000 and track_way(t)[0] != "away":
+            found, went, outside_end = i, None, 0.0
+    return found
+
+
+def came_back(visit: dict[str, Any], roles: dict[str, str], name: str) -> dict[str, Any] | None:
+    """A surely named person who was outside and was last seen back at the door, on their own tracks: {at, camera}. They are
+    home - also when the same visit had just set them away (a case: out, then in again 48 s later, and he stayed away)."""
+    p = next((p for p in visit.get("people") or [] if p and p.get("name") == name), None)
+    if not p or p.get("maybe"):
+        return None
+    own = _in_order(_own(visit, name), roles)
+    i = _returned(own, roles)
+    if i is None or any(_kind(roles.get(t.get("sn"), "none")) == "outside" for t in own[i:]):
+        return None
+    t = own[-1]
+    names = {c.get("sn"): c.get("name") or c.get("sn") for c in visit.get("cameras") or []}
+    return {"at": t.get("last") or t.get("first"), "camera": names.get(t.get("sn"))}
+
+
+def _in_order(tracks: list[dict[str, Any]], roles: dict[str, str]) -> list[dict[str, Any]]:
+    return sorted((t for t in tracks if roles.get(t.get("sn"), "none") != "none"), key=lambda t: t.get("first") or 0)
+
+
+def _own(visit: dict[str, Any], name: str) -> list[dict[str, Any]]:
+    """A named person's tracks: with their face, or an unnamed one the body re-ID says is surely them (the add-on's like);
+    all of them when they were the only one on the visit."""
+    tracks = visit.get("person_tracks") or []
+    own = [t for t in tracks if t.get("name") == name or (not t.get("name") and t.get("like") == name)]
+    return own or (list(tracks) if _alone(visit) else [])
+
+
+def _alone(visit: dict[str, Any]) -> bool:
+    return len([p for p in visit.get("people") or [] if p]) <= 1 and (visit.get("crowd") or 0) <= 1
 
 
 def _maybe_back(tracks: list[dict[str, Any]], own: list[dict[str, Any]], roles: dict[str, str], name: str) -> bool:

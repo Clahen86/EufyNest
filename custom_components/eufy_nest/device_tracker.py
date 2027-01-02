@@ -31,7 +31,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, SIGNAL_UPDATE
-from .presence import CONF, LEAVE_GRACE_S, at_door, changes
+from .presence import CONF, LEAVE_GRACE_S, at_door, came_back, changes
 
 PHONE_STALE = timedelta(hours=24)  # a phone not heard from this long: its location is taken as off
 AT_DOOR_AFTER_S = 120  # away, then recognised at the door this long after leaving: back home (sooner: may be the same walk out)
@@ -178,6 +178,9 @@ async def async_setup_entry(hass: HomeAssistant, entry, add: AddEntitiesCallback
                 known[name].camera(state, info, v.get("id"))
         for name, why in skipped:
             if name in known:
+                # out and in again on this visit: home, also when its first clips had just set them away
+                if name not in guests and (seen := came_back(v, roles, name)) and known[name].back(seen, v.get("id"), sure=True):
+                    continue
                 if why != "maybe_back" and name not in guests and (seen := at_door(v, roles, name)) and known[name].back(seen, v.get("id")):
                     continue
                 known[name].uncertain(why, v)
@@ -402,12 +405,15 @@ class EufyNestPresence(ScannerEntity, RestoreEntity):
         self._update()
 
     @callback
-    def back(self, seen: dict[str, Any], visit: str | None) -> bool:
-        """Away, and now surely recognised at the door without a clear direction: home. -> whether it was so."""
+    def back(self, seen: dict[str, Any], visit: str | None, sure: bool = False) -> bool:
+        """Away, and now surely recognised at the door without a clear direction: home. -> whether it was so. sure: their
+        own tracks went out and came in again (came_back) - the same visit, or soon after leaving, is fine then."""
         at, left = _dt(seen.get("at")), _dt(self._since)
-        if self._home is not False or not at or (visit and self.from_visit(visit)):
+        if self._home is not False or not at or (not sure and visit and self.from_visit(visit)):
             return False
-        if left and at - left < timedelta(seconds=AT_DOOR_AFTER_S):
+        if sure and left and at <= left:
+            return False
+        if not sure and left and at - left < timedelta(seconds=AT_DOOR_AFTER_S):
             return False
         self.camera("home", {"at": seen["at"], "camera": seen.get("camera"), "direction": "arriving", "how": "at_door",
                              "confidence": CONF["at_door"]}, visit)

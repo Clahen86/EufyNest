@@ -1,6 +1,6 @@
 """Away, and surely recognised at the door without a clear direction: home. And when it must not say so."""
 
-from custom_components.eufy_nest.presence import at_door
+from custom_components.eufy_nest.presence import at_door, came_back
 
 from .conftest import BELL, CAM
 from .test_presence_people import GROWS, ROLES, SHRINKS, got, leaving, now_ms, push, setup, tr, trackers, visit
@@ -73,3 +73,65 @@ def test_last_seen_outside_is_not_at_the_door():
     assert at_door(visit([BELL], []), ROLES, "Anna")["camera"] == BELL[-4:]
     assert at_door(visit([CAM, BELL], []), ROLES, "Anna") is None
     assert at_door(visit([BELL], [tr(BELL, "Anna", 1000, GROWS)], people=(("Anna", True),)), ROLES, "Anna") is None
+
+
+def round_trip(at=-60, vid="trip", back=48, last=(0.32, 0.28), more=(), name="Anna"):
+    """The case: out at the front door, 48 s later in again - one visit, alone."""
+    s = now_ms(at)
+    return {**visit([BELL, CAM], [tr(BELL, name, s, [0.31, 0.37, 0.5]), tr(CAM, name, s + 5000, [0.16, 0.008, 0.007]),
+                                  tr(BELL, name, s + back * 1000, list(last)), *more], people=((name, False),), vid=vid, start=s), "crowd": 1}
+
+
+def first_clips(v):
+    return {**v, "person_tracks": v["person_tracks"][:2]}
+
+
+async def test_out_and_in_again_on_one_visit_is_home(hass, addon):
+    """He was away by mistake; the visit's first clips said "leaving" at once, its last that he came in: he stayed away."""
+    await away(hass, addon)
+    v = round_trip()
+    await push(hass, addon, first_clips(v))
+    assert trackers(hass)["Anna"].state == "not_home"
+    await push(hass, addon, v)
+    t = trackers(hass)["Anna"]
+    assert (t.state, t.attributes["how"]) == ("home", "at_door")
+    await push(hass, addon, {**v, "open": False})  # told again: still home
+    assert trackers(hass)["Anna"].state == "home"
+
+
+async def test_somebody_home_taking_the_bin_out_stays_home(hass, addon):
+    await away(hass, addon)
+    await push(hass, addon, home_again(at=-400))
+    v = round_trip()
+    await push(hass, addon, first_clips(v))
+    assert trackers(hass)["Anna"].attributes["leaving_pending"]
+    await push(hass, addon, v)
+    t = trackers(hass)["Anna"]
+    assert t.state == "home" and not t.attributes["leaving_pending"]
+
+
+async def test_out_again_after_coming_in_counts(hass, addon):
+    await away(hass, addon)
+    v = round_trip()
+    await push(hass, addon, v)
+    assert trackers(hass)["Anna"].state == "home"
+    await push(hass, addon, round_trip(more=(tr(CAM, "Anna", now_ms(-5), SHRINKS),)))
+    assert trackers(hass)["Anna"].attributes["leaving_pending"], "the way after the last time in counts"
+
+
+def test_what_is_not_coming_back():
+    assert came_back(round_trip(), ROLES, "Anna")["camera"] == BELL[-4:]
+    assert came_back(round_trip(back=9), ROLES, "Anna") is None, "the door's second look at the same walk out"
+    assert came_back(round_trip(last=(0.3, 0.1)), ROLES, "Anna") is None, "walking away from the door"
+    assert came_back({**round_trip(), "people": [{"name": "Anna", "maybe": True}]}, ROLES, "Anna") is None
+    # from outside and to the door, slowly: simply arriving, as before
+    v = visit([CAM, BELL], [tr(CAM, "Anna", 1000, STILL), tr(BELL, "Anna", 41000, STILL)])
+    assert came_back(v, ROLES, "Anna") is None and got(v)[0] == {"Anna": "home"}
+
+
+def test_a_line_crossed_outwards_only_does_not_hide_the_way_in():
+    v = round_trip()
+    v["boundary"] = [CAM]
+    v["person_tracks"][1].update(bounded=True, crossed={"dir": "out", "at": v["person_tracks"][1]["first"]})
+    assert got(v) == ({}, {"Anna": "out_and_back"})
+    assert got(first_clips(v))[0] == {"Anna": "not_home"}

@@ -15,6 +15,7 @@ const path = require("node:path");
 const detectors = require("./detectors");
 const { frameHits, best, THRESHOLDS, personOrAnimal, largeAnimals, reflections } = require("./labels");
 const { personTracks, followed, viewsOf, carTracks, lowPersons, iou: iouOf } = require("./tracks");
+const { frameQuality, airy } = require("./bestface");
 const { brighten, cropFit, unfit, padTo, frameChange, isIR, movingBoxes, meanColour } = require("./image");
 // (NanoDet's bands - detectors.js keeps each detector's; YOLOX has its own)
 const { animalLow: ANIMAL_LOW, animalPet: ANIMAL_PET } = detectors.profile("nanodet");
@@ -136,6 +137,7 @@ class Detector {
     this.strong = null;  // SigLIP2's own process: started on first need, let go when idle (_strongAsk)
     this.strongWait = new Map();
     this.faceFrames = { fps: 1, frames: 6 };  // where a clip is searched for a face ("alle billeder": more, recognition.js)
+    this.faceTries = 5;  // how many of a person's frames are tried for their clearest face (recognition.js faceTries)
     this.scan = { step: 1, max: maxFrames };  // how the rest of a clip is read (recognition.js clipScan)
     this._infer = infer;
     this._frames = frames;  // (tests: async (file) -> [Buffer rgb])
@@ -235,6 +237,31 @@ class Detector {
         ok(err || !(d > 0) ? null : d);
       });
     });
+  }
+
+  /**
+   * Several frames of a clip as pictures, in one reading: `times` (seconds, on the 4-a-second raster frames() reads) and
+   * `fileOf(t)` where each goes. -> the times written
+   */
+  async frameShots(file, times, fileOf) {
+    const ns = [...new Set(times.map((t) => Math.round(t * DENSE_FPS)))].sort((a, b) => a - b);
+    if (!ns.length) return [];
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shots-"));
+    try {
+      await new Promise((ok) => {
+        const p = spawn(this.ffmpeg, ["-v", "error", "-y", "-i", file, "-vf", `fps=${DENSE_FPS},select='${ns.map((n) => `eq(n,${n})`).join("+")}'`,
+          "-fps_mode", "passthrough", "-frames:v", String(ns.length), "-q:v", "3", path.join(dir, "%d.jpg")], { stdio: "ignore" });
+        try { os.setPriority(p.pid, 19); } catch (_e) { /* fine */ }
+        p.on("exit", ok);
+        p.on("error", ok);
+      });
+      const out = [];
+      for (const [i, n] of ns.entries()) {
+        const src = path.join(dir, `${i + 1}.jpg`), t = times.find((x) => Math.round(x * DENSE_FPS) === n), dst = fileOf(t);
+        if (dst && fs.existsSync(src)) { fs.copyFileSync(src, dst); out.push(t); }
+      }
+      return out;
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
   /** One frame of the clip as a picture (the best one for a label) - full size, from the clip itself. */
@@ -410,6 +437,18 @@ class Detector {
       if (ps.length > crowd.length || (ps.length === crowd.length && ps.length && (as.length > pets.length ||
           (as.length === pets.length && area > crowd.reduce((a, x) => a + x.area, 0))))) { crowd = ps; pets = as; crowdFrame = frame; }
     });
+    // several in one frame: of the frames that have them all, the one showing them best (whole, apart - bestface.js) - the
+    // largest was often somebody's back, cut off by the border. The best few go along: a face seen there may decide
+    let crowdFrames = [];
+    if (crowd.length + pets.length >= 2) {
+      crowdFrames = hits.map((h, frame) => ({ frame: at[frame], i: frame, persons: h.filter((x) => x.label === "person" && (!sure || sure.has(x.box))),
+                                              animals: h.filter((x) => x.label === "animal") }))
+        .filter((f) => f.persons.length === crowd.length && f.animals.length === pets.length)
+        .map((f) => ({ ...f, q: frameQuality(f.persons.map((p) => p.box)) })).sort((a, b) => b.q - a.q).slice(0, 6);
+      if (crowdFrames.length) { crowd = crowdFrames[0].persons; pets = crowdFrames[0].animals; crowdFrame = crowdFrames[0].i; }
+      const order = (l, frame) => l.sort((a, b) => b.area - a.area).map((x) => ({ ...x, frame }));
+      crowdFrames = crowdFrames.map((f) => ({ frame: f.frame, persons: order(f.persons, f.frame), animals: order(f.animals, f.frame) }));
+    }
     const persons = crowd.sort((a, b) => b.area - a.area).map((x) => ({ ...x, frame: at[crowdFrame] }));
     // the animals in that same frame (for their own coloured frames: "the red one is Rex, not a person")
     const crowdAnimals = pets.sort((a, b) => b.area - a.area).map((x) => ({ ...x, frame: at[crowdFrame] }));
@@ -423,7 +462,7 @@ class Detector {
     // track of their own, with the second and box where they are largest (tracks.js)
     // (each track marked ir when its largest box is in a night picture: its print is never held against a day one)
     const people = personTracks(hits.map((h) => h.filter((x) => x.label === "person").map((x) => x.box)), at, ir, offs);
-    return { labels, frames: hits.length, ms, timeout, track, persons, crowdAnimals, personFrames, carFrames, people, body: bodyCrop(hits, at),
+    return { labels, frames: hits.length, ms, timeout, track, persons, crowdAnimals, ...(crowdFrames.length > 1 ? { crowdFrames } : {}), personFrames, carFrames, people, body: bodyCrop(hits, at),
              cars, views: views.some(Boolean) ? views : undefined, ...(lowAnimal ? { lowAnimal } : {}), ...(secondLook ? { secondLook } : {}),
              ...(ir.some(Boolean) ? { ir } : {}), ...(masked.n ? { masked: { n: masked.n, labels: [...masked.labels] } } : {}),
              ...(small.length ? { small } : {}) };
@@ -917,7 +956,7 @@ class Detector {
   /** A copy of a frame with a coloured frame round each person and animal (red, blue, yellow, green) - "Hvem er i den røde ramme?". */
   markFrame(file, boxes, out) {
     const f = (n) => Math.max(0, Math.min(1, n)).toFixed(4);
-    const draw = boxes.slice(0, COLOURS.length).map(([y0, x0, y1, x1], i) =>
+    const draw = boxes.slice(0, COLOURS.length).map(airy).map(([y0, x0, y1, x1], i) =>
       `drawbox=x=iw*${f(x0)}:y=ih*${f(y0)}:w=iw*${f(x1 - x0)}:h=ih*${f(y1 - y0)}:color=${COLOURS[i]}@1:t=8`).join(",");
     return new Promise((ok) => {
       const p = spawn(this.ffmpeg, ["-v", "error", "-y", "-i", file, "-vf", draw || "null", "-frames:v", "1", "-q:v", "3", out], { stdio: "ignore" });

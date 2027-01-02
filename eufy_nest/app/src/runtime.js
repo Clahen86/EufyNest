@@ -70,6 +70,7 @@ class Runtime {
     // (Høj: SigLIP2 also for one clip's people and the walk back - its parts bodyplus and allframes both on)
     this.pipeline.highOn = () => { const p = this.recognition().parts; return !!(this.detectOn && p.bodyplus && p.allframes); };
     Object.defineProperty(this.detector, "faceFrames", { configurable: true, get: () => recog.faceFrames(this.recognition().parts) });
+    Object.defineProperty(this.detector, "faceTries", { configurable: true, get: () => recog.faceTries(this.recognition()), set: () => {} });
     Object.defineProperty(this.detector, "scan", { configurable: true, get: () => recog.clipScan(this.recognition()), set: () => {} });
     // the object detector and native onnxruntime's threads by the level too (detectors.js): YOLOX-tiny on 2 threads on
     // Normal/Høj (x64), NanoDet on 1 on Let - each worker asks with every frame, so a changed level needs no restart

@@ -15,6 +15,8 @@
 const { spawn } = require("node:child_process");
 const { matchPrint, voteMatch, personScore, negBlocked, cosine, SAME, OLD_SAME, SURE_SCORE, learnable, poorWhy, secondLearnable, fullCrop,
         FACE_MODEL, MAYBE_BAND: NEAR } = require("./faceprint");
+const { clarity } = require("./bestface");
+const { LEARN_NORM } = require("./faceprint");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -26,6 +28,7 @@ const MAX_FACES = 5;
 const EUFY_PIC_SURE = 0.5;  // Eufy's picture this close to a face: safe to learn from (SFace: the same person is mostly far above)
 // (a face is learnt only when clear: faceprint.learnable - YuNet >= 0.85 and SFace's raw norm >= 7, face test 2)
 const THUMB = 160;  // px: a learnt face's picture (the gallery, and a print made again from it); 96 before 0.25 - still read
+const TWO_PEOPLE = 0.2;  // two clear faces less alike than this: two people (one person's two clear frames: 0.4 and up)
 const MAYBE_BAND = 0.1;
 const MIN_FACE = 60;  // px wide in the 640 picture: smaller (far away, blurred at night) isn't recognised nor taught
 // Eufy's name on a single person learnt from (0.26: more often than once a day - but only a clear face, see autoTeach)
@@ -313,15 +316,21 @@ class Faces {
   }
 
   /** A face found on the visit: its crop and (built-in) print kept together - so the one tapped is the one taught. */
-  _push(v, crop, print, front = false, size = 0, matched = null, score = 0, spot = null, norm = 0, sn = null, lm = null) {
+  _push(v, crop, print, front = false, size = 0, matched = null, score = 0, spot = null, norm = 0, sn = null, lm = null, track = null) {
     this._last = null;
     this._saveSoon();  // (the face this one is - new, or the one it was merged into: its frame votes with it)
     if (v.faces.some((f) => f.crop === crop)) return false;
-    // the same person seen twice (two clips, the person box and the whole frame): one face - the larger kept
+    // the same person seen twice (two clips, the person box and the whole frame): one face - the clearer kept (the larger,
+    // when how clear they are isn't known). Also one followed person's (track) two frames that don't look alike, one of
+    // them turned away - unless both are clear and plainly two people (two tracks mixed up)
     if (print) {
-      const same = v.faces.find((f) => f.print && cosine(f.print, print) >= this.cfg.builtin_threshold);
+      const now = clarity({ score, norm, lm });
+      const mixed = (f) => learnable(f) && learnable({ score, norm, lm }) && cosine(f.print, print) < TWO_PEOPLE;
+      const same = v.faces.find((f) => f.print && cosine(f.print, print) >= this.cfg.builtin_threshold)
+        || (track ? v.faces.find((f) => f.print && f.track === track && !mixed(f)) : null);
       if (same) {
-        if (size > (same.size || 0)) {
+        const was = clarity(same);
+        if (now != null && was != null && Math.abs(now - was) > 0.05 * was ? now > was : size > (same.size || 0)) {
           same.crop = crop; same.print = print; same.size = size; same.score = score || same.score || 0; same.norm = norm || same.norm || 0;
           if (lm === true || lm === false) same.lm = lm; else delete same.lm;
         }
@@ -335,6 +344,7 @@ class Faces {
     // id: stays while its crop may be swapped for a larger one; sn: its camera (that camera's own threshold)
     const f = { id: ++this._fid, crop, print: print || null, size: size || 0, matched: matched || null, score: score || 0, norm: norm || 0, eufy: null,
                 spots: spot ? [spot] : [], sn: sn || null };
+    if (track) f.track = track;
     if (lm === true || lm === false) f.lm = lm;  // (whether its points look like a face - the learn gate, faceprint.plausible)
     this._last = f;
     if (front) { v.faces.unshift(f); v.crops.unshift(crop); if (print) v.prints.unshift(print); }
@@ -491,6 +501,7 @@ class Faces {
       } else {
         // the same person as a face already here: not a face of its own, but its frame still votes with that face
         if (this._last && this._last.id) v.matches.push({ ...vote, fid: this._last.id });
+        if (this._last && this._last.crop === crop) continue;  // (the better picture of that face: its crop is kept - it was deleted, and the face vanished)
         try { fs.unlinkSync(f.crop); } catch (_e) { /* gone */ }
       }
     }
@@ -498,7 +509,11 @@ class Faces {
   }
 
   _usable(v) {
-    return (v ? v.faces : []).filter((f) => { const file = this.store.file(f.crop, "jpg"); return file && fs.existsSync(file) && (f.print || !this.useBuiltin()); });
+    const all = (v ? v.faces : []).filter((f) => { const file = this.store.file(f.crop, "jpg"); return file && fs.existsSync(file) && (f.print || !this.useBuiltin()); });
+    // with a clear face on the visit, the poor ones (the back of a head, a hood: under even the secondary gate) aren't
+    // shown beside it, nor asked about - a name on them teaches nothing. Only poor ones, or one with a name: as they are
+    if (!all.some((f) => learnable(f))) return all;
+    return all.filter((f) => f.name || !(f.score > 0 && f.norm > 0) || (secondLearnable(f) && f.lm !== false));
   }
 
   /** The visit's usable faces (at most 3): one thumbnail each on "Who is it?" - tap one, then the name. */
@@ -610,12 +625,28 @@ class Faces {
     }
   }
 
+  /**
+   * One look at a person in a frame: how clear is the face there? -> {score, norm, size, lm} | null (no face, too small).
+   * Nothing is kept - the clearest frame of a person then goes through clip() (pipeline._bestFaces).
+   */
+  async look(frameFile, box) {
+    if (!this.useBuiltin() || !frameFile || !fs.existsSync(frameFile)) return null;
+    const out = `${frameFile.replace(/\.jpg$/, "")}-look.jpg`;
+    try {
+      if (!(await this.crop(frameFile, box, out))) return null;
+      const fp = await this.printer(out);
+      return fp && fp.size >= MIN_FACE ? { score: fp.score, norm: fp.norm, size: fp.size, lm: fp.lm } : null;
+    } finally { try { fs.unlinkSync(out); } catch (_e) { /* never made */ } }
+  }
+
   /** After a clip's detection: its person crop through the engines in use (built-in, CompreFace), within MAX_CROPS. */
   async clip(visit, sn, hits) {
     if (!visit || !this.allowed(sn) || !(this.useBuiltin() || this.useCf())) return null;
     const v = this._v(visit);
     const seenBoxes = new Set();
-    for (const h of pickCrops(hits, MAX_CROPS - v.sent)) {
+    // (a person's clear face on a later clip always gets its turn: the earlier clips' poor ones had used up the room)
+    const clear = (hits || []).filter((h) => h && h.track && h.clear >= LEARN_NORM && v.sent < 2 * MAX_CROPS);
+    for (const h of [...clear, ...pickCrops((hits || []).filter((x) => !clear.includes(x)), Math.max(0, MAX_CROPS - v.sent))]) {
       // (several people in one frame: a crop each - named by its box, so they don't overwrite each other)
       const key = `${h.file}|${(h.box || []).map((x) => Math.round(x * 50)).join(",")}`;
       if (seenBoxes.has(key)) continue;
@@ -640,7 +671,8 @@ class Faces {
       const spot = h.box && h.frame != null ? { file: h.file, t: h.frame, box: [...h.box] } : null;
       // (its frame kept for the vote: the print, YuNet's score, the camera and where the person was - _voted)
       if (print) Object.assign(r, { print, q: score, sn: sn || null, spot, size, norm, ...(lm === true || lm === false ? { lm } : {}) });
-      if (!this._push(v, name, print, false, size, this._sure(v, r.builtin), score, spot, norm, sn, lm) && print) {
+      if (!this._push(v, name, print, false, size, this._sure(v, r.builtin), score, spot, norm, sn, lm, h.track || null) && print) {
+        if (h.track) v.sent -= 1;  // (another look at a person already counted)
         // the same person as a face already on this visit: not counted twice - but this frame votes with that face
         if (this._last && this._last.id) v.matches.push({ ...r, fid: this._last.id });
         continue;

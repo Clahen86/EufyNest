@@ -52,4 +52,7 @@ function clipScan(r) {
   return { spread: true, max: 17 };
 }
 
-module.exports = { LEVELS, PARTS, machineLevel, effective, faceFrames, clipScan };
+/** How many frames of each person are tried for their clearest face (bestface.js) - each ~0.1-0.2 s. */
+function faceTries(r) { const s = clipScan(r); return s.spread ? 3 : s.max >= 60 ? 8 : 5; }
+
+module.exports = { LEVELS, PARTS, machineLevel, effective, faceFrames, faceTries, clipScan };

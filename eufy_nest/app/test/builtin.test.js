@@ -227,3 +227,23 @@ test("each name once on a visit - the person's own answer wins", () => {
     [{ name: "Erik", source: "manual", confidence: 1 }, { name: null }]);
   assert.deepEqual(dedupePeople([{ name: "Bo", maybe: true }, { name: "Bo", source: "builtin", confidence: 0.6 }]).map((p) => p.maybe || false), [false]);
 });
+
+test("one followed person's turned-away face gives way to their clear one; two clear, plainly different faces stay two", async () => {
+  const s = setup({ printer: async () => ({ print: print(31), score: 0.77, norm: 4.1, size: 190, lm: false }) });
+  const at = (n) => { const file = `v1-0003-1-t${n}`; fs.writeFileSync(s.store.file(file, "jpg"), "jpg"); return { ...HIT, file, frame: n, track: "c1#0", clear: 9 }; };
+  await s.faces.clip("v1", "CAM1", [at(4)]);
+  s.faces.printer = async () => ({ print: print(77), score: 0.92, norm: 9.8, size: 120, lm: true });
+  await s.faces.clip("v1", "CAM1", [at(2)]);
+  const v = s.faces.byVisit.get("v1");
+  const { cosine } = require("../src/faceprint"), other = normalize(print(77).map((x, i) => (i % 2 ? x : -x)));  // (half of it turned round: nothing alike)
+  assert.deepEqual(v.faces.map((f) => [f.norm, f.crop.includes("-t2-face")]), [[9.8, true]], "smaller, but clear");
+  s.faces.printer = async () => ({ print: other, score: 0.93, norm: 10.7, size: 118, lm: true });
+  assert.ok(cosine(other, print(77)) < 0.2);
+  await s.faces.clip("v1", "CAM1", [at(0)]);
+  assert.equal(v.faces.length, 2, "two people mixed up in one track");
+  // a poor one beside them isn't shown
+  s.faces.printer = async () => ({ print: print(99), score: 0.72, norm: 3.5, size: 80, lm: true });
+  await s.faces.clip("v1", "CAM1", [{ ...at(7), track: "c1#1" }]);
+  assert.equal(v.faces.length, 3);
+  assert.equal(s.faces.facesOf("v1").length, 2);
+});

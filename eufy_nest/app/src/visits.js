@@ -12,6 +12,7 @@ const { labelsOf, ORDER } = require("./labels");
 const { wentIn } = require("./tracks");
 const { samePlace } = require("./spots");
 const { trackVerdict } = require("./across");
+const { BETTER } = require("./bestface");
 const geo = require("../ui/boundary-geo");
 const { PERSON_KINDS } = require("./lines");
 
@@ -531,11 +532,14 @@ class Visits extends EventEmitter {
     if (v.group) {
       const persons = (x) => x.boxes.filter((_b, i) => ((x.kinds || [])[i] || "person") === "person").length;
       const was = persons(v.group), now = kinds.filter((k) => k === "person").length;
-      if (was > now || (was === now && v.group.boxes.length >= g.boxes.length)) return false;
+      // (as many: another camera's frame that shows them clearly better - bestface.js - unless one has been named already:
+      // the names follow the boxes' order)
+      const better = was === now && v.group.boxes.length === g.boxes.length && !(v.group.names || []).some(Boolean) && (g.q || 0) > BETTER * (v.group.q || 0) && v.group.q != null;
+      if (!better && (was > now || (was === now && v.group.boxes.length >= g.boxes.length))) return false;
     }
     const names = (v.group && v.group.names) || [], as = (v.group && v.group.as) || [];
     const n = g.boxes.length, cut = (a) => (a || []).slice(0, n);
-    v.group = { file: g.file, marked: g.marked, sn: g.sn, boxes: g.boxes.map((b) => [...b]), kinds, hists: cut(g.hists),
+    v.group = { file: g.file, marked: g.marked, sn: g.sn, ...(g.q != null ? { q: g.q } : {}), boxes: g.boxes.map((b) => [...b]), kinds, hists: cut(g.hists),
                 looks: cut(g.looks), looksModel: (g.looks || []).length ? g.looksModel || null : null,
                 aprints: cut(g.aprints), crops: cut(g.crops), species: cut(g.species),
                 names: g.boxes.map((_b, i) => names[i] || null), as: g.boxes.map((_b, i) => (names[i] && as[i]) || null) };
